@@ -452,9 +452,14 @@ data class IntentSpec(
 - AI 工具 `insert_function_graph`:一次调用生成**一张**含 1–6 条曲线的图并插入当前页,不是每个函数各插一张。
   - `expressions` 为数组(每项一个函数式,普通式或常用 LaTeX);`colors` 可选且与曲线对齐,缺省按固定 6 色调色板;
   - `x_min/x_max/y_min/y_max` 可选;`x/y/width/page_id` 与 `insert_markdown` 同语义;失败不插入。
-- 用户从书写页顶部工具栏「函数图像」打开居中面板:格式化公式输入(不显示原始 LaTeX)、数学符号键盘、
-  1–6 条曲线与颜色、视口设置、实时预览;键盘 `/` 与分数按钮都生成真分数。
-- 预览支持框选;`GraphCrop` 使用 0..1 归一化坐标。插入整图或选区时只导出 PNG 图像本身,选择框/遮罩不进入笔记。
+- 用户从书写页顶部工具栏「函数图像」打开居中面板:本地离线 **MathQuill 0.10.1-a + jQuery 3.7.1** 格式化输入
+  (可见闪烁 caret、点击/左右键定位、分式/根式/上下标内编辑;原始 LaTeX 不作为可见正文)、数学符号键盘、
+  1–6 条曲线与颜色、视口设置、实时预览;键盘 `/` 与分数按钮都生成真分数,符号按钮在当前光标处插入。
+- 预览默认支持拖拽平移:非框选态手指拖动 1:1 跟手,松手后按预览像素与当前视口换算数学平移并重绘;
+  向右拖 x 同时减小,向下拖 y 同时增大,跨度不变。框选模式与平移互斥;`GraphCrop` 使用 0..1 归一化坐标,
+  插入整图或选区时只导出 PNG 图像本身,选择框/遮罩不进入笔记。
+- MathQuill/jQuery 的 JS/CSS/字体及许可证全部 vendor 在 `app/src/main/assets/mathquill/`;WebView 只加载本地
+  asset,禁网络与跨域,不使用 CDN。
 - AI 与用户面板共用 `FunctionGraphRenderer`(Android Canvas)和同一资产/`ImageElement` 插入链路:
   当前页/可编辑分屏走内存控制器与撤销栈,离屏页走 Journal;资产写入笔记本 `images/`,内容 hash 命名。
 

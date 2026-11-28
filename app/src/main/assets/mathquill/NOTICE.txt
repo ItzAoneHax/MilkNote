@@ -1,0 +1,13 @@
+MathQuill
+- package: mathquill
+- version: 0.10.1-a (MathQuill v0.10.1)
+- official npm source: https://registry.npmjs.org/mathquill/-/mathquill-0.10.1-a.tgz
+- license: MPL-2.0 (npm package.json declares MPL-2.0; the npm tarball contains no separate LICENSE file, so the MPL-2.0 text is vendored in LICENSE-MathQuill.txt)
+
+jQuery
+- package: jquery
+- version: 3.7.1
+- official npm source: https://registry.npmjs.org/jquery/-/jquery-3.7.1.tgz
+- license: MIT (LICENSE-jQuery.txt copied from the npm package)
+
+The files under this directory are bundled locally for the offline editor. No CDN or network loading is used at runtime.

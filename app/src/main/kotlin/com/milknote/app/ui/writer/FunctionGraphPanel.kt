@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,13 +23,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,27 +37,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,11 +87,40 @@ internal fun parseGraphViewport(values: List<String>): Result<GraphViewport> = r
 }
 
 internal fun formatGraphViewportValue(v: Double): String =
-    if (v == v.roundToInt().toDouble()) v.roundToInt().toString() else v.toString()
+    if (v == v.roundToInt().toDouble()) {
+        v.roundToInt().toString()
+    } else {
+        String.format(java.util.Locale.US, "%.4f", v).trimEnd('0').trimEnd('.')
+    }
 
 /**
- * 函数图像用户面板:1–6 个函数、格式化输入、数学符号键盘、颜色/视口、实时预览与框选导出。
- * 公式输入区只显示 LatexNativeFormula 排版;原始 LaTeX 由透明 BasicTextField 承接键盘。
+ * 拖拽平移视口(纯 Kotlin):图向右拖 → x 同时减小;图向下拖 → y 同时增大。
+ * 跨度不变;零位移/无效尺寸返回原视口。
+ */
+internal fun panGraphViewport(
+    viewport: GraphViewport,
+    dxPx: Float,
+    dyPx: Float,
+    widthPx: Float,
+    heightPx: Float,
+): GraphViewport {
+    if (!dxPx.isFinite() || !dyPx.isFinite() || widthPx <= 0f || heightPx <= 0f) return viewport
+    val xSpan = viewport.xMax - viewport.xMin
+    val ySpan = viewport.yMax - viewport.yMin
+    if (xSpan <= 0.0 || ySpan <= 0.0) return viewport
+    val dx = dxPx / widthPx * xSpan
+    val dy = dyPx / heightPx * ySpan
+    return GraphViewport(
+        xMin = viewport.xMin - dx,
+        xMax = viewport.xMax - dx,
+        yMin = viewport.yMin + dy,
+        yMax = viewport.yMax + dy,
+    )
+}
+
+/**
+ * 函数图像用户面板:1–6 个函数、MathQuill 格式化输入、数学符号键盘、颜色/视口、实时预览与框选/平移。
+ * 公式输入区由本地 MathQuill WebView 排版并提供可见 caret;原始 LaTeX 不作为可见正文。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -112,13 +130,12 @@ fun FunctionGraphPanel(
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
-    val focusManager = LocalFocusManager.current
-    val focusRequester = remember { FocusRequester() }
+    val mathQuillController = remember { MathQuillEditorController() }
 
     var expressions by remember { mutableStateOf(listOf("x^2")) }
     var colors by remember { mutableStateOf(listOf(FunctionGraph.colorAt(0))) }
     var selected by remember { mutableStateOf(0) }
-    var editor by remember { mutableStateOf(FormulaInputState.of("x^2")) }
+    var mathQuillReady by remember { mutableStateOf(false) }
     var viewportText by remember {
         mutableStateOf(
             listOf(
@@ -139,17 +156,21 @@ fun FunctionGraphPanel(
     var dragStart by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var previewSize by remember { mutableStateOf(IntSize.Zero) }
     var inserting by remember { mutableStateOf(false) }
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var panStartOffset by remember { mutableStateOf(Offset.Zero) }
+    var panStartViewport by remember { mutableStateOf<GraphViewport?>(null) }
+    var panning by remember { mutableStateOf(false) }
+    var panPending by remember { mutableStateOf(false) }
+    var panGeneration by remember { mutableStateOf(0) }
 
     fun select(index: Int) {
-        val safe = index.coerceIn(0, expressions.lastIndex)
-        selected = safe
-        editor = FormulaInputState.of(expressions[safe])
+        selected = index.coerceIn(0, expressions.lastIndex)
     }
 
-    fun setEditor(next: FormulaInputState) {
+    fun updateSelectedLatex(value: String) {
         if (selected !in expressions.indices) return
-        editor = next
-        expressions = expressions.toMutableList().also { it[selected] = next.latex }
+        if (expressions[selected] == value) return
+        expressions = expressions.toMutableList().also { it[selected] = value }
     }
 
     fun addExpression() {
@@ -187,9 +208,17 @@ fun FunctionGraphPanel(
         buildError = null
         val value = built.getOrThrow()
         spec = value
+        val generationAtStart = panGeneration
         delay(120)
-        preview = withContext(Dispatchers.Default) {
+        val rendered = withContext(Dispatchers.Default) {
             FunctionGraphRenderer.render(value, 720, 480)
+        }
+        preview = rendered
+        // 平移松手后保留旧图 translation,直到对应新预览出现才归零;
+        // 新预览若已被更新的手势取代则不要错误归零。
+        if (!panning && panGeneration == generationAtStart) {
+            panOffset = Offset.Zero
+            panPending = false
         }
     }
 
@@ -336,6 +365,7 @@ fun FunctionGraphPanel(
                                 if (selectedColor) cs.onSurface else cs.outline,
                                 CircleShape,
                             )
+                            .minimumInteractiveComponentSize()
                             .clickable(role = Role.RadioButton) {
                                 colors = colors.toMutableList().also { it[selected] = color }
                             }
@@ -344,51 +374,15 @@ fun FunctionGraphPanel(
                 }
             }
 
-            MilkSectionLabel("表达式")
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 66.dp)
-                    .clip(RoundedCornerShape(MilkRadius.md))
-                    .background(cs.surfaceVariant.copy(alpha = 0.45f))
-                    .border(1.dp, cs.outline, RoundedCornerShape(MilkRadius.md))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                ) {
-                    LatexNativeFormula(
-                        latex = editor.latex.ifBlank { "\\square" },
-                        displayMode = true,
-                        color = cs.onSurface,
-                        fontSize = 19.sp,
-                    )
-                }
-                BasicTextField(
-                    value = TextFieldValue(editor.latex, TextRange(editor.cursor)),
-                    onValueChange = { value ->
-                        setEditor(FormulaInputEditor.onFieldChange(editor, value.text, value.selection.start))
-                    },
-                    textStyle = TextStyle(color = Color.Transparent, fontSize = 19.sp),
-                    cursorBrush = SolidColor(Color.Transparent),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Text,
-                        imeAction = ImeAction.Done,
-                        autoCorrectEnabled = false,
-                    ),
-                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                    modifier = Modifier
-                        .matchParentSize()
-                        .focusRequester(focusRequester)
-                        .semantics { contentDescription = "函数表达式输入" }
-                        .testTag("function-graph-input"),
-                )
-            }
+            MathQuillEditor(
+                latex = expressions.getOrElse(selected) { "" },
+                controller = mathQuillController,
+                onLatexChange = ::updateSelectedLatex,
+                onReady = { mathQuillReady = true },
+                onError = { mathQuillReady = false },
+            )
             Text(
-                "输入字母/数字/运算符,或用下方符号;按 / 生成分式",
+                "MathQuill 格式化输入;按 / 生成分式,符号按钮在当前光标处插入",
                 style = MilkText.caption,
                 color = cs.onSurfaceVariant,
             )
@@ -398,58 +392,33 @@ fun FunctionGraphPanel(
                 verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
                 @Composable
-                fun key(label: String, tag: String, action: () -> Unit) {
+                fun key(label: String, tag: String, symbol: String) {
                     MilkChip(
                         label = label,
                         selected = false,
-                        onClick = action,
+                        onClick = { mathQuillController.symbol(symbol) },
+                        enabled = mathQuillReady,
                         small = true,
                         role = Role.Button,
-                        modifier = Modifier.testTag(tag),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag(tag),
                     )
                 }
-                key("a/b", "function-graph-key-fraction") {
-                    setEditor(FormulaInputEditor.insertTemplate(editor, FormulaTemplate.FRACTION))
-                }
-                key("√", "function-graph-key-sqrt") {
-                    setEditor(FormulaInputEditor.insertTemplate(editor, FormulaTemplate.SQRT))
-                }
-                key("x²", "function-graph-key-square") {
-                    setEditor(FormulaInputEditor.insertTemplate(editor, FormulaTemplate.SQUARE))
-                }
-                key("π", "function-graph-key-pi") {
-                    setEditor(FormulaInputEditor.insertTemplate(editor, FormulaTemplate.PI))
-                }
-                key("( )", "function-graph-key-parens") {
-                    setEditor(FormulaInputEditor.insertTemplate(editor, FormulaTemplate.PARENS))
-                }
-                key("sin", "function-graph-key-sin") {
-                    setEditor(FormulaInputEditor.insertTemplate(editor, FormulaTemplate.SIN))
-                }
-                key("cos", "function-graph-key-cos") {
-                    setEditor(FormulaInputEditor.insertTemplate(editor, FormulaTemplate.COS))
-                }
-                key("tan", "function-graph-key-tan") {
-                    setEditor(FormulaInputEditor.insertTemplate(editor, FormulaTemplate.TAN))
-                }
-                key("ln", "function-graph-key-ln") {
-                    setEditor(FormulaInputEditor.insertTemplate(editor, FormulaTemplate.LN))
-                }
-                key("log", "function-graph-key-log") {
-                    setEditor(FormulaInputEditor.insertTemplate(editor, FormulaTemplate.LOG))
-                }
-                key("|x|", "function-graph-key-abs") {
-                    setEditor(FormulaInputEditor.insertTemplate(editor, FormulaTemplate.ABS))
-                }
-                key("←", "function-graph-key-left") {
-                    setEditor(FormulaInputEditor.moveLeft(editor))
-                }
-                key("→", "function-graph-key-right") {
-                    setEditor(FormulaInputEditor.moveRight(editor))
-                }
-                key("⌫", "function-graph-key-delete") {
-                    setEditor(FormulaInputEditor.backspace(editor))
-                }
+                key("a/b", "function-graph-key-fraction", "frac")
+                key("√", "function-graph-key-sqrt", "sqrt")
+                key("x²", "function-graph-key-square", "square")
+                key("π", "function-graph-key-pi", "pi")
+                key("( )", "function-graph-key-parens", "parens")
+                key("sin", "function-graph-key-sin", "sin")
+                key("cos", "function-graph-key-cos", "cos")
+                key("tan", "function-graph-key-tan", "tan")
+                key("ln", "function-graph-key-ln", "ln")
+                key("log", "function-graph-key-log", "log")
+                key("|x|", "function-graph-key-abs", "abs")
+                key("←", "function-graph-key-left", "left")
+                key("→", "function-graph-key-right", "right")
+                key("⌫", "function-graph-key-delete", "delete")
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -571,9 +540,64 @@ fun FunctionGraphPanel(
                                 )
                             }
                         } else {
-                            Modifier
+                            Modifier.pointerInput(previewSize, viewportText) {
+                                detectDragGestures(
+                                    onDragStart = {
+                                        panStartOffset = panOffset
+                                        panStartViewport = if (preview != null) {
+                                            parseGraphViewport(viewportText).getOrNull()
+                                        } else {
+                                            null
+                                        }
+                                        panning = panStartViewport != null
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        if (panStartViewport == null) return@detectDragGestures
+                                        change.consume()
+                                        panOffset += dragAmount
+                                    },
+                                    onDragEnd = {
+                                        val start = panStartViewport
+                                        val delta = panOffset - panStartOffset
+                                        if (start != null &&
+                                            (delta.x != 0f || delta.y != 0f) &&
+                                            previewSize.width > 0 && previewSize.height > 0
+                                        ) {
+                                            val next = panGraphViewport(
+                                                start,
+                                                delta.x,
+                                                delta.y,
+                                                previewSize.width.toFloat(),
+                                                previewSize.height.toFloat(),
+                                            )
+                                            viewportText = listOf(
+                                                formatGraphViewportValue(next.xMin),
+                                                formatGraphViewportValue(next.xMax),
+                                                formatGraphViewportValue(next.yMin),
+                                                formatGraphViewportValue(next.yMax),
+                                            )
+                                            panGeneration++
+                                            panPending = true
+                                        }
+                                        // 保留旧图 translation,等新 preview 就绪后再归零
+                                        panStartOffset = Offset.Zero
+                                        panStartViewport = null
+                                        panning = false
+                                    },
+                                    onDragCancel = {
+                                        panOffset = panStartOffset
+                                        panStartOffset = Offset.Zero
+                                        panStartViewport = null
+                                        panning = false
+                                    },
+                                )
+                            }
                         },
                     )
+                    .semantics {
+                        stateDescription = "viewport:" + viewportText.joinToString(",") +
+                            "|pan:${panOffset.x},${panOffset.y}|pending:$panPending|panning:$panning"
+                    }
                     .testTag("function-graph-preview"),
                 contentAlignment = Alignment.Center,
             ) {
@@ -583,10 +607,30 @@ fun FunctionGraphPanel(
                         bitmap = bitmap.asImageBitmap(),
                         contentDescription = "函数图像预览",
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                translationX = panOffset.x
+                                translationY = panOffset.y
+                            },
                     )
                 } else {
                     Text("正在生成预览…", style = MilkText.caption, color = cs.onSurfaceVariant)
+                }
+                if (panning) {
+                    Text(
+                        "正在平移视图",
+                        style = MilkText.caption,
+                        color = cs.onSurface,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(8.dp)
+                            .background(
+                                cs.surface.copy(alpha = 0.88f),
+                                RoundedCornerShape(MilkRadius.sm),
+                            )
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
                 }
                 val shown = activeCrop ?: crop
                 if (shown != null) {
