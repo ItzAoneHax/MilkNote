@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,8 +30,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,7 +45,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -73,9 +75,19 @@ import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+
+/** 预览尺寸:双指拖动期间低分辨率快出图,松手后输出完整分辨率。 */
+private const val PAN_PREVIEW_WIDTH = 480
+private const val PAN_PREVIEW_HEIGHT = 320
+private const val PREVIEW_WIDTH = 720
+private const val PREVIEW_HEIGHT = 480
+
+/** 表达式编辑的防抖;平移期间不等待,保证拖动时持续重采样。 */
+private const val EDIT_RENDER_DEBOUNCE_MS = 120L
 
 /** 视口文本 → 模型(纯逻辑,便于 JVM 单测) */
 internal fun parseGraphViewport(values: List<String>): Result<GraphViewport> = runCatching {
@@ -156,12 +168,29 @@ fun FunctionGraphPanel(
     var dragStart by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var previewSize by remember { mutableStateOf(IntSize.Zero) }
     var inserting by remember { mutableStateOf(false) }
-    var panOffset by remember { mutableStateOf(Offset.Zero) }
-    var panStartOffset by remember { mutableStateOf(Offset.Zero) }
-    var panStartViewport by remember { mutableStateOf<GraphViewport?>(null) }
     var panning by remember { mutableStateOf(false) }
-    var panPending by remember { mutableStateOf(false) }
-    var panGeneration by remember { mutableStateOf(0) }
+    var renderRevision by remember { mutableIntStateOf(0) }
+    var panRenderCount by remember { mutableIntStateOf(0) }
+    val contentScroll = rememberScrollState()
+    val renderQueue = remember { PreviewRenderQueue() }
+    val renderRequests = remember { Channel<PreviewRenderRequest>(Channel.CONFLATED) }
+
+    LaunchedEffect(Unit) {
+        for (request in renderRequests) {
+            val rendered = withContext(Dispatchers.Default) {
+                FunctionGraphRenderer.render(request.spec, request.width, request.height)
+            }
+            // 只有比当前画面更新的渲染可以落到预览;合并队列保证拖动中也能连续出图。
+            if (renderQueue.shouldDisplay(request.revision)) {
+                preview = rendered
+                renderRevision += 1
+                if (request.panning) panRenderCount += 1
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { renderRequests.close() }
+    }
 
     fun select(index: Int) {
         selected = index.coerceIn(0, expressions.lastIndex)
@@ -194,7 +223,7 @@ fun FunctionGraphPanel(
         select(nextSelected)
     }
 
-    LaunchedEffect(expressions, colors, viewportText) {
+    LaunchedEffect(expressions, colors, viewportText, panning) {
         val vp = parseGraphViewport(viewportText).getOrElse {
             viewportError = it.message ?: "视口范围不合法"
             return@LaunchedEffect
@@ -208,18 +237,18 @@ fun FunctionGraphPanel(
         buildError = null
         val value = built.getOrThrow()
         spec = value
-        val generationAtStart = panGeneration
-        delay(120)
-        val rendered = withContext(Dispatchers.Default) {
-            FunctionGraphRenderer.render(value, 720, 480)
-        }
-        preview = rendered
-        // 平移松手后保留旧图 translation,直到对应新预览出现才归零;
-        // 新预览若已被更新的手势取代则不要错误归零。
-        if (!panning && panGeneration == generationAtStart) {
-            panOffset = Offset.Zero
-            panPending = false
-        }
+        val fromPan = panning
+        // 表达式编辑保留 120ms 防抖;双指拖动立即在后台重采样,主线程不采样。
+        if (!fromPan) delay(EDIT_RENDER_DEBOUNCE_MS)
+        renderRequests.trySend(
+            PreviewRenderRequest(
+                spec = value,
+                width = if (fromPan) PAN_PREVIEW_WIDTH else PREVIEW_WIDTH,
+                height = if (fromPan) PAN_PREVIEW_HEIGHT else PREVIEW_HEIGHT,
+                revision = renderQueue.nextRevision(),
+                panning = fromPan,
+            ),
+        )
     }
 
     fun doInsert(cropToUse: GraphCrop?) {
@@ -280,7 +309,8 @@ fun FunctionGraphPanel(
         Column(
             Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(contentScroll)
+                .testTag("function-graph-content"),
             verticalArrangement = Arrangement.spacedBy(MilkSpace.md),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -352,27 +382,13 @@ fun FunctionGraphPanel(
             }
 
             MilkSectionLabel("颜色")
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FunctionGraph.palette.forEachIndexed { index, color ->
-                    val selectedColor = colors.getOrNull(selected) == color
-                    Box(
-                        Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(Color(color.toInt()))
-                            .border(
-                                if (selectedColor) 2.dp else 1.dp,
-                                if (selectedColor) cs.onSurface else cs.outline,
-                                CircleShape,
-                            )
-                            .minimumInteractiveComponentSize()
-                            .clickable(role = Role.RadioButton) {
-                                colors = colors.toMutableList().also { it[selected] = color }
-                            }
-                            .testTag("function-graph-color-$index"),
-                    )
-                }
-            }
+            FunctionGraphColorRow(
+                colors = colors,
+                selected = selected,
+                onSelect = { color ->
+                    colors = colors.toMutableList().also { it[selected] = color }
+                },
+            )
 
             MathQuillEditor(
                 latex = expressions.getOrElse(selected) { "" },
@@ -540,63 +556,65 @@ fun FunctionGraphPanel(
                                 )
                             }
                         } else {
-                            Modifier.pointerInput(previewSize, viewportText) {
-                                detectDragGestures(
-                                    onDragStart = {
-                                        panStartOffset = panOffset
-                                        panStartViewport = if (preview != null) {
-                                            parseGraphViewport(viewportText).getOrNull()
+                            Modifier.pointerInput(Unit) {
+                                // 单指不消费 → 外层仍可上下滚动;≥2 指才平移视口。
+                                awaitEachGesture {
+                                    val widthPx = size.width.toFloat()
+                                    val heightPx = size.height.toFloat()
+                                    var baseViewport: GraphViewport? = null
+                                    var lastCentroid = Offset.Zero
+                                    var totalDrag = Offset.Zero
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val pressed = event.changes.filter { it.pressed }
+                                        if (pressed.size >= 2) {
+                                            val centroid = pressed.fold(Offset.Zero) { acc, change ->
+                                                acc + change.position
+                                            } / pressed.size.toFloat()
+                                            val base = baseViewport
+                                            if (base == null) {
+                                                baseViewport = parseGraphViewport(viewportText).getOrNull()
+                                                totalDrag = Offset.Zero
+                                                lastCentroid = centroid
+                                                panning = baseViewport != null
+                                            } else {
+                                                totalDrag += centroid - lastCentroid
+                                                lastCentroid = centroid
+                                                if (widthPx > 0f && heightPx > 0f) {
+                                                    val next = panGraphViewport(
+                                                        base,
+                                                        totalDrag.x,
+                                                        totalDrag.y,
+                                                        widthPx,
+                                                        heightPx,
+                                                    )
+                                                    viewportText = listOf(
+                                                        formatGraphViewportValue(next.xMin),
+                                                        formatGraphViewportValue(next.xMax),
+                                                        formatGraphViewportValue(next.yMin),
+                                                        formatGraphViewportValue(next.yMax),
+                                                    )
+                                                }
+                                            }
+                                            pressed.forEach { it.consume() }
                                         } else {
-                                            null
+                                            // 双指变单指/抬起:显式结束平移,单指重新交还外层滚动。
+                                            if (baseViewport != null || panning) {
+                                                baseViewport = null
+                                                lastCentroid = Offset.Zero
+                                                totalDrag = Offset.Zero
+                                                panning = false
+                                            }
+                                            if (pressed.isEmpty()) break
                                         }
-                                        panning = panStartViewport != null
-                                    },
-                                    onDrag = { change, dragAmount ->
-                                        if (panStartViewport == null) return@detectDragGestures
-                                        change.consume()
-                                        panOffset += dragAmount
-                                    },
-                                    onDragEnd = {
-                                        val start = panStartViewport
-                                        val delta = panOffset - panStartOffset
-                                        if (start != null &&
-                                            (delta.x != 0f || delta.y != 0f) &&
-                                            previewSize.width > 0 && previewSize.height > 0
-                                        ) {
-                                            val next = panGraphViewport(
-                                                start,
-                                                delta.x,
-                                                delta.y,
-                                                previewSize.width.toFloat(),
-                                                previewSize.height.toFloat(),
-                                            )
-                                            viewportText = listOf(
-                                                formatGraphViewportValue(next.xMin),
-                                                formatGraphViewportValue(next.xMax),
-                                                formatGraphViewportValue(next.yMin),
-                                                formatGraphViewportValue(next.yMax),
-                                            )
-                                            panGeneration++
-                                            panPending = true
-                                        }
-                                        // 保留旧图 translation,等新 preview 就绪后再归零
-                                        panStartOffset = Offset.Zero
-                                        panStartViewport = null
-                                        panning = false
-                                    },
-                                    onDragCancel = {
-                                        panOffset = panStartOffset
-                                        panStartOffset = Offset.Zero
-                                        panStartViewport = null
-                                        panning = false
-                                    },
-                                )
+                                    }
+                                }
                             }
                         },
                     )
                     .semantics {
                         stateDescription = "viewport:" + viewportText.joinToString(",") +
-                            "|pan:${panOffset.x},${panOffset.y}|pending:$panPending|panning:$panning"
+                            "|panning:$panning|renders:$renderRevision|panRenders:$panRenderCount"
                     }
                     .testTag("function-graph-preview"),
                 contentAlignment = Alignment.Center,
@@ -607,12 +625,7 @@ fun FunctionGraphPanel(
                         bitmap = bitmap.asImageBitmap(),
                         contentDescription = "函数图像预览",
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                translationX = panOffset.x
-                                translationY = panOffset.y
-                            },
+                        modifier = Modifier.fillMaxSize(),
                     )
                 } else {
                     Text("正在生成预览…", style = MilkText.caption, color = cs.onSurfaceVariant)
@@ -674,4 +687,58 @@ private fun Offset.toNormalized(size: IntSize): Pair<Double, Double>? {
     val x = (x / size.width.toFloat()).coerceIn(0f, 1f).toDouble()
     val y = (y / size.height.toFloat()).coerceIn(0f, 1f).toDouble()
     return x to y
+}
+
+/**
+ * 曲线颜色行:固定 6 色、44dp 命中区、统一间距。
+ * 用 FlowRow 在窄屏自动换行,宁可多一行也不裁掉最后一颗。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun FunctionGraphColorRow(
+    colors: List<Long>,
+    selected: Int,
+    onSelect: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        FunctionGraph.palette.forEachIndexed { index, color ->
+            InkColorDot(
+                color = color,
+                label = "曲线颜色 ${index + 1}",
+                active = colors.getOrNull(selected) == color,
+                modifier = Modifier.testTag("function-graph-color-$index"),
+                onClick = { onSelect(color) },
+            )
+        }
+    }
+}
+
+private data class PreviewRenderRequest(
+    val spec: FunctionGraphSpec,
+    val width: Int,
+    val height: Int,
+    val revision: Int,
+    val panning: Boolean,
+)
+
+/**
+ * 预览渲染版本:入队序号单调递增,渲染循环串行执行,
+ * 只接受比已显示更新的结果 —— 拖动中连续出图,旧渲染也不会覆盖新预览。
+ */
+private class PreviewRenderQueue {
+    private var issued = 0
+    private var displayed = 0
+
+    fun nextRevision(): Int = ++issued
+
+    fun shouldDisplay(revision: Int): Boolean {
+        if (revision <= displayed) return false
+        displayed = revision
+        return true
+    }
 }

@@ -95,6 +95,24 @@ class MathQuillEditorController {
 
     fun focus() = enqueue("window.MilkMathQuill && MilkMathQuill.focus()", focus = true)
 
+    fun typedText(text: String) =
+        enqueue("window.MilkMathQuill && MilkMathQuill.typedText(${jsString(text)})", focus = true)
+
+    /** 测试/诊断用:读取 MathQuill DOM 几何(返回 JSON 字符串;不可用时为空) */
+    fun requestGeometry(callback: (String) -> Unit) {
+        if (destroyed || !ready) {
+            callback("")
+            return
+        }
+        val view = webView ?: run {
+            callback("")
+            return
+        }
+        view.evaluateJavascript(
+            "(function(){try{return JSON.stringify(window.MilkMathQuill && MilkMathQuill.geometry ? MilkMathQuill.geometry() : null);}catch(e){return JSON.stringify({error:String(e)});}})()",
+        ) { result -> callback(result ?: "") }
+    }
+
     internal fun destroy(view: WebView) {
         if (webView !== view) return
         destroyed = true

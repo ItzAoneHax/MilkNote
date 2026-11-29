@@ -452,12 +452,23 @@ data class IntentSpec(
 - AI 工具 `insert_function_graph`:一次调用生成**一张**含 1–6 条曲线的图并插入当前页,不是每个函数各插一张。
   - `expressions` 为数组(每项一个函数式,普通式或常用 LaTeX);`colors` 可选且与曲线对齐,缺省按固定 6 色调色板;
   - `x_min/x_max/y_min/y_max` 可选;`x/y/width/page_id` 与 `insert_markdown` 同语义;失败不插入。
-- 用户从书写页顶部工具栏「函数图像」打开居中面板:本地离线 **MathQuill 0.10.1-a + jQuery 3.7.1** 格式化输入
+- 用户从书写页顶部工具栏「函数图像」打开居中面板:本地离线 **@digabi/mathquill 0.10.12 + jQuery 3.7.1** 格式化输入
   (可见闪烁 caret、点击/左右键定位、分式/根式/上下标内编辑;原始 LaTeX 不作为可见正文)、数学符号键盘、
   1–6 条曲线与颜色、视口设置、实时预览;键盘 `/` 与分数按钮都生成真分数,符号按钮在当前光标处插入。
-- 预览默认支持拖拽平移:非框选态手指拖动 1:1 跟手,松手后按预览像素与当前视口换算数学平移并重绘;
-  向右拖 x 同时减小,向下拖 y 同时增大,跨度不变。框选模式与平移互斥;`GraphCrop` 使用 0..1 归一化坐标,
+  - 该版本包含 MathQuill 对 Android 软键盘 keypress 缺失的 keyup 回落修复(issue #643 / PR #694),
+    真实输入通道与 DOM 几何分别由 `FunctionGraphPanelTest`、`MathQuillEditorGeometryTest` 覆盖。
+- 预览手势为非框选态「单指滚动、双指平移」:单指不消费事件,面板内容照常上下滚动,视口不变;
+  两根手指同时按下并移动才平移,以双指 centroid 累计位移调用 `panGraphViewport`(向右拖 x 同时减小、
+  向下拖 y 同时增大、跨度不变),双指变单指/抬起立即结束平移并交还滚动,外层不会跳变。
+- 平移期间按最新视口持续重采样:panning 中 480×320、松手后 720×480,渲染在 `Dispatchers.Default` 执行;
+  表达式编辑保留 120ms 防抖。渲染请求走合并队列并串行执行,只接受比当前画面更新的结果,
+  拖动中连续出图、旧渲染不会回退画面。
+  整图/选区插入始终使用当前最新视口。框选模式与平移互斥、保持单指拖框;`GraphCrop` 使用 0..1 归一化坐标,
   插入整图或选区时只导出 PNG 图像本身,选择框/遮罩不进入笔记。
+  - 预览节点语义:`viewport:<4 值>|panning:<bool>|renders:<次数>|panRenders:<平移中重采样次数>`
+    (仅用于设备测试,不进入笔记内容);面板滚动沿用 Compose `verticalScroll` 自带语义,
+    单指滚动测试读取 `ScrollAxisRange`,不额外暴露调试字符串。
+  - 曲线颜色固定 6 色、44dp 命中区,用 `FlowRow` 在窄屏换行,不裁切最后一颗。
 - MathQuill/jQuery 的 JS/CSS/字体及许可证全部 vendor 在 `app/src/main/assets/mathquill/`;WebView 只加载本地
   asset,禁网络与跨域,不使用 CDN。
 - AI 与用户面板共用 `FunctionGraphRenderer`(Android Canvas)和同一资产/`ImageElement` 插入链路:

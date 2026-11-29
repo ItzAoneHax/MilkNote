@@ -243,6 +243,42 @@
         emitLatex();
         return true;
       },
+      typedText: function (text) {
+        if (!field) return false;
+        field.typedText(text || '');
+        focusEditor();
+        emitLatex();
+        return true;
+      },
+      geometry: function () {
+        if (!field) return null;
+        var root = field.el();
+        var rootStyle = getComputedStyle(root);
+        function box(el) {
+          var r = el.getBoundingClientRect();
+          var cs = getComputedStyle(el);
+          return {
+            x: r.x, y: r.y, w: r.width, h: r.height,
+            transform: cs.transform,
+            fontSize: cs.fontSize,
+            className: String(el.className || '')
+          };
+        }
+        function all(selector) {
+          return Array.prototype.map.call(root.querySelectorAll(selector), box);
+        }
+        var rootBox = box(root);
+        return {
+          latex: field.latex(),
+          html: root.innerHTML,
+          fontSize: parseFloat(rootStyle.fontSize) || 0,
+          root: rootBox,
+          parens: all('.mq-paren'),
+          operators: all('var.mq-operator-name'),
+          fractions: all('.mq-fraction'),
+          sqrtStems: all('.mq-sqrt-stem')
+        };
+      },
       focus: function () { focusEditor(); return true; },
       latex: function () { return field ? field.latex() : ''; },
       isFocused: function () { return focused; },
