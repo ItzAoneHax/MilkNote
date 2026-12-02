@@ -56,7 +56,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.border
@@ -71,6 +70,7 @@ import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
+import com.milknote.app.ui.theme.PaperLight
 import com.milknote.app.ui.theme.PillShape
 import com.milknote.app.ui.writer.WriterMajorTool.BRUSH
 import com.milknote.app.ui.writer.WriterMajorTool.ERASER
@@ -359,7 +359,7 @@ internal fun WriterMinorToolbar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     state.toolSettings.eraserPresets.equipped.forEachIndexed { index, preset ->
-                        EraserPresetChip(preset, index, preset.id == state.toolSettings.eraserPresets.selectedId, enabled, onEraserPreset)
+                        EraserPresetButton(preset, index, preset.id == state.toolSettings.eraserPresets.selectedId, enabled, onEraserPreset)
                     }
                     DockDivider(vertical = false)
                     DockIcon(MilkIcons.Sliders, tuneLabel, true, false, onTune, "writer-tune")
@@ -576,7 +576,7 @@ private fun LazyListScope.minorToolItems(items: MinorItems, enabled: Boolean, sp
             val equipped = presets.equipped
             items(equipped.size, key = { "eraser-${equipped[it].id}" }) { index ->
                 val preset = equipped[index]
-                EraserPresetChip(preset, index, preset.id == presets.selectedId, enabled, items.onEraserPreset)
+                EraserPresetButton(preset, index, preset.id == presets.selectedId, enabled, items.onEraserPreset)
             }
         }
         WriterMinorKind.LASSO -> {
@@ -696,35 +696,29 @@ private fun LazyListScope.minorToolItems(items: MinorItems, enabled: Boolean, sp
 }
 
 @Composable
-private fun EraserPresetChip(
+private fun EraserPresetButton(
     preset: EraserPreset,
     index: Int,
     selected: Boolean,
     enabled: Boolean,
     onSelect: (String) -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
     val label = "${eraserDiameterText(preset.diameterMm)} mm"
+    val circleColor = if (selected) Color.Black else Color(0xFF424242)
+    val previewDiameter = (4f + 2f * preset.diameterMm).dp
     Box(
         Modifier
-            .widthIn(min = 56.dp)
-            .height(48.dp)
-            .padding(horizontal = 2.dp, vertical = 5.dp)
-            .clip(PillShape)
-            .background(if (selected) cs.primary else Color.Transparent)
-            .border(1.dp, if (selected) Color.Transparent else cs.outline, PillShape)
+            .size(width = 56.dp, height = 48.dp)
+            .clip(CircleShape)
             .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = { onSelect(preset.id) })
             .testTag("writer-eraser-width-$index")
             .semantics { contentDescription = "橡皮直径 $label" },
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            label,
-            style = MilkText.micro,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = (if (selected) cs.onPrimary else cs.onSurface).copy(alpha = if (enabled) 1f else 0.38f),
-            maxLines = 1,
-        )
+        val swatch = if (LocalMilkDark.current) Modifier.background(PaperLight, CircleShape) else Modifier
+        Box(Modifier.size(34.dp).then(swatch).alpha(if (enabled) 1f else 0.38f), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(previewDiameter).border(2.dp, circleColor, CircleShape))
+        }
     }
 }
 

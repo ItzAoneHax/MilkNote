@@ -7,9 +7,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -73,18 +76,34 @@ class WriterChromeScrollTest {
     @Test
     fun compactEraserShowsEquippedDiametersAndSettingsWithoutScrolling() {
         var presets by mutableStateOf(EraserPresets.defaults.save(null, 7.4f))
+        var dark by mutableStateOf(false)
         rule.setContent {
-            MilkTheme {
+            MilkTheme(darkTheme = dark) {
                 Box(Modifier.width(340.dp).height(130.dp)) {
                     dockContent(WriterMajorTool.ERASER, onTool = {}, onWidth = {}, maxWidth = 340.dp,
                         presets = presets, onEraserPreset = { presets = presets.select(it) })
                 }
             }
         }
+        fun ringWidth(index: Int, color: Color): Int {
+            val pixels = rule.onNodeWithTag("writer-eraser-width-$index").captureToImage().toPixelMap()
+            val edgePixels = (0 until pixels.width).filter { pixels[it, pixels.height / 2] == color }
+            assertTrue("Preset $index should show its ring color on both edges", edgePixels.size >= 2)
+            return edgePixels.last() - edgePixels.first()
+        }
+
         rule.onNodeWithTag("writer-tune").assertIsDisplayed()
         rule.onNodeWithTag("writer-eraser-width-1").assertIsDisplayed().assertIsSelected()
-        rule.onNodeWithText("7.4 mm").assertDoesNotExist()
+        rule.onNodeWithText("5 mm").assertDoesNotExist()
+        rule.onNodeWithContentDescription("橡皮直径 7.4 mm").assertDoesNotExist()
+        val darkGray = Color(0xFF424242)
+        val small = ringWidth(0, darkGray)
+        val medium = ringWidth(1, Color.Black)
+        val large = ringWidth(2, darkGray)
+        assertTrue("Ring diameters follow presets", small < medium && medium < large)
         rule.onNodeWithTag("writer-eraser-width-2").assertIsDisplayed().performClick().assertIsSelected()
+        rule.runOnIdle { dark = true }
+        assertTrue(ringWidth(1, darkGray) < ringWidth(2, Color.Black))
     }
 
     @Test
