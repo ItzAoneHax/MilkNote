@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.milknote.agent.ModelInfo
+import com.milknote.agent.AgentUiState
 import com.milknote.agent.Protocol
 import com.milknote.agent.ProviderProfile
 import com.milknote.agent.ProviderRegistry
@@ -81,6 +82,8 @@ import com.milknote.app.ui.common.MilkStatusTone
 import com.milknote.app.ui.common.MilkSurfaceGroup
 import com.milknote.app.ui.common.MilkSwitch
 import com.milknote.app.ui.common.MilkTextField
+import com.milknote.app.ui.common.protocolDisplayLabel
+import com.milknote.app.ui.common.protocolShortLabel
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
@@ -239,7 +242,7 @@ fun AgentBehaviorSettingsSection() {
     val selectedModel = selectedProfile?.models?.firstOrNull { it.id == cfg.modelId }
 
     SettingsGroup {
-        SettingsSectionHeader("会话总结", "为历史会话生成摘要，便于在会话切换菜单中快速定位")
+        SettingsSectionHeader("会话总结", SUMMARY_DESCRIPTION)
         SettingsCard {
             SettingsRow(
                 title = "自动生成会话总结",
@@ -258,25 +261,8 @@ fun AgentBehaviorSettingsSection() {
                     MilkSegmented(
                         options = SUMMARY_MODEL_MODES,
                         selected = cfg.mode,
-                        label = { if (it == SummaryModelMode.INHERIT_CHAT) "继承对话" else "指定模型" },
-                        onSelect = { mode ->
-                            agent.setSummaryConfig(
-                                cfg.copy(
-                                    mode = mode,
-                                    // 首次切到「指定模型」时预填当前对话模型;切回继承保留原选择便于再切回来
-                                    profileId = if (mode == SummaryModelMode.CUSTOM) {
-                                        cfg.profileId ?: state.activeProfileId
-                                    } else {
-                                        cfg.profileId
-                                    },
-                                    modelId = if (mode == SummaryModelMode.CUSTOM) {
-                                        cfg.modelId ?: state.activeModelId
-                                    } else {
-                                        cfg.modelId
-                                    },
-                                ),
-                            )
-                        },
+                        label = ::summaryModeLabel,
+                        onSelect = { mode -> agent.setSummaryConfig(summaryConfigForMode(state, mode)) },
                         compact = true,
                         modifier = Modifier.width(176.dp),
                     )
@@ -301,7 +287,7 @@ fun AgentBehaviorSettingsSection() {
         SettingsCard {
             SettingsRow(
                 title = "上传附件时默认 @ 引用",
-                subtitle = "添加图片、文档或笔记页面后，自动在输入框插入 @附件名",
+                subtitle = ATTACHMENT_DESCRIPTION,
                 onClick = { agent.setAutoMentionAttachments(!state.autoMentionAttachments) },
                 trailing = {
                     MilkSwitch(
@@ -334,6 +320,138 @@ fun AgentBehaviorSettingsSection() {
 }
 
 private val SUMMARY_MODEL_MODES = listOf(SummaryModelMode.INHERIT_CHAT, SummaryModelMode.CUSTOM)
+private const val SUMMARY_DESCRIPTION = "为历史会话生成摘要，便于在会话切换菜单中快速定位"
+private const val ATTACHMENT_DESCRIPTION = "添加图片、文档或笔记页面后，自动在输入框插入 @附件名"
+
+private fun summaryModeLabel(mode: SummaryModelMode): String =
+    if (mode == SummaryModelMode.INHERIT_CHAT) "继承对话" else "指定模型"
+
+private fun summaryConfigForMode(state: AgentUiState, mode: SummaryModelMode) = state.summaryConfig.let { cfg ->
+    if (mode == SummaryModelMode.CUSTOM) {
+        cfg.copy(mode = mode, profileId = cfg.profileId ?: state.activeProfileId, modelId = cfg.modelId ?: state.activeModelId)
+    } else {
+        cfg.copy(mode = mode)
+    }
+}
+
+internal fun agentSearchEntries(state: AgentUiState): List<SettingsSearchEntry> {
+    val agent = ServiceLocator.agentController
+    val cfg = state.summaryConfig
+    val summaryGroup = "会话总结"
+    val providerGroup = "模型服务"
+    return buildList {
+        add(SettingsSearchEntry("summary-enabled", "agent", "自动生成会话总结", SUMMARY_DESCRIPTION, section = summaryGroup) {
+            SearchSwitch("自动生成会话总结", cfg.enabled) { agent.setSummaryConfig(cfg.copy(enabled = it)) }
+        })
+        add(SettingsSearchEntry("summary-mode", "agent", "总结用模型", options = SUMMARY_MODEL_MODES.map(::summaryModeLabel), section = summaryGroup) {
+            MilkSegmented(SUMMARY_MODEL_MODES, cfg.mode, ::summaryModeLabel,
+                { mode -> agent.setSummaryConfig(summaryConfigForMode(state, mode)) }, modifier = Modifier.widthIn(max = 224.dp))
+        })
+        add(SettingsSearchEntry(
+            "summary-model", "agent", "默认总结模型", "为会话总结选择指定模型",
+            state.profiles.flatMap { profile -> profile.models.flatMap { listOf(it.displayName, it.id) } },
+            summaryGroup,
+        ) {
+            var open by remember { mutableStateOf(false) }
+            val current = cfg.modelId?.takeIf { cfg.mode == SummaryModelMode.CUSTOM }
+            TextAction(current ?: "选择模型", primary = true, onClick = { open = true })
+            if (open) {
+                SummaryModelPickerPanel(
+                    profiles = state.profiles,
+                    selectedProfileId = cfg.profileId,
+                    selectedModelId = cfg.modelId,
+                    onPick = { profile, model ->
+                        agent.setSummaryConfig(cfg.copy(mode = SummaryModelMode.CUSTOM, profileId = profile.id, modelId = model.id))
+                        open = false
+                    },
+                    onDismiss = { open = false },
+                )
+            }
+        })
+        add(SettingsSearchEntry("attachment-mention", "agent", "上传附件时默认 @ 引用", ATTACHMENT_DESCRIPTION, section = "附件与引用") {
+            SearchSwitch("上传附件时默认 @ 引用", state.autoMentionAttachments, agent::setAutoMentionAttachments)
+        })
+        add(SettingsSearchEntry(
+            "provider-add", "agent", "添加模型服务", "预设或自定义端点；Key 只写不读",
+            ProviderRegistry.presets.map { it.title }, providerGroup,
+        ) {
+            var open by remember { mutableStateOf(false) }
+            TextAction("添加模型服务", primary = true, onClick = { open = true })
+            if (open) {
+                AddProviderDialog(
+                    onCancel = { open = false },
+                    onConfirm = { presetId, title, baseUrl, key, protocol ->
+                        agent.addProfile(presetId ?: "custom", title, baseUrl, key, protocol)
+                        open = false
+                    },
+                )
+            }
+        })
+        state.profiles.forEach { profile ->
+            val prefix = "provider-${profile.id}"
+            add(SettingsSearchEntry("$prefix-key", "agent", "API Key", "${profile.title} · Android Keystore 加密", section = providerGroup) {
+                ApiKeyBlock(agent.hasKey(profile), showLabel = false) { agent.setApiKey(profile.id, it) }
+            })
+            add(SettingsSearchEntry("$prefix-url", "agent", "baseUrl", "${profile.title} · 服务端点地址", section = providerGroup) {
+                BaseUrlField(profile.baseUrl, showLabel = false) { agent.updateBaseUrl(profile.id, it) }
+            })
+            add(SettingsSearchEntry(
+                "$prefix-protocol", "agent", "默认聊天流形式", "${profile.title} · 模型服务使用的默认协议",
+                Protocol.entries.flatMap { listOf(protocolDisplayLabel(it), protocolShortLabel(it)) }, providerGroup,
+            ) {
+                MilkProtocolPicker(profile.protocol, { agent.updateProtocol(profile.id, it) }, baseUrl = profile.baseUrl)
+            })
+            add(SettingsSearchEntry(
+                "$prefix-models", "agent", "模型目录", "${profile.title} · 模型配置、视觉能力、思考档位与协议",
+                profile.models.flatMap { listOf(it.displayName, it.id) }, providerGroup,
+            ) {
+                SearchModelCatalog(profile)
+            })
+            add(SettingsSearchEntry("$prefix-active", "agent", "当前模型服务", profile.title, listOf("设为当前"), providerGroup) {
+                if (profile.id == state.activeProfileId) {
+                    Text("当前服务", style = MilkText.caption, color = MaterialTheme.colorScheme.primary)
+                } else {
+                    TextAction("设为当前", primary = true) { agent.setActiveProfile(profile.id) }
+                }
+            })
+        }
+        add(SettingsSearchEntry("key-storage", "agent", "API Key 存储", "Android Keystore 加密 · 仅本机", section = "隐私"))
+        add(SettingsSearchEntry("context-boundary", "agent", "上下文边界", "只上传显式框选的切片或手动附加的页面，不扫描整本笔记", section = "隐私"))
+    }
+}
+
+@Composable
+private fun SearchModelCatalog(profile: ProviderProfile) {
+    val agent = ServiceLocator.agentController
+    val scope = rememberCoroutineScope()
+    var expandedModel by remember { mutableStateOf<String?>(null) }
+    var removeModel by remember { mutableStateOf<String?>(null) }
+    ModelCatalogSection(
+        profile = profile,
+        expandedModelId = expandedModel,
+        onToggleModel = { id -> expandedModel = if (expandedModel == id) null else id },
+        onSelectModel = { agent.selectModel(profile.id, it) },
+        onAddModel = { agent.addModel(profile.id, it, declaredVision = true) },
+        onRemoveModel = { removeModel = it },
+        onUpdateModel = { id, name, vision, levels, context, output ->
+            agent.updateModel(profile.id, id, name, vision, levels, context, output)
+        },
+        onUpdateModelProtocol = { id, protocol ->
+            agent.updateModel(profileId = profile.id, modelId = id, protocol = protocol, clearProtocolOverride = protocol == null)
+        },
+        onFetch = { onDone -> scope.launch { onDone(agent.fetchModels(profile.id)) } },
+        onApplyFetched = { agent.setModels(profile.id, it) },
+    )
+    removeModel?.let { id ->
+        MilkConfirmDialog(
+            title = "删除模型 $id？",
+            body = "将从「${profile.title}」的模型目录移除；正在进行的对话不受影响。",
+            confirmLabel = "删除",
+            onDismiss = { removeModel = null },
+            onConfirm = { agent.removeModel(profile.id, id); removeModel = null },
+        )
+    }
+}
 
 /**
  * 默认总结模型选择器:列出全部 Provider 的全部模型(含纯文本模型——摘要只需文本能力,
@@ -598,7 +716,7 @@ private fun ProviderCard(
  * 保存/取消落在输入框下方——打字永远不会改变输入框宽度。
  */
 @Composable
-private fun ApiKeyBlock(hasKey: Boolean, onSave: (String) -> Unit) {
+private fun ApiKeyBlock(hasKey: Boolean, showLabel: Boolean = true, onSave: (String) -> Unit) {
     var editing by remember { mutableStateOf(!hasKey) }
     var key by remember { mutableStateOf("") }
     if (!editing) {
@@ -606,8 +724,10 @@ private fun ApiKeyBlock(hasKey: Boolean, onSave: (String) -> Unit) {
             Modifier.fillMaxWidth().heightIn(min = 42.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("API Key", style = MilkText.rowTitle, color = MaterialTheme.colorScheme.onBackground)
-            Spacer(Modifier.weight(1f))
+            if (showLabel) {
+                Text("API Key", style = MilkText.rowTitle, color = MaterialTheme.colorScheme.onBackground)
+                Spacer(Modifier.weight(1f))
+            }
             Text(
                 "•••• 已保存",
                 style = MilkText.monoMicro,
@@ -620,7 +740,7 @@ private fun ApiKeyBlock(hasKey: Boolean, onSave: (String) -> Unit) {
         SettingsFieldBlock(
             value = key,
             onValueChange = { key = it },
-            label = "API Key",
+            label = "API Key".takeIf { showLabel },
             placeholder = "sk-…",
             mono = true,
             mask = true,
@@ -646,12 +766,12 @@ private fun ApiKeyBlock(hasKey: Boolean, onSave: (String) -> Unit) {
 
 /** 就地编辑的 baseUrl 字段(mono;脏→保存/取消落在下方一行) */
 @Composable
-private fun BaseUrlField(value: String, onCommit: (String) -> Unit) {
+private fun BaseUrlField(value: String, showLabel: Boolean = true, onCommit: (String) -> Unit) {
     var text by remember(value) { mutableStateOf(value) }
     SettingsFieldBlock(
         value = text,
         onValueChange = { text = it },
-        label = "baseUrl",
+        label = "baseUrl".takeIf { showLabel },
         placeholder = "https://api.example.com/v1",
         mono = true,
         dirty = text != value,
@@ -668,7 +788,7 @@ private fun BaseUrlField(value: String, onCommit: (String) -> Unit) {
 private fun SettingsFieldBlock(
     value: String,
     onValueChange: (String) -> Unit,
-    label: String,
+    label: String?,
     placeholder: String = "",
     mono: Boolean = false,
     mask: Boolean = false,

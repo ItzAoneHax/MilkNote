@@ -1,0 +1,80 @@
+package com.milknote.app.ui.settings
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import com.milknote.app.di.ServiceLocator
+import com.milknote.app.ui.theme.MilkTheme
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Rule
+import org.junit.Test
+
+class SettingsSearchInteractionTest {
+    @get:Rule
+    val rule = createComposeRule()
+
+    private fun showSearch() {
+        rule.setContent {
+            MilkTheme {
+                SettingsScreen(onBack = {}, initialPage = "appearance")
+            }
+        }
+        if (rule.onAllNodes(hasTestTag("settings-search")).fetchSemanticsNodes().isEmpty()) {
+            rule.onNodeWithContentDescription("搜索设置").performClick()
+        }
+    }
+
+    @Test
+    fun editsDescriptionMatchAndOpensItsPage() {
+        val store = ServiceLocator.appSettings
+        val previous = runBlocking { store.flow.first().swipeNewPage }
+        try {
+            runBlocking { store.setSwipeNewPage(true) }
+            showSearch()
+            rule.onNodeWithTag("settings-search").performTextInput("追加空白页")
+            val toggle = rule.onNodeWithContentDescription("末页右滑自动新建页")
+            toggle.assertIsOn().performClick()
+            runBlocking { withTimeout(5_000) { store.flow.first { !it.swipeNewPage } } }
+            toggle.assertIsOff()
+            rule.onNodeWithText("搜索结果").assertIsDisplayed()
+            rule.onNodeWithContentDescription("前往书写：末页右滑自动新建页").performClick()
+            rule.onNodeWithText("压感曲线").assertIsDisplayed()
+            rule.onNodeWithText("搜索结果").assertDoesNotExist()
+        } finally {
+            runBlocking { store.setSwipeNewPage(previous) }
+        }
+    }
+
+    @Test
+    fun displaysOptionMatchAndRestoresPageAfterClearing() {
+        val store = ServiceLocator.appSettings
+        val previous = runBlocking { store.flow.first().defaultPaperColor }
+        try {
+            runBlocking { store.setDefaultPaperColor("#FFFFFF") }
+            showSearch()
+            val field = rule.onNodeWithTag("settings-search")
+            field.performTextInput("浅蓝")
+            rule.onNodeWithText("默认纸色").assertIsDisplayed()
+            rule.onNodeWithTag("paper-color-#EAF2F8").assertIsDisplayed().performClick()
+            runBlocking { withTimeout(5_000) { store.flow.first { it.defaultPaperColor == "#EAF2F8" } } }
+            field.performTextClearance()
+            field.performTextInput("zxqvnm")
+            rule.onNodeWithText("未找到匹配的设置").assertIsDisplayed()
+            field.performTextClearance()
+            rule.onNodeWithText("主题模式").assertIsDisplayed()
+            rule.onNodeWithText("未找到匹配的设置").assertDoesNotExist()
+        } finally {
+            runBlocking { store.setDefaultPaperColor(previous) }
+        }
+    }
+}

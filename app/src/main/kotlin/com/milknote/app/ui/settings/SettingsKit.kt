@@ -39,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,10 +47,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.milknote.app.ui.common.MilkChip
@@ -107,6 +114,10 @@ internal val SETTINGS_NAV_GROUPS: List<Pair<String, List<SettingsNavItem>>> = li
 internal fun settingsGroupOf(key: String): String =
     SETTINGS_NAV_GROUPS.firstOrNull { (_, items) -> items.any { it.key == key } }?.first ?: "设置"
 
+private val settingsPageLabels = SETTINGS_NAV_GROUPS.flatMap { it.second }.associate { it.key to it.label }
+
+internal fun settingsPageLabel(key: String): String = settingsPageLabels.getValue(key)
+
 /**
  * 左侧导航栏:224dp 通栏侧栏。
  * 根 Column 用 surfaceVariant 铺满全高(延伸进状态栏/导航栏),内层再加安全区 padding,
@@ -120,7 +131,6 @@ internal fun SettingsNavRail(
     onBack: () -> Unit,
     searchQuery: String = "",
     onSearchChange: (String) -> Unit = {},
-    searchNoMatch: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -153,7 +163,6 @@ internal fun SettingsNavRail(
         SettingsSearchField(
             query = searchQuery,
             onQueryChange = onSearchChange,
-            noMatch = searchNoMatch,
             modifier = Modifier.padding(horizontal = MilkSpace.sm),
         )
 
@@ -171,7 +180,9 @@ internal fun SettingsNavRail(
                     modifier = Modifier.padding(start = 10.dp, top = MilkSpace.lg, bottom = MilkSpace.xs),
                 )
                 items.forEach { item ->
-                    SettingsNavRow(item = item, active = item.key == selected) { onSelect(item.key) }
+                    SettingsNavRow(item = item, active = searchQuery.isBlank() && item.key == selected) {
+                        onSelect(item.key)
+                    }
                 }
             }
             Spacer(Modifier.height(MilkSpace.md))
@@ -243,13 +254,13 @@ internal fun SettingsCompactBar(
     onBack: () -> Unit,
     searchQuery: String = "",
     onSearchChange: (String) -> Unit = {},
-    searchNoMatch: Boolean = false,
     scrolled: Boolean = false,
+    searchOpen: Boolean,
+    onToggleSearch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
     val reduced = LocalMilkMotion.current
-    var searchOpen by remember { mutableStateOf(false) }
     val showSearch = searchOpen || searchQuery.isNotBlank()
 
     // 颜色类过渡不受「减弱动效」影响:150ms 强 ease-out 淡入/淡出
@@ -288,7 +299,7 @@ internal fun SettingsCompactBar(
             MilkIconButton(
                 imageVector = MilkIcons.Search,
                 contentDescription = "搜索设置",
-                onClick = { searchOpen = !searchOpen },
+                onClick = onToggleSearch,
                 selected = showSearch,
             )
         }
@@ -316,12 +327,12 @@ internal fun SettingsCompactBar(
             SettingsSearchField(
                 query = searchQuery,
                 onQueryChange = onSearchChange,
-                noMatch = searchNoMatch,
                 modifier = Modifier.padding(horizontal = MilkSpace.md),
+                autoFocus = searchOpen,
             )
         }
 
-        Row(
+        if (searchQuery.isBlank()) Row(
             Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
@@ -360,19 +371,26 @@ private fun GroupBadge(text: String) {
     )
 }
 
-/** 设置搜索框:共享 MilkTextField + 搜索图标 + 一键清空;无匹配时就地给极简提示 */
+/** 设置搜索框:共享 MilkTextField + 搜索图标 + 一键清空 */
 @Composable
 private fun SettingsSearchField(
     query: String,
     onQueryChange: (String) -> Unit,
-    noMatch: Boolean,
     modifier: Modifier = Modifier,
+    autoFocus: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
+    val focusRequester = remember { FocusRequester() }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(autoFocus) {
+        if (autoFocus) focusRequester.requestFocus()
+    }
     Column(modifier.fillMaxWidth().padding(vertical = MilkSpace.xs)) {
         MilkTextField(
             value = query,
             onValueChange = onQueryChange,
+            inputModifier = Modifier.focusRequester(focusRequester).testTag("settings-search"),
             placeholder = "搜索设置…",
             leading = {
                 Icon(
@@ -382,17 +400,13 @@ private fun SettingsSearchField(
                     modifier = Modifier.size(17.dp),
                 )
             },
+            imeAction = ImeAction.Search,
+            onDone = {
+                focus.clearFocus()
+                keyboard?.hide()
+            },
             onClear = { onQueryChange("") },
         )
-        if (query.isNotBlank() && noMatch) {
-            Spacer(Modifier.height(MilkSpace.xs))
-            Text(
-                text = "未找到匹配设置",
-                style = MilkText.caption,
-                color = cs.onSurfaceVariant,
-                modifier = Modifier.padding(start = 4.dp),
-            )
-        }
     }
 }
 

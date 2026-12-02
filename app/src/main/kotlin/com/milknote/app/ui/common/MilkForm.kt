@@ -527,6 +527,7 @@ fun MilkTextField(
     textStyle: TextStyle = MilkText.body,
     onClear: (() -> Unit)? = null,
     visualTransformation: VisualTransformation? = null,
+    inputModifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
@@ -599,8 +600,11 @@ fun MilkTextField(
                         ?: if (mask) PasswordVisualTransformation() else VisualTransformation.None,
                     cursorBrush = SolidColor(cs.primary),
                     keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
-                    keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }),
-                    modifier = Modifier
+                    keyboardActions = KeyboardActions(
+                        onDone = { onDone?.invoke() },
+                        onSearch = onDone?.let { { it() } },
+                    ),
+                    modifier = inputModifier
                         .fillMaxWidth()
                         .onFocusChanged { focused = it.isFocused },
                 )

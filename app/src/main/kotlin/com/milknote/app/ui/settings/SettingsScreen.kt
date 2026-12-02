@@ -1,6 +1,7 @@
 package com.milknote.app.ui.settings
 
 import android.Manifest
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -60,7 +62,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -68,6 +72,7 @@ import com.milknote.app.di.ServiceLocator
 import com.milknote.app.ui.common.MilkConfirmDialog
 import com.milknote.app.ui.common.MilkSegmented
 import com.milknote.app.ui.common.MilkSwitch
+import com.milknote.app.ui.common.MilkTextField
 import com.milknote.app.ui.common.MilkToast
 import com.milknote.app.ui.common.PaperColorSelector
 import com.milknote.app.ui.common.PaperKindSelector
@@ -113,15 +118,19 @@ fun SettingsScreen(onBack: () -> Unit, initialPage: String = "appearance") {
 
     var page by rememberSaveable(initialPage) { mutableStateOf(initialPage) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var searchNoMatch by remember { mutableStateOf(false) }
+    var compactSearchOpen by rememberSaveable { mutableStateOf(false) }
     var toastText by remember { mutableStateOf<String?>(null) }
     var toastNonce by remember { mutableStateOf(0) }
     var toastVisible by remember { mutableStateOf(false) }
     val reducedMotion = LocalMilkMotion.current
+    val searching = searchQuery.isNotBlank()
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
 
     // 窄屏内容列的滚动位置:顶栏底边 hairline 只在离开顶部后浮现(宽度/断点切换时复用同一状态)
     val narrowScrollState = rememberScrollState()
-    val narrowScrolled by remember { derivedStateOf { narrowScrollState.value > 0 } }
+    val wideScrollState = rememberScrollState()
+    val narrowScrolled by remember(searching) { derivedStateOf { !searching && narrowScrollState.value > 0 } }
 
     // 以递增序号驱动:同一句提示连续触发两次也会重新弹出
     LaunchedEffect(toastNonce) {
@@ -138,38 +147,32 @@ fun SettingsScreen(onBack: () -> Unit, initialPage: String = "appearance") {
         if (granted) ServiceLocator.penBattery.refresh()
     }
 
-    val onSearch: (String) -> Unit = onSearch@{ q ->
-        searchQuery = q
-        val needle = q.trim().lowercase()
-        if (needle.isEmpty()) {
-            searchNoMatch = false
-            return@onSearch
-        }
-        val target = when {
-            needle.contains("深色") || needle.contains("浅色") || needle.contains("主题") || needle.contains("纸纹") ||
-                needle.contains("纸色") || needle.contains("外观") || needle.contains("书架") || needle.contains("列表") -> "appearance"
-            needle.contains("压感") || needle.contains("出墨") || needle.contains("前置") || needle.contains("书写") ||
-                needle.contains("右滑") || needle.contains("新建页") -> "writing"
-            needle.contains("笔") || needle.contains("按键") || needle.contains("蓝牙") || needle.contains("电量") || needle.contains("接管") -> "pen"
-            needle.contains("快捷") || needle.contains("键盘") || needle.contains("手势") -> "shortcuts"
-            needle.contains("技能") || needle.contains("skill") || needle.contains("工具") ||
-                needle.contains("tool") || needle.contains("计算") || needle.contains("联网") ||
-                needle.contains("搜索") || needle.contains("markdown") || needle.contains("latex") ||
-                needle.contains("确认") || needle.contains("页面") -> "skills_tools"
-            needle.contains("模型") || needle.contains("ai") || needle.contains("key") || needle.contains("provider") ||
-                needle.contains("视觉") || needle.contains("隐私") ||
-                needle.contains("总结") || needle.contains("摘要") || needle.contains("会话") ||
-                needle.contains("协议") || needle.contains("opencode") || needle.contains("responses") ||
-                needle.contains("anthropic") ||
-                needle.contains("附件") || needle.contains("引用") || needle.contains("@") -> "agent"
-            needle.contains("更新") || needle.contains("回收站") || needle.contains("存储") -> "storage"
-            else -> null
-        }
-        if (target != null) page = target
-        searchNoMatch = target == null
+    val clearSearch = {
+        searchQuery = ""
+        compactSearchOpen = false
+        focus.clearFocus()
+        keyboard?.hide()
+        Unit
     }
-    val clearSearch = { searchQuery = ""; searchNoMatch = false }
+    val back = { if (searching || compactSearchOpen) clearSearch() else onBack() }
+    BackHandler(enabled = searching || compactSearchOpen, onBack = clearSearch)
+    val selectPage: (String) -> Unit = {
+        if (page != it || searching) {
+            scope.launch {
+                wideScrollState.scrollTo(0)
+                narrowScrollState.scrollTo(0)
+            }
+        }
+        page = it
+        clearSearch()
+    }
     val showToast: (String) -> Unit = { msg -> toastText = msg; toastNonce++ }
+
+    val searchEntries = if (searching) {
+        settingsSearchEntries(appSettings, mapping, caps, battery, batterySource, permLauncher, showToast)
+    } else {
+        emptyList()
+    }
 
     // 页面内容:分区组内紧凑 8dp、组间 22dp(间距必须落在 AnimatedContent 内部的 Column 上)
     val pageBody: @Composable () -> Unit = {
@@ -242,6 +245,22 @@ fun SettingsScreen(onBack: () -> Unit, initialPage: String = "appearance") {
         }
     }
 
+    val content: @Composable (Modifier, Boolean) -> Unit = { modifier, wide ->
+        val horizontalPadding = if (wide) 36.dp else MilkSpace.xl
+        Box(modifier, contentAlignment = Alignment.TopCenter) {
+            val column = Modifier.widthIn(max = 640.dp).fillMaxWidth()
+            if (searching) {
+                SettingsSearchResults(searchQuery, searchEntries, selectPage, horizontalPadding, column)
+            } else {
+                Column(
+                    column
+                        .verticalScroll(if (wide) wideScrollState else narrowScrollState)
+                        .padding(horizontal = horizontalPadding, vertical = if (wide) 28.dp else MilkSpace.xl),
+                ) { pageBody() }
+            }
+        }
+    }
+
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -252,14 +271,13 @@ fun SettingsScreen(onBack: () -> Unit, initialPage: String = "appearance") {
             Row(Modifier.fillMaxSize()) {
                 SettingsNavRail(
                     selected = page,
-                    onSelect = { page = it; clearSearch() },
+                    onSelect = selectPage,
                     versionLine = "v${com.milknote.app.BuildConfig.VERSION_NAME} · ${fmtTime(com.milknote.app.BuildConfig.BUILD_TIME)}",
-                    onBack = onBack,
+                    onBack = back,
                     searchQuery = searchQuery,
-                    onSearchChange = onSearch,
-                    searchNoMatch = searchNoMatch,
+                    onSearchChange = { searchQuery = it },
                 )
-                Column(
+                content(
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
@@ -267,43 +285,34 @@ fun SettingsScreen(onBack: () -> Unit, initialPage: String = "appearance") {
                         .windowInsetsPadding(
                             WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End),
                         )
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    Column(
-                        Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .widthIn(max = 640.dp)
-                            .fillMaxWidth()
-                            .padding(horizontal = 36.dp, vertical = 28.dp),
-                    ) { pageBody() }
-                }
+                        .imePadding(),
+                    true,
+                )
             }
         } else {
             Column(Modifier.fillMaxSize()) {
                 SettingsCompactBar(
                     selected = page,
-                    onSelect = { page = it; clearSearch() },
-                    onBack = onBack,
+                    onSelect = selectPage,
+                    onBack = back,
                     searchQuery = searchQuery,
-                    onSearchChange = onSearch,
-                    searchNoMatch = searchNoMatch,
+                    onSearchChange = { searchQuery = it },
                     scrolled = narrowScrolled,
+                    searchOpen = compactSearchOpen,
+                    onToggleSearch = {
+                        if (compactSearchOpen || searching) clearSearch() else compactSearchOpen = true
+                    },
                 )
-                Column(
+                content(
                     Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .windowInsetsPadding(
                             WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
                         )
-                        .verticalScroll(narrowScrollState),
-                ) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = MilkSpace.xl, vertical = MilkSpace.xl),
-                    ) { pageBody() }
-                }
+                        .imePadding(),
+                    false,
+                )
             }
         }
 
@@ -330,7 +339,7 @@ private fun AppearancePage(
 ) {
     SettingsPageHeader("外观", "纸面、点阵与界面明暗；更改即时生效")
     SettingsGroup {
-        SettingsSectionHeader("主题模式", "导出与缩略图恒为浅色纸")
+        SettingsSectionHeader("主题模式", THEME_DESCRIPTION)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(MilkSpace.md)) {
             ThemeMode.entries.forEach { mode ->
                 ThemeModeCard(
@@ -367,7 +376,7 @@ private fun AppearancePage(
                     MilkSegmented(
                         options = listOf(false, true),
                         selected = appSettings.bookshelfListView,
-                        label = { if (it) "列表" else "网格" },
+                        label = ::bookshelfViewLabel,
                         onSelect = setBookshelfList,
                         modifier = Modifier.width(168.dp),
                         compact = true,
@@ -511,7 +520,7 @@ private fun WritingPage(
 ) {
     SettingsPageHeader("书写", "压感与出墨路径；更改即时生效")
     SettingsGroup {
-        SettingsSectionHeader("压感曲线", "示意笔迹从左到右逐渐加力")
+        SettingsSectionHeader("压感曲线", PRESSURE_DESCRIPTION)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PressureGamma.entries.forEach { gamma ->
                 PressureCurveCard(
@@ -528,14 +537,14 @@ private fun WritingPage(
         SettingsCard {
             SettingsRow(
                 title = "前置缓冲出墨",
-                subtitle = "实验性 · GL 前置缓冲，<10ms 出墨；关闭 = Canvas 路径",
+                subtitle = FRONT_BUFFER_DESCRIPTION,
                 onClick = { setFrontBuffer(!appSettings.frontBufferInk) },
                 trailing = { MilkSwitch(checked = appSettings.frontBufferInk, onChange = setFrontBuffer) },
             )
             Hairline()
             SettingsRow(
                 title = "末页右滑自动新建页",
-                subtitle = "滑过最后一页继续右滑时追加空白页；关闭后仅按钮/菜单新建",
+                subtitle = SWIPE_NEW_PAGE_DESCRIPTION,
                 onClick = { setSwipeNewPage(!appSettings.swipeNewPage) },
                 trailing = { MilkSwitch(checked = appSettings.swipeNewPage, onChange = setSwipeNewPage) },
             )
@@ -645,7 +654,7 @@ private fun PenPage(
         }
     }
     SettingsGroup {
-        SettingsSectionHeader("按键映射", "MilkNote 按键仅在书写时生效")
+        SettingsSectionHeader("按键映射", PEN_MAPPING_DESCRIPTION)
         SettingsCard {
             if (caps == null) {
                 StatusLine("未检测到笔事件——按键探测后将按实际能力过滤", tone = StatusTone.NEUTRAL)
@@ -674,15 +683,8 @@ private fun PenPage(
         SettingsCard {
             SettingsRow(
                 title = "电量",
-                subtitle = batterySource?.let { "来源 $it · Battery 0x180F 订阅，磁吸吸附自动更新" }
-                    ?: "未识别到笔 · Battery 0x180F 订阅，磁吸吸附自动更新",
-                trailing = {
-                    Text(
-                        if (battery < 0) "--%" else "$battery%",
-                        style = MilkText.pageTitle,
-                        color = if (battery in 0..19) LocalMilkWarning.current else MaterialTheme.colorScheme.onBackground,
-                    )
-                },
+                subtitle = batteryDescription(batterySource),
+                trailing = { PenBatteryValue(battery) },
             )
             if (!ServiceLocator.penBattery.permissionGranted) {
                 Hairline()
@@ -700,8 +702,20 @@ private fun PenPage(
     }
 }
 
+internal fun batteryDescription(source: String?): String =
+    (source?.let { "来源 $it" } ?: "未识别到笔") + " · Battery 0x180F 订阅，磁吸吸附自动更新"
+
+@Composable
+internal fun PenBatteryValue(battery: Int) {
+    Text(
+        if (battery < 0) "--%" else "$battery%",
+        style = MilkText.pageTitle,
+        color = if (battery in 0..19) LocalMilkWarning.current else MaterialTheme.colorScheme.onBackground,
+    )
+}
+
 /** Trigger 列表按实际能力过滤 */
-private fun supportedTriggers(buttonCount: Int?): List<PenTrigger> = buildList {
+internal fun supportedTriggers(buttonCount: Int?): List<PenTrigger> = buildList {
     if (buttonCount == null || buttonCount >= 1) {
         add(PenTrigger.PRIMARY_TAP)
         add(PenTrigger.PRIMARY_DOUBLE)
@@ -743,14 +757,8 @@ private fun ShortcutsPage() {
 
 @Composable
 private fun StoragePage(appSettings: AppSettings, onToast: (String) -> Unit) {
-    val context = androidx.compose.ui.platform.LocalContext.current
     val settings = ServiceLocator.appSettings
-    val updater = ServiceLocator.appUpdater
     val scope = rememberCoroutineScope()
-    val state by updater.state.collectAsState()
-    var server by remember(appSettings.updateServer) { mutableStateOf(appSettings.updateServer) }
-    var trashedCount by remember { mutableStateOf(ServiceLocator.repository.listTrashedNotebooks().size) }
-    var confirmEmptyTrash by remember { mutableStateOf(false) }
 
     SettingsPageHeader("存储与更新", "本地 .milk 目录存储、回收站清理与局域网更新")
     SettingsGroup {
@@ -768,35 +776,18 @@ private fun StoragePage(appSettings: AppSettings, onToast: (String) -> Unit) {
                 },
             )
             Hairline()
-            SettingsRow(
-                title = "回收站（$trashedCount 本）",
-                subtitle = "书架删除的笔记本会先移入回收站，可随时恢复或永久清空",
-                trailing = {
-                    TextAction(
-                        label = "清空回收站",
-                        danger = true,
-                        enabled = trashedCount > 0,
-                        onClick = { confirmEmptyTrash = true },
-                    )
-                },
-            )
+            TrashAction(onToast)
             Hairline()
             // 三个互斥档位:独占一行排布,窄屏也不挤压标题列
             SettingsRow(
                 title = "回收站保留时长",
-                subtitle = "超过天数的笔记本在下次打开书架时自动清理；永久保留则不自动清理",
+                subtitle = TRASH_DAYS_DESCRIPTION,
             )
             Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
                 MilkSegmented(
-                    options = listOf(7, 30, 0),
+                    options = trashDaysOptions,
                     selected = appSettings.trashDays,
-                    label = { days ->
-                        when (days) {
-                            7 -> "7 天"
-                            30 -> "30 天"
-                            else -> "永久"
-                        }
-                    },
+                    label = ::trashDaysLabel,
                     onSelect = { days -> scope.launch { settings.setTrashDays(days) } },
                     modifier = Modifier.width(204.dp),
                 )
@@ -812,62 +803,119 @@ private fun StoragePage(appSettings: AppSettings, onToast: (String) -> Unit) {
                 tone = StatusTone.NEUTRAL, mono = true,
             )
             Hairline()
-            SettingsInputField(
-                value = server,
-                onValueChange = { server = it },
-                placeholder = "http://192.168.x.x:8765",
-                label = "电脑地址",
-            )
-            Hairline()
-            val statusText = when (val s = state) {
-                is AppUpdater.State.Idle -> if (server.isBlank()) "填电脑地址后检查" else "就绪"
-                is AppUpdater.State.Checking -> "检查中…"
-                is AppUpdater.State.UpToDate -> "已是最新版本"
-                is AppUpdater.State.Available -> "发现新版本 ${s.latest.versionName}（${fmtTime(s.latest.buildTime)}）"
-                is AppUpdater.State.Downloading -> "下载中 ${s.percent}%"
-                is AppUpdater.State.ReadyToInstall -> "已下载，点击「安装」"
-                is AppUpdater.State.Failed -> "失败：${s.reason}"
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = MilkSpace.lg, vertical = MilkSpace.md),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    statusText,
-                    style = MilkText.caption,
-                    color = when (state) {
-                        is AppUpdater.State.Failed -> MaterialTheme.colorScheme.error
-                        is AppUpdater.State.UpToDate -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                when (val s = state) {
-                    is AppUpdater.State.Downloading, is AppUpdater.State.Checking -> {}
-                    is AppUpdater.State.ReadyToInstall -> {
-                        val file = s.file
-                        TextAction("安装", primary = true, onClick = {
-                            if (!AppUpdater.canRequestInstall(context)) {
-                                context.startActivity(AppUpdater.installPermissionIntent())
-                            } else {
-                                AppUpdater.launchInstall(context, file)
-                            }
-                        })
-                    }
-                    is AppUpdater.State.Available -> {
-                        val latest = s.latest
-                        TextAction("下载", primary = true, onClick = { updater.download(server, latest) })
-                    }
-                    else -> {
-                        TextAction("检查更新", primary = true, enabled = server.isNotBlank(), onClick = {
-                            ServiceLocator.appScope.launch { settings.setUpdateServer(AppUpdater.normalizeServer(server)) }
-                            updater.check(server, com.milknote.app.BuildConfig.VERSION_NAME, com.milknote.app.BuildConfig.BUILD_TIME)
-                        })
-                    }
-                }
-            }
+            UpdateServerControls(appSettings.updateServer, pageLayout = true)
         }
         FooterHint("电脑上运行 ./gradlew :app:serveUpdates 启动更新服务", mono = true)
+    }
+}
+
+@Composable
+internal fun UpdateServerControls(savedAddress: String, pageLayout: Boolean = false) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val settings = ServiceLocator.appSettings
+    val updater = ServiceLocator.appUpdater
+    val state by updater.state.collectAsState()
+    var server by rememberSaveable(savedAddress) { mutableStateOf(savedAddress) }
+    if (pageLayout) {
+        SettingsInputField(
+            value = server,
+            onValueChange = { server = it },
+            placeholder = "http://192.168.x.x:8765",
+            label = "电脑地址",
+        )
+        Hairline()
+    } else {
+        MilkTextField(
+            value = server,
+            onValueChange = { server = it },
+            placeholder = "http://192.168.x.x:8765",
+            label = "电脑地址",
+            mono = true,
+            onClear = { server = "" },
+        )
+        if (AppUpdater.normalizeServer(server) != savedAddress) {
+            TextAction("保存地址", primary = true) {
+                ServiceLocator.appScope.launch { settings.setUpdateServer(AppUpdater.normalizeServer(server)) }
+            }
+        }
+    }
+    val statusText = when (val s = state) {
+        is AppUpdater.State.Idle -> if (server.isBlank()) "填电脑地址后检查" else "就绪"
+        is AppUpdater.State.Checking -> "检查中…"
+        is AppUpdater.State.UpToDate -> "已是最新版本"
+        is AppUpdater.State.Available -> "发现新版本 ${s.latest.versionName}（${fmtTime(s.latest.buildTime)}）"
+        is AppUpdater.State.Downloading -> "下载中 ${s.percent}%"
+        is AppUpdater.State.ReadyToInstall -> "已下载，点击「安装」"
+        is AppUpdater.State.Failed -> "失败：${s.reason}"
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(
+            horizontal = if (pageLayout) MilkSpace.lg else 0.dp,
+            vertical = if (pageLayout) MilkSpace.md else MilkSpace.xs,
+        ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            statusText,
+            style = MilkText.caption,
+            color = when (state) {
+                is AppUpdater.State.Failed -> MaterialTheme.colorScheme.error
+                is AppUpdater.State.UpToDate -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.weight(1f),
+        )
+        when (val s = state) {
+            is AppUpdater.State.Downloading, is AppUpdater.State.Checking -> {}
+            is AppUpdater.State.ReadyToInstall -> {
+                val file = s.file
+                TextAction("安装", primary = true, onClick = {
+                    if (!AppUpdater.canRequestInstall(context)) {
+                        context.startActivity(AppUpdater.installPermissionIntent())
+                    } else {
+                        AppUpdater.launchInstall(context, file)
+                    }
+                })
+            }
+            is AppUpdater.State.Available -> {
+                val latest = s.latest
+                TextAction("下载", primary = true, onClick = { updater.download(server, latest) })
+            }
+            else -> {
+                TextAction("检查更新", primary = true, enabled = server.isNotBlank(), onClick = {
+                    ServiceLocator.appScope.launch { settings.setUpdateServer(AppUpdater.normalizeServer(server)) }
+                    updater.check(server, com.milknote.app.BuildConfig.VERSION_NAME, com.milknote.app.BuildConfig.BUILD_TIME)
+                })
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TrashAction(onToast: (String) -> Unit, showCount: Boolean = false) {
+    val scope = rememberCoroutineScope()
+    var trashedCount by remember { mutableStateOf(ServiceLocator.repository.listTrashedNotebooks().size) }
+    var confirmEmptyTrash by remember { mutableStateOf(false) }
+    val button: @Composable () -> Unit = {
+        TextAction(
+            label = "清空回收站",
+            danger = true,
+            enabled = trashedCount > 0,
+            onClick = { confirmEmptyTrash = true },
+        )
+    }
+    if (showCount) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("$trashedCount 本", style = MilkText.caption)
+            Spacer(Modifier.weight(1f))
+            button()
+        }
+    } else {
+        SettingsRow(
+            title = "回收站（$trashedCount 本）",
+            subtitle = EMPTY_TRASH_DESCRIPTION,
+            trailing = { button() },
+        )
     }
 
     if (confirmEmptyTrash) {

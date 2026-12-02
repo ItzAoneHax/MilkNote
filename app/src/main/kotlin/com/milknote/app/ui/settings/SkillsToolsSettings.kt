@@ -51,6 +51,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.milknote.agent.AgentSkill
+import com.milknote.agent.AgentUiState
 import com.milknote.agent.BuiltinTools
 import com.milknote.agent.ToolCategory
 import com.milknote.agent.ToolConfig
@@ -228,6 +229,78 @@ internal fun SkillsAndToolsPage() {
 
     viewingTool?.let { spec ->
         BuiltinToolViewer(spec = spec, onDismiss = { viewingTool = null })
+    }
+}
+
+internal fun capabilitySearchEntries(state: AgentUiState): List<SettingsSearchEntry> {
+    val agent = ServiceLocator.agentController
+    val page = "skills_tools"
+    return buildList {
+        add(SettingsSearchEntry("skill-create", page, "新建技能", "添加自己的技能，设置名称、摘要和正文", section = "我的技能") {
+            SearchSkillEditor(initial = null)
+        })
+        state.skills.forEach { skill ->
+            val section = if (skill.builtin) "内置技能" else "我的技能"
+            add(SettingsSearchEntry("skill-${skill.id}", page, skill.name, skill.summary.ifBlank { null }, section = section) {
+                if (skill.builtin) {
+                    var open by remember { mutableStateOf(false) }
+                    TextAction("查看详情", onClick = { open = true })
+                    if (open) BuiltinSkillViewer(skill, onDismiss = { open = false })
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SearchSwitch(skill.name, skill.enabled) { agent.toggleSkill(skill.id, it) }
+                        Spacer(Modifier.weight(1f))
+                        SearchSkillEditor(initial = skill)
+                    }
+                }
+            })
+        }
+        state.toolSpecs.forEach { spec ->
+            val config = state.toolConfigs[spec.id]
+            val title = config?.displayName?.takeIf { !spec.builtin && it.isNotBlank() } ?: spec.defaultDisplayName
+            val description = config?.customDescription?.takeIf { !spec.builtin && it.isNotBlank() } ?: spec.defaultDescription
+            val section = if (spec.builtin) "内置工具" else "自定义工具"
+            add(SettingsSearchEntry("tool-${spec.id}", page, title, description, section = section) {
+                var open by remember { mutableStateOf(false) }
+                if (spec.builtin) {
+                    TextAction("查看详情", onClick = { open = true })
+                    if (open) BuiltinToolViewer(spec, onDismiss = { open = false })
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SearchSwitch(title, config?.enabled ?: spec.defaultEnabled) { agent.toggleTool(spec.id, it) }
+                        Spacer(Modifier.weight(1f))
+                        TextAction("编辑", primary = true, onClick = { open = true })
+                    }
+                    if (open) {
+                        ToolEditorDialog(
+                            spec = spec,
+                            config = config,
+                            onDismiss = { open = false },
+                            onSave = { agent.updateToolConfig(it); open = false },
+                            onReset = { agent.resetToolConfig(spec.id); open = false },
+                        )
+                    }
+                }
+            })
+        }
+    }
+}
+
+@Composable
+private fun SearchSkillEditor(initial: AgentSkill?) {
+    val agent = ServiceLocator.agentController
+    var open by remember { mutableStateOf(false) }
+    TextAction(if (initial == null) "新建" else "编辑", primary = true, onClick = { open = true })
+    if (open) {
+        SkillEditorDialog(
+            initial = initial,
+            onDismiss = { open = false },
+            onSave = { agent.upsertSkill(it); open = false },
+            onDelete = {
+                initial?.let { agent.deleteSkill(it.id) }
+                open = false
+            },
+        )
     }
 }
 
