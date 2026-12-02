@@ -87,7 +87,8 @@ class InkController {
     private var activeStartedAtMillis = 0L
     /** 本笔工具覆盖(倒置笔 TOOL_TYPE_ERASER → 橡皮;副键按住书写 = 临时橡皮) */
     private var activeToolOverride: com.milknote.ink.model.ToolConfig? = null
-    private val activeTool: com.milknote.ink.model.ToolConfig
+    internal val confirmedPoints: List<InkPoint>? get() = activePoints
+    internal val activeTool: com.milknote.ink.model.ToolConfig
         get() = activeToolOverride ?: tool
 
     /** 轨迹预测尾巴(仅显示,不属于数据) */
@@ -798,6 +799,7 @@ class InkController {
             tool = t.tool,
             color = t.color,
             baseWidthMm = t.baseWidthMm,
+            pressureGamma = t.pressureGamma,
             points = display,
             createdAt = activeStartedAtMillis,
         )
@@ -812,14 +814,16 @@ class InkController {
 
     fun beginStroke(first: InkPoint, toolOverride: com.milknote.ink.model.ToolConfig? = null) {
         if (activePoints != null) endStroke()
-        activeToolOverride = toolOverride
+        activeToolOverride = toolOverride ?: tool
         activeStartedAtMillis = System.currentTimeMillis()
         activePoints = mutableListOf(first)
         predictedTail = emptyList()
     }
 
-    fun extendStroke(points: List<InkPoint>) {
+    fun extendStroke(points: List<InkPoint>, prediction: List<InkPoint> = emptyList()) {
         val pts = activePoints ?: return
+        if (points.isEmpty()) return
+        predictedTail = prediction
         pts.addAll(points)
         notifyInvalidate()
     }
@@ -843,6 +847,7 @@ class InkController {
             tool = t.tool,
             color = t.color,
             baseWidthMm = t.baseWidthMm,
+            pressureGamma = t.pressureGamma,
             points = pts.toList(),
             zIndex = page.nextZIndex(),
             createdAt = startedAt,
@@ -867,6 +872,7 @@ class InkController {
     }
 
     fun cancelStroke() {
+        activeToolOverride = null
         activePoints = null
         activeStartedAtMillis = 0L
         predictedTail = emptyList()

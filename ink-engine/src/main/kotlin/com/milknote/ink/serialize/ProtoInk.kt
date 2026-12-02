@@ -3,6 +3,7 @@ package com.milknote.ink.serialize
 import com.google.protobuf.CodedInputStream
 import com.google.protobuf.CodedOutputStream
 import com.milknote.ink.model.InkPoint
+import com.milknote.ink.model.PressureGamma
 import com.milknote.ink.model.InkTool
 import com.milknote.ink.model.Stroke as ModelStroke
 import com.milknote.ink.proto.PageSnapshot as PageSnapshotPb
@@ -27,6 +28,7 @@ object ProtoInk {
             .setColor(color.toHex())
             .setBaseWidth(baseWidthMm)
             .setZIndex(zIndex)
+        if (pressureGamma != PressureGamma.STANDARD) b.setPressureGamma(pressureGamma.name)
         if (createdAt > 0L) b.setCreatedAt(createdAt)
         points.forEach {
             b.addPts(
@@ -46,6 +48,7 @@ object ProtoInk {
         baseWidthMm = baseWidth,
         points = ptsList.map { InkPoint(it.x, it.y, it.p, it.tx, it.ty, it.t) },
         zIndex = zIndex,
+        pressureGamma = PressureGamma.entries.firstOrNull { it.name == pressureGamma } ?: PressureGamma.STANDARD,
         createdAt = if (hasCreatedAt()) createdAt else 0L,
     )
 

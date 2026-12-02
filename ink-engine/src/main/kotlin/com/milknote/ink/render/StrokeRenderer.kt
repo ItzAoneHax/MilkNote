@@ -13,7 +13,7 @@ import kotlin.math.hypot
 
 /**
  * 变宽笔迹渲染:逐点法线偏移构成闭合轮廓(上边前进 + 下边回退),
- * 压感经 S-γ 曲线映射宽度,显示宽度做 3ms EMA 平滑。
+ * 压感经 S-γ 曲线映射宽度,显示宽度做 8ms EMA 平滑。
  * 荧光笔:恒宽 ×4 基准、低不透明度(alpha 由画笔侧控制)。
  * 形状(RECT/OVAL/LINE,两点 Stroke):恒定线宽轮廓(填充路径,调用方无需区分画笔样式)。
  */
@@ -22,7 +22,7 @@ object StrokeRenderer {
     const val HIGHLIGHT_WIDTH_MULTIPLIER = 4f
 
     /** 每点显示半径(px);荧光笔恒宽 */
-    fun radii(stroke: Stroke, mmToPx: Float, gamma: PressureGamma): FloatArray {
+    fun radii(stroke: Stroke, mmToPx: Float, gamma: PressureGamma = stroke.pressureGamma): FloatArray {
         val pts = stroke.points
         val out = FloatArray(pts.size)
         if (pts.isEmpty()) return out
@@ -49,7 +49,11 @@ object StrokeRenderer {
     }
 
     /** 构建填充路径。空/单点退化为圆点;形状工具走 [buildShapePath]。 */
-    fun buildPath(stroke: Stroke, mmToPx: Float, gamma: PressureGamma): Path {
+    fun buildPath(stroke: Stroke, mmToPx: Float, gamma: PressureGamma = stroke.pressureGamma): Path {
+        if (stroke.tool == InkTool.PEN || stroke.tool == InkTool.BALL) {
+            val trace = PenTrace(stroke.tool, stroke.baseWidthMm * mmToPx, gamma)
+            return Path().also { path -> stroke.points.forEach { trace.append(path, it) } }
+        }
         if (stroke.tool.isShape) return buildShapePath(stroke, mmToPx)
         if (stroke.tool == InkTool.DOODLE) return buildDoodlePath(stroke, mmToPx)
         val pts = stroke.points

@@ -39,6 +39,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
@@ -70,6 +72,10 @@ import com.milknote.app.ui.theme.LocalMilkDark
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
+import com.milknote.ink.model.InkPoint
+import com.milknote.ink.model.Stroke as InkStroke
+import com.milknote.ink.render.StrokeRenderer
+import com.milknote.ink.model.ToolConfig
 import com.milknote.ink.model.InkTool
 import com.milknote.ink.model.PressureGamma
 import kotlin.math.abs
@@ -205,7 +211,7 @@ internal fun PenSettingsDialog(
                     .padding(horizontal = 20.dp),
             ) {
                 // 笔迹预览:恒亮纸面小样(DESIGN-V2 pop-pen)
-                StrokePreview(tool, current.color, current.baseWidthMm)
+                StrokePreview(current)
                 Spacer(Modifier.height(14.dp))
 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -351,31 +357,40 @@ private fun PanelSwitchRow(
 
 /** 笔迹预览:恒亮纸面小样(56dp,8dp 圆角 hairline),一条随粗细/墨色变化的曲线;荧光笔半透明 */
 @Composable
-private fun StrokePreview(tool: InkTool, color: Long, widthMm: Float, compact: Boolean = false) {
-    val ink = Color(color.toInt())
+private fun StrokePreview(config: ToolConfig) {
+    val ink = Color(config.color.toInt())
     Box(
         Modifier
             .fillMaxWidth()
-            .height(if (compact) 48.dp else 56.dp)
+            .height(56.dp)
             .clip(RoundedCornerShape(MilkRadius.sm))
             .background(Color.White)
             .border(1.dp, Color(0x1F18191B), RoundedCornerShape(MilkRadius.sm)),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.fillMaxWidth().height(if (compact) 40.dp else 48.dp).padding(horizontal = 20.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 20.dp)) {
             val path = Path().apply {
                 moveTo(0f, size.height * 0.62f)
                 cubicTo(size.width * 0.18f, size.height * 0.06f, size.width * 0.32f, size.height * 0.94f, size.width * 0.52f, size.height * 0.42f)
                 cubicTo(size.width * 0.68f, size.height * 0.02f, size.width * 0.80f, size.height * 0.80f, size.width, size.height * 0.28f)
             }
-            drawPath(
-                path = path,
-                color = ink.copy(alpha = if (tool == InkTool.HIGHLIGHTER) 0.5f else 1f),
-                style = Stroke(
-                    width = (widthMm * if (tool == InkTool.HIGHLIGHTER) 4f else 1f).dp.toPx().coerceAtLeast(2f),
-                    cap = StrokeCap.Round,
-                ),
-            )
+            if (config.tool == InkTool.PEN || config.tool == InkTool.BALL) {
+                val measure = android.graphics.PathMeasure(path.asAndroidPath(), false)
+                val pos = FloatArray(2)
+                val points = (0..48).map { i ->
+                    val t = i / 48f
+                    measure.getPosTan(measure.length * t, pos, null)
+                    InkPoint(pos[0], pos[1], 4f * t * (1f - t), 0f, 0f, i * 8L)
+                }
+                val sample = InkStroke("preview", config.tool, config.color, config.baseWidthMm, points,
+                    pressureGamma = config.pressureGamma)
+                drawPath(StrokeRenderer.buildPath(sample, 4.dp.toPx()).asComposePath(), ink)
+            } else {
+                val highlighter = config.tool == InkTool.HIGHLIGHTER
+                drawPath(path, ink.copy(alpha = if (highlighter) 0.5f else 1f),
+                    style = Stroke(width = (config.baseWidthMm * if (highlighter) 4f else 1f).dp.toPx()
+                        .coerceAtLeast(2f), cap = StrokeCap.Round))
+            }
         }
     }
 }

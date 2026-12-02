@@ -2,6 +2,7 @@ package com.milknote.ink
 
 import com.milknote.ink.model.InkPoint
 import com.milknote.ink.model.InkTool
+import com.milknote.ink.model.PressureGamma
 import com.milknote.ink.model.Stroke
 import com.milknote.ink.serialize.ProtoInk
 import org.junit.Assert.assertEquals
@@ -57,6 +58,15 @@ class ProtoInkTest {
         val back = ProtoInk.readPage(ByteArrayInputStream(full))
         assertEquals(1, back.size)
         assertEquals("keep", back[0].id)
+    }
+
+    @Test fun penPressureSettingSurvivesReload() {
+        for (gamma in PressureGamma.entries) {
+            val original = stroke("ink").copy(pressureGamma = gamma)
+            val out = ByteArrayOutputStream()
+            ProtoInk.writeRecord(out, ProtoInk.recordOf(original))
+            assertEquals(original, ProtoInk.readPage(out.toByteArray().inputStream()).single())
+        }
     }
 
     @Test fun `空文件可读`() {

@@ -1,6 +1,8 @@
 package com.milknote.ink
 
 import com.milknote.ink.input.PressureCurve
+import com.milknote.ink.input.InkController
+import com.milknote.ink.model.InkPoint
 import com.milknote.ink.model.InkTool
 import com.milknote.ink.model.PressureGamma
 import org.junit.Assert.assertEquals
@@ -9,6 +11,24 @@ import org.junit.Test
 
 /** 压感映射规范(PEN-ADAPTATION §3.4) */
 class PressureCurveTest {
+
+    @Test fun newSamplesReplaceThePredictionEvenIfThereIsNoNextPrediction() {
+        val controller = InkController()
+        val first = InkPoint(0f, 0f, 0.2f, 0f, 0f, 0L)
+        val actual = first.copy(x = 4f, timeMs = 4L)
+        controller.beginStroke(first)
+        controller.predict(listOf(first.copy(x = 10f, timeMs = 8L)))
+        controller.extendStroke(listOf(actual))
+        assertEquals(listOf(first, actual), controller.activeSnapshot()!!.points)
+        assertEquals(listOf(first, actual), controller.endStroke()!!.points)
+    }
+
+    @Test fun standardPenRespondsToLightPressureWithoutAnAbruptMiddle() {
+        fun response(p: Float) = PressureCurve.curve(p, PressureGamma.STANDARD)
+        assertTrue(response(0.15f) >= 0.09f)
+        assertTrue(response(0.6f) - response(0.4f) < 0.27f)
+        assertEquals(0.5f, response(0.5f), 0.0001f)
+    }
 
     @Test fun `死区与饱和`() {
         assertEquals(0f, PressureCurve.normalize(0f), 1e-6f)
@@ -34,13 +54,20 @@ class PressureCurveTest {
         }
     }
 
-    @Test fun `轻触0_3重按2_2基准1_25`() {
-        // DESIGN-V0 §3.1:base=1.25mm 时轻触≈0.3mm、重按≈2.2mm
-        val base = 1.25f
-        val light = base * PressureCurve.widthRatio(InkTool.PEN, 0.0f, PressureGamma.STANDARD)
-        val heavy = base * PressureCurve.widthRatio(InkTool.PEN, 1.0f, PressureGamma.STANDARD)
-        assertEquals(0.3f, light, 0.03f)
-        assertEquals(2.2f, heavy, 0.03f)
+    @Test fun handwritingWidthsStayNearTheSelectedNibAcrossPressurePresets() {
+        for (gamma in PressureGamma.entries) {
+            fun pen(p: Float) = PressureCurve.widthRatio(InkTool.PEN, p, gamma)
+            assertEquals(0.70f, pen(0f), 1e-5f)
+            assertEquals(1.30f, pen(1f), 1e-5f)
+            assertTrue(pen(0.25f) >= 0.75f)
+            assertTrue(pen(0.85f) <= 1.28f)
+            assertEquals(0.80f, PressureCurve.widthRatio(InkTool.BALL, 0f, gamma), 1e-5f)
+            assertEquals(1f, PressureCurve.widthRatio(InkTool.BALL, 1f, gamma), 1e-5f)
+        }
+        fun standardMm(p: Float) = 0.7f * PressureCurve.widthRatio(InkTool.PEN, p, PressureGamma.STANDARD)
+        assertEquals(0.57f, standardMm(0.25f), 0.005f)
+        assertEquals(0.70f, standardMm(0.50f), 0.005f)
+        assertEquals(0.87f, standardMm(0.85f), 0.005f)
     }
 
     @Test fun `荧光笔恒宽 圆珠压感弱`() {

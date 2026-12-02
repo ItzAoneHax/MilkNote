@@ -29,7 +29,6 @@ import com.milknote.ink.model.ElementGeom
 import com.milknote.ink.model.InkPoint
 import com.milknote.ink.model.InkTool
 import com.milknote.ink.model.PageElement
-import com.milknote.ink.model.PressureGamma
 import com.milknote.ink.model.Stroke
 import com.milknote.ink.model.StrokeGeom
 import com.milknote.ink.model.ToolConfig
@@ -59,6 +58,8 @@ class InkSurfaceView @JvmOverloads constructor(
 
     var controller: InkController? = null
         set(value) {
+            if (field === value) return
+            cancelFrontStroke()
             field?.removeInvalidator(invalidator)
             field = value
             value?.addInvalidator(invalidator)
@@ -95,7 +96,7 @@ class InkSurfaceView @JvmOverloads constructor(
 
     /** 纸张模板:dot | line | grid | blank */
     var paperStyle: String = "dot"
-        set(value) { field = value; committedKey = Long.MIN_VALUE; invalidate() }
+        set(value) { if (field != value) { field = value; committedKey = Long.MIN_VALUE; invalidate() } }
 
     /**
      * 图片元素根目录(笔记本 `<id>.milk` 目录;ImageElement.src 为其相对路径)。
@@ -112,7 +113,7 @@ class InkSurfaceView @JvmOverloads constructor(
 
     /** 颜色由界面主题注入(第二代自然纸墨:纯白纸 + #D5D7DD 点,桌面底 #EFEFF2) */
     var paperColor: Int = 0xFFFFFFFF.toInt()
-        set(value) { field = value; committedKey = Long.MIN_VALUE; invalidate() }
+        set(value) { if (field != value) { field = value; committedKey = Long.MIN_VALUE; invalidate() } }
     var dotColor: Int = 0xFFD5D7DD.toInt()
     var backdropColor: Int = 0xFFEFEFF2.toInt()   // 纸外(视口)底色
     var paperFrameColor: Int = 0x1A18191B          // 纸面细边
@@ -154,7 +155,7 @@ class InkSurfaceView @JvmOverloads constructor(
     private var viewportW = 0f
     private var viewportH = 0f
 
-    // Picture 缓存(已提交笔迹;键含页面版本 + 选中集版本 + 压感曲线档)
+    // 已提交笔迹缓存，由页面和选区版本决定。
     private var committed: Picture = Picture()
     private var committedKey: Long = Long.MIN_VALUE
 
@@ -215,7 +216,7 @@ class InkSurfaceView @JvmOverloads constructor(
     private var imageAnchorY = 0f
 
     // 轨迹预测(androidx.input MotionEventPredictor;不可用时静默降级)
-    private val predictor: Any? = try {
+    private val predictor: androidx.input.motionprediction.MotionEventPredictor? = try {
         androidx.input.motionprediction.MotionEventPredictor.newInstance(this)
     } catch (_: Throwable) { null }
 
@@ -255,6 +256,7 @@ class InkSurfaceView @JvmOverloads constructor(
     var frontBufferEnabled: Boolean
         get() = frontWanted
         set(value) {
+            if (value == frontWanted) return
             frontWanted = value
             if (value) attachFrontRenderer() else detachFrontRenderer()
             postInvalidateOnAnimation()
@@ -264,15 +266,9 @@ class InkSurfaceView @JvmOverloads constructor(
     private var fbr: CanvasFrontBufferedRenderer<FrontSegment>? = null
     private val frontCallback = FrontInkCallback()
 
-    /** 前置缓冲当前笔的工具信息(落笔时从活动笔迹快照取) */
-    private var frontTool: InkTool = InkTool.PEN
-    private var frontColor: Long = 0xFF23221E
-    private var frontBaseWidthMm = 0.7f
-    private var frontPxPerMm = 0f
-    private var frontLastPt: InkPoint? = null
+    private var frontTrace: PenTrace? = null
+    private var frontColor: Int = 0
     private var pendingCommit: Runnable? = null
-
-    private val frontActive: Boolean get() = fbr != null
 
     /** 前置缓冲覆盖层:半透明合成在纸面之上(z-order 须在 attach 前设置) */
     private val frontSurface: SurfaceView = SurfaceView(context).apply {
@@ -289,37 +285,26 @@ class InkSurfaceView @JvmOverloads constructor(
         )
     }
 
-    /** 前置缓冲增量段(视口坐标;渲染线程只读) */
+    /** Immutable page-space path and its viewport transform at input time. */
     private data class FrontSegment(
-        val points: List<InkPoint>,
-        val tool: InkTool,
-        val color: Long,
-        val baseWidthMm: Float,
-        val gamma: PressureGamma,
-        val pxPerMm: Float,
+        val path: Path, val color: Int, val zoom: Float, val panX: Float, val panY: Float,
+        val pageWidth: Float, val pageHeight: Float,
     )
 
-    /**
-     * 前置缓冲 Canvas 回调(渲染线程):
-     * - 前缓冲:增量画段(含预测点尾巴;下一段从上一真实点续起,预测残影被新段覆盖)
-     * - 多缓冲:commit 目标层——已提交笔迹由 View 层 Picture 渲染,这里只清屏防残影
-     */
     private class FrontInkCallback : CanvasFrontBufferedRenderer.Callback<FrontSegment> {
-        private var strokePaint: Paint? = null
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private var clearPaint: Paint? = null
 
         override fun onDrawFrontBufferedLayer(
-            canvas: Canvas,
-            bufferWidth: Int,
-            bufferHeight: Int,
-            param: FrontSegment,
+            canvas: Canvas, bufferWidth: Int, bufferHeight: Int, param: FrontSegment,
         ) {
-            val path = StrokeRenderer.buildPath(
-                Stroke("front", param.tool, param.color, param.baseWidthMm, param.points),
-                param.pxPerMm,
-                param.gamma,
-            )
-            canvas.drawPath(path, paint(param.color, param.tool))
+            canvas.save()
+            canvas.translate(param.panX, param.panY)
+            canvas.scale(param.zoom, param.zoom)
+            canvas.clipRect(0f, 0f, param.pageWidth, param.pageHeight)
+            paint.color = param.color
+            canvas.drawPath(param.path, paint)
+            canvas.restore()
         }
 
         override fun onDrawMultiBufferedLayer(
@@ -335,16 +320,6 @@ class InkSurfaceView @JvmOverloads constructor(
                 xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
             }.also { clearPaint = it }
             canvas.drawRect(0f, 0f, bufferWidth.toFloat(), bufferHeight.toFloat(), p)
-        }
-
-        private fun paint(color: Long, tool: InkTool): Paint {
-            val p = strokePaint ?: Paint().also { strokePaint = it }
-            p.reset()
-            p.color = color.toInt()
-            p.isAntiAlias = true
-            p.style = Paint.Style.FILL
-            if (tool == InkTool.HIGHLIGHTER) p.alpha = (p.alpha * 0.45f).toInt()
-            return p
         }
     }
 
@@ -365,7 +340,7 @@ class InkSurfaceView @JvmOverloads constructor(
         cancelPendingCommit()
         runCatching { fbr?.release(true) }
         fbr = null
-        frontLastPt = null
+        frontTrace = null
         frontSurface.visibility = GONE
     }
 
@@ -385,9 +360,12 @@ class InkSurfaceView @JvmOverloads constructor(
      */
     private fun scheduleFrontCommit() {
         val r = fbr ?: return
-        val runnable = Runnable {
-            pendingCommit = null
-            runCatching { r.commit() }
+        val runnable = object : Runnable {
+            override fun run() {
+                if (pendingCommit !== this) return
+                pendingCommit = null
+                runCatching { r.commit() }
+            }
         }
         pendingCommit?.let(::removeCallbacks)
         pendingCommit = runnable
@@ -400,42 +378,30 @@ class InkSurfaceView @JvmOverloads constructor(
     }
 
     private fun cancelFrontStroke() {
-        frontLastPt = null
+        frontTrace = null
         cancelPendingCommit()
         runCatching { fbr?.cancel() }
     }
 
-    private fun renderFront(points: List<InkPoint>, gamma: PressureGamma) {
-        val r = fbr ?: return
-        if (points.isEmpty()) return
-        r.renderFrontBufferedLayer(
-            FrontSegment(points, frontTool, displayColor(frontColor), frontBaseWidthMm, gamma, frontPxPerMm)
-        )
+    private fun pushFrontBatch(points: List<InkPoint>) {
+        val trace = frontTrace ?: return
+        val path = Path()
+        points.forEach { trace.append(path, it) }
+        fbr?.renderFrontBufferedLayer(FrontSegment(path, frontColor, zoom, panX, panY, pageWidthPx, pageHeightPx))
     }
 
-    /** 增量段 = 上一真实点 → 新批次点 →(可选)预测点;残影由下一段覆盖 */
-    private fun pushFrontBatch(raw: List<InkPoint>, predictedView: InkPoint?, gamma: PressureGamma) {
-        if (fbr == null || raw.isEmpty()) return
-        val pts = ArrayList<InkPoint>(raw.size + 2)
-        frontLastPt?.let { pts.add(it) }
-        pts.addAll(raw)
-        predictedView?.let { pts.add(it) }
-        renderFront(pts, gamma)
-        frontLastPt = raw.last()
-    }
-
-    private fun beginFrontStroke(first: InkPoint, snapshot: Stroke?, gamma: PressureGamma) {
+    private fun beginFrontStroke(batch: List<InkPoint>, tool: ToolConfig) {
         if (fbr == null) return
         flushPendingCommit()
-        snapshot?.let {
-            frontTool = it.tool
-            frontColor = it.color
-            frontBaseWidthMm = it.baseWidthMm
-        }
-        frontPxPerMm = mmToPx * zoom
-        frontLastPt = first
-        renderFront(listOf(first), gamma)
+        // Incremental compositing is exact for opaque ink. Translucent ink and shapes
+        // use the replaceable Canvas preview so overlapping batches never darken.
+        frontColor = displayColor(tool.color).toInt()
+        if (!tool.isPen || android.graphics.Color.alpha(frontColor) != 255) return
+        frontTrace = PenTrace(tool.tool, tool.baseWidthMm * mmToPx, tool.pressureGamma)
+        pushFrontBatch(batch)
     }
+
+    private val ToolConfig.isPen: Boolean get() = tool == InkTool.PEN || tool == InkTool.BALL
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -512,11 +478,15 @@ class InkSurfaceView @JvmOverloads constructor(
                 return true
             }
         }
+        val pointerTool = event.getToolType(0)
+        if (pointerTool == MotionEvent.TOOL_TYPE_STYLUS || pointerTool == MotionEvent.TOOL_TYPE_ERASER) {
+            runCatching { predictor?.record(event) }
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 zoomEndDebounce.reset()
                 clearEdgeSwipe()
-                val tool = event.getToolType(0)
+                val tool = pointerTool
                 if (readingMode) {
                     lastPanX = event.x; lastPanY = event.y
                     scaleDetector.onTouchEvent(event)
@@ -525,8 +495,9 @@ class InkSurfaceView @JvmOverloads constructor(
                 if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) {
                     stylusSeen = true
                     invertedEraser = tool == MotionEvent.TOOL_TYPE_ERASER
-                    if (routeSpecialDown(event, c, collectRaw(event))) return true
-                    beginInk(event, c, collectRaw(event))
+                    val raw = collectRaw(event)
+                    if (routeSpecialDown(event, c, raw)) return true
+                    beginInk(c, raw)
                     return true
                 }
                 // 手指:控制柄/已选区/图片与文字点按优先;其他区域在连接笔后仅导航。
@@ -544,7 +515,7 @@ class InkSurfaceView @JvmOverloads constructor(
                     scaleDetector.onTouchEvent(event)
                 } else {
                     fingerDrawing = true
-                    beginInk(event, c, collectRaw(event), fixed = true)
+                    beginInk(c, collectRaw(event), fixed = true)
                 }
                 return true
             }
@@ -635,37 +606,10 @@ class InkSurfaceView @JvmOverloads constructor(
                         return true
                     }
                     isWriting() && c != null -> {
-                        val raw = collectRaw(event)
-                        val batch = raw.map(::toPage).map { if (fingerDrawing) fixedPressure(it) else it }
-                        c.extendStroke(batch)
-                        if (!fingerDrawing) {
-                            val predicted = predictorPredict(event)
-                            if (predicted != null) {
-                                c.predict(
-                                    listOf(
-                                        InkPoint(
-                                            pageX(predicted.x), pageY(predicted.y),
-                                            predicted.pressure.coerceIn(0f, 1f), 0f, 0f, predicted.eventTime,
-                                        )
-                                    )
-                                )
-                                if (frontActive) {
-                                    pushFrontBatch(
-                                        raw,
-                                        InkPoint(
-                                            predicted.x, predicted.y,
-                                            predicted.pressure.coerceIn(0f, 1f), 0f, 0f, predicted.eventTime,
-                                        ),
-                                        c.tool.pressureGamma,
-                                    )
-                                }
-                            } else if (frontActive) {
-                                pushFrontBatch(raw, null, c.tool.pressureGamma)
-                            }
-                        } else if (frontActive) {
-                            pushFrontBatch(raw, null, c.tool.pressureGamma)
-                        }
-                        postInvalidateOnAnimation()
+                        val batch = writingPoints(event)
+                        val tail = if (fingerDrawing || frontTrace != null) emptyList() else predictTail(event)
+                        c.extendStroke(batch, tail)
+                        pushFrontBatch(batch)
                     }
                     else -> {
                         scaleDetector.onTouchEvent(event)
@@ -731,13 +675,13 @@ class InkSurfaceView @JvmOverloads constructor(
                         c?.endSelectionDrag()
                     }
                     isWriting() -> {
-                        val raw = collectRaw(event)
-                        val batch = raw.map(::toPage).map { if (fingerDrawing) fixedPressure(it) else it }
+                        val batch = writingPoints(event)
+                        pushFrontBatch(batch)
                         c?.extendStroke(batch)
                         c?.endStroke()
                         fingerDrawing = false
-                        if (frontActive) {
-                            frontLastPt = null
+                        if (frontTrace != null) {
+                            frontTrace = null
                             scheduleFrontCommit()
                         }
                     }
@@ -839,7 +783,7 @@ class InkSurfaceView @JvmOverloads constructor(
         return false
     }
 
-    private fun beginInk(event: MotionEvent, c: InkController?, raw: List<InkPoint>, fixed: Boolean = false) {
+    private fun beginInk(c: InkController?, raw: List<InkPoint>, fixed: Boolean = false) {
         if (c == null) return
         // 工具覆盖:倒置橡皮 > 按住修饰(临时橡皮)> 一次性临时橡皮(改绑到单击类触发)
         val hold = holdActionProvider?.invoke()
@@ -852,9 +796,7 @@ class InkSurfaceView @JvmOverloads constructor(
         val batch = if (fixed) raw.map { fixedPressure(toPage(it)) } else raw.map(::toPage)
         c.beginStroke(batch.first(), override)
         if (batch.size > 1) c.extendStroke(batch.subList(1, batch.size))
-        if (frontActive && c.drawing) {
-            beginFrontStroke(raw.first(), c.activeSnapshot(), c.tool.pressureGamma)
-        }
+        beginFrontStroke(batch, c.activeTool)
         postInvalidateOnAnimation()
     }
 
@@ -891,14 +833,21 @@ class InkSurfaceView @JvmOverloads constructor(
         return out
     }
 
-    /** 记录并预测;返回视口坐标的预测事件(不可用/非 MOVE 返回 null) */
-    private fun predictorPredict(event: MotionEvent): MotionEvent? {
-        val p = predictor as? androidx.input.motionprediction.MotionEventPredictor ?: return null
-        if (event.actionMasked != MotionEvent.ACTION_MOVE) return null
-        return runCatching {
-            p.record(event)
-            p.predict()
-        }.getOrNull()
+    private fun predictTail(event: MotionEvent): List<InkPoint> {
+        val predicted = runCatching { predictor?.predict() }.getOrNull() ?: return emptyList()
+        return try {
+            if (predicted.eventTime <= event.eventTime) emptyList() else listOf(
+                InkPoint(pageX(predicted.x), pageY(predicted.y), predicted.pressure.coerceIn(0f, 1f),
+                    0f, 0f, predicted.eventTime)
+            )
+        } finally {
+            predicted.recycle()
+        }
+    }
+
+    private fun writingPoints(event: MotionEvent) = collectRaw(event).map {
+        val p = toPage(it)
+        if (fingerDrawing) fixedPressure(p) else p
     }
 
     // ---------------- 绘制 ----------------
@@ -1036,7 +985,7 @@ class InkSurfaceView @JvmOverloads constructor(
         PaperRenderer.draw(canvas, paperStyle, pageWidthPx, pageHeightPx, dotColor)
 
         if (c != null) {
-            val key = renderKey(c)
+            val key = c.renderStamp
             if (key != committedKey) rebuildCommitted(c, key)
         }
         canvas.drawPicture(committed)
@@ -1067,14 +1016,8 @@ class InkSurfaceView @JvmOverloads constructor(
             drawSelectionGuides(canvas, c)
         }
 
-        // 活动笔迹:Canvas 路径每帧重绘;前置缓冲路径由 GL 层绘制(跳过,避免重影)
-        val activeOnFront = frontActive && c?.drawing == true
-        if (!activeOnFront) {
-            c?.activeSnapshot()?.let { s ->
-                val path = StrokeRenderer.buildPath(s, mmToPx, c.tool.pressureGamma)
-                canvas.drawPath(path, paintFor(s.color, s.tool))
-            }
-        }
+        if (frontTrace != null && c?.drawing != true) cancelFrontStroke()
+        if (frontTrace == null && c != null) drawActiveInk(canvas, c)
         canvas.restore()
 
         // 以下屏幕空间元素裁剪到自身 bounds(interop canvas 不保证裁剪,防越界盖 chrome)
@@ -1093,9 +1036,47 @@ class InkSurfaceView @JvmOverloads constructor(
         canvas.restore() // 整体 bounds 裁剪(见 onDraw 开头)
     }
 
-    /** 缓存键:页面版本 + 选中集版本 + 压感曲线档(笔宽是样式,换档全页重绘) */
-    private fun renderKey(c: InkController): Long =
-        c.renderStamp * 4L + c.tool.pressureGamma.ordinal
+    /** 已确认的页坐标轨迹，只为新到的采样构建轮廓。 */
+    private var livePoints: List<InkPoint>? = null
+    private var liveCount = 0
+    private var liveTrace: PenTrace? = null
+    private val livePath = Path()
+    private val predictionPath = Path()
+
+    private fun drawActiveInk(canvas: Canvas, c: InkController) {
+        val points = c.confirmedPoints
+        if (points == null || !c.activeTool.isPen) {
+            livePoints = null
+            liveTrace = null
+            livePath.rewind()
+            c.activeSnapshot()?.let { canvas.drawPath(StrokeRenderer.buildPath(it, mmToPx), paintFor(it.color, it.tool)) }
+            return
+        }
+        val tool = c.activeTool
+        if (livePoints !== points) {
+            livePoints = points
+            liveCount = 0
+            livePath.rewind()
+            liveTrace = PenTrace(tool.tool, tool.baseWidthMm * mmToPx, tool.pressureGamma)
+        }
+        val trace = checkNotNull(liveTrace)
+        while (liveCount < points.size) trace.append(livePath, points[liveCount++])
+        val paint = paintFor(tool.color, tool.tool)
+        if (c.predictedTail.isEmpty()) {
+            canvas.drawPath(livePath, paint)
+        } else {
+            // Keep prediction out of the confirmed outline and its pressure filter.
+            predictionPath.rewind()
+            val prediction = trace.fork()
+            c.predictedTail.forEach { prediction.append(predictionPath, it) }
+            if (paint.alpha == 255) {
+                canvas.drawPath(livePath, paint)
+            } else {
+                predictionPath.addPath(livePath)
+            }
+            canvas.drawPath(predictionPath, paint)
+        }
+    }
 
     /** 选中元素统一应用组变换；控制柄在相同坐标系绘制，半径按视口和缩放补偿。 */
     private fun drawSelection(canvas: Canvas, c: InkController) {
@@ -1107,7 +1088,7 @@ class InkSurfaceView @JvmOverloads constructor(
             canvas.scale(t.scale, t.scale, t.pivotX, t.pivotY)
             for (element in c.page.orderedElements()) {
                 if (!c.isSelected(element.ref)) continue
-                drawElement(canvas, element, c, halo = true)
+                drawElement(canvas, element, halo = true)
             }
             val b = t.box
             val pad = 10f
@@ -1211,12 +1192,12 @@ class InkSurfaceView @JvmOverloads constructor(
         }
     }
 
-    private fun drawElement(canvas: Canvas, element: PageElement, c: InkController, halo: Boolean = false) {
+    private fun drawElement(canvas: Canvas, element: PageElement, halo: Boolean = false) {
         when (element) {
             is PageElement.Image -> ImageElementRenderer.draw(canvas, element.value, imageDir)
             is PageElement.Media -> MediaElementRenderer.draw(canvas, element.value)
             is PageElement.Ink -> {
-                val path = StrokeRenderer.buildPath(element.value, mmToPx, c.tool.pressureGamma)
+                val path = StrokeRenderer.buildPath(element.value, mmToPx)
                 if (halo) canvas.drawPath(path, selectionHaloPaint)
                 canvas.drawPath(path, paintFor(element.value.color, element.value.tool))
             }
@@ -1235,7 +1216,7 @@ class InkSurfaceView @JvmOverloads constructor(
             if (c.isSelected(element.ref)) continue
             if (element is PageElement.Image && element.value.id == imgDragId) continue
             if (element is PageElement.Card && element.value.id == cardDragId) continue
-            drawElement(canvas, element, c)
+            drawElement(canvas, element)
         }
         p.endRecording()
         committed = p
@@ -1272,7 +1253,7 @@ class InkSurfaceView @JvmOverloads constructor(
                     is PageElement.Image -> ImageElementRenderer.draw(canvas, element.value, imageDir)
                     is PageElement.Media -> MediaElementRenderer.draw(canvas, element.value)
                     is PageElement.Ink -> canvas.drawPath(
-                        StrokeRenderer.buildPath(element.value, mmToPx, c.tool.pressureGamma),
+                        StrokeRenderer.buildPath(element.value, mmToPx),
                         paintFor(element.value.color, element.value.tool),
                     )
                     is PageElement.Card -> AnnotationCardRenderer.draw(canvas, element.value, darkTheme, expanded = true)

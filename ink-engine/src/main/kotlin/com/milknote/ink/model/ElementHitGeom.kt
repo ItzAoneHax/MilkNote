@@ -91,7 +91,7 @@ object ElementHitGeom {
             val r = stroke.baseWidthMm * mmToPx / 2f
             return { r }
         }
-        val radii = StrokeRenderer.radii(stroke, mmToPx, PressureGamma.STANDARD)
+        val radii = StrokeRenderer.radii(stroke, mmToPx)
         return { i -> if (i in radii.indices) radii[i] else 0f }
     }
 

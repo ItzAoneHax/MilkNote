@@ -90,7 +90,7 @@ object PageRenderer {
                     val s = element.value
                     paint.color = s.color.toInt()
                     paint.alpha = if (s.tool == InkTool.HIGHLIGHTER) (255 * 0.45f).toInt() else 255
-                    canvas.drawPath(StrokeRenderer.buildPath(s, MM_TO_PX, com.milknote.ink.model.PressureGamma.STANDARD), paint)
+                    canvas.drawPath(StrokeRenderer.buildPath(s, MM_TO_PX), paint)
                 }
                 is PageElement.Card -> AnnotationCardRenderer.draw(canvas, element.value, dark = false, expanded = true)
             }

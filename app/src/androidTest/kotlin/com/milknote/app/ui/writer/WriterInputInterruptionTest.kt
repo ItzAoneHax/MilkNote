@@ -1,5 +1,8 @@
 package com.milknote.app.ui.writer
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -12,8 +15,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.milknote.ink.input.InkController
+import com.milknote.ink.model.InkPoint
+import com.milknote.ink.model.PressureGamma
 import com.milknote.ink.render.InkSurfaceView
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,6 +49,139 @@ class WriterInputInterruptionTest {
             block(surface, controller)
         }
         rule.waitForIdle()
+    }
+
+    @Test
+    fun stationaryStylusTapLeavesInkAtBothPageScales() = withSurface { surface, controller ->
+        fun tapAtScale(pageSize: Float): Set<Pair<Int, Int>> {
+            controller.loadStrokes()
+            surface.setPageSizePx(pageSize, pageSize)
+            val (x, y) = surface.pageToView(100f, 100f)
+            surface.send(MotionEvent.ACTION_DOWN, x, y, MotionEvent.TOOL_TYPE_STYLUS)
+            surface.send(MotionEvent.ACTION_UP, x, y, MotionEvent.TOOL_TYPE_STYLUS)
+            val image = surface.snapshotBitmap(pageSize.toInt(), withPaper = false)
+            return try {
+                buildSet {
+                    for (py in 90..110) for (px in 90..110) {
+                        if (Color.alpha(image.getPixel(px, py)) > 64) add(px to py)
+                    }
+                }
+            } finally {
+                image.recycle()
+            }
+        }
+        val first = tapAtScale(600f)
+        assertTrue("A stationary down/up must leave a visible dot", first.size > 4)
+        assertEquals(first, tapAtScale(1200f))
+    }
+
+    @Test
+    fun defaultPenRendersReadableLightStrokesAndRestrainedHeavyStrokes() = withSurface { surface, _ ->
+        val pressures = listOf(0.02f, 0.25f, 0.50f, 0.85f, 0.98f)
+        val expectedMm = listOf(0.49f, 0.57f, 0.70f, 0.87f, 0.91f)
+        val start = SystemClock.uptimeMillis()
+        pressures.forEachIndexed { i, pressure ->
+            for (step in 0..2) {
+                val (x, y) = surface.pageToView(210f + step * 20, 200f + i * 20)
+                val action = when (step) {
+                    0 -> MotionEvent.ACTION_DOWN
+                    1 -> MotionEvent.ACTION_MOVE
+                    else -> MotionEvent.ACTION_UP
+                }
+                surface.send(action, x, y, MotionEvent.TOOL_TYPE_STYLUS, pressure, start + i * 30 + step * 8)
+            }
+        }
+        val bitmap = surface.snapshotBitmap(1800, withPaper = false)
+        try {
+            val scale = bitmap.width / surface.pageWidthPx
+            expectedMm.forEachIndexed { i, mm ->
+                val x = (220 * scale).toInt()
+                val y = ((200 + i * 20) * scale).toInt()
+                val coverage = (y - 20..y + 20).sumOf { Color.alpha(bitmap.getPixel(x, it)) } / 255f
+                assertEquals("paper width at pressure ${pressures[i]}", mm, coverage / (scale * surface.mmToPx), 0.025f)
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    @Test
+    fun pressureRampKeepsItsPaperWidthAfterPinchZoom() = withSurface { surface, controller ->
+        val pressures = listOf(0.12f, 0.3f, 0.5f, 0.78f, 0.93f, 0.65f, 0.25f)
+        fun writeAndMeasure(): List<Int> {
+            controller.loadStrokes()
+            val start = SystemClock.uptimeMillis()
+            pressures.forEachIndexed { i, pressure ->
+                val (x, y) = surface.pageToView(210f + 10 * i, 240f)
+                val action = when (i) {
+                    0 -> MotionEvent.ACTION_DOWN
+                    pressures.lastIndex -> MotionEvent.ACTION_UP
+                    else -> MotionEvent.ACTION_MOVE
+                }
+                surface.send(action, x, y, MotionEvent.TOOL_TYPE_STYLUS, pressure, start + i * 8L)
+            }
+            val stroke = controller.page.strokes.single()
+            assertEquals(pressures, stroke.points.map { it.pressure })
+            val bitmap = surface.snapshotBitmap(1800, withPaper = false)
+            return try {
+                (0 until pressures.lastIndex).map { i ->
+                    (690..750).count { y ->
+                        Color.alpha(bitmap.getPixel((215 + 10 * i) * 3, y)) >= 128
+                    }
+                }
+            } finally {
+                bitmap.recycle()
+            }
+        }
+
+        val first = writeAndMeasure()
+        assertTrue("The heavy part should be wider than the light part", first.max() > first.min() + 3)
+        val before = surface.pageBoundsView().width()
+        surface.readingMode = true
+        val center = surface.width / 2f
+        val initialSpan = android.view.ViewConfiguration.get(surface.context).scaledMinimumScalingSpan + 40f
+        val start = SystemClock.uptimeMillis()
+        surface.send(MotionEvent.ACTION_DOWN, center - initialSpan / 2, 250f, MotionEvent.TOOL_TYPE_FINGER)
+        fun pinch(action: Int, factor: Float, step: Int) {
+            val half = initialSpan * factor / 2
+            surface.sendTwoPointers(action, center - half, 250f, center + half, 250f, start + step * 8L)
+        }
+        pinch(MotionEvent.ACTION_POINTER_DOWN, 1f, 1)
+        for (step in 1..10) pinch(MotionEvent.ACTION_MOVE, 1f + step * 0.15f, step + 1)
+        pinch(MotionEvent.ACTION_POINTER_UP, 2.5f, 12)
+        surface.send(MotionEvent.ACTION_UP, center - initialSpan * 1.25f, 250f, MotionEvent.TOOL_TYPE_FINGER,
+            time = start + 104L)
+        surface.readingMode = false
+        val after = surface.pageBoundsView().width()
+        assertTrue("Expected pinch zoom, page width was $before and is now $after", after > before * 1.4f)
+        assertEquals(first, writeAndMeasure())
+    }
+
+    @Test
+    fun reversalLooksTheSameWhileWritingAndAfterCommit() = withSurface { surface, controller ->
+        fun frame() = Bitmap.createBitmap(surface.width, surface.height, Bitmap.Config.ARGB_8888).also {
+            surface.draw(Canvas(it))
+        }
+        fun point(x: Float, y: Float, t: Long) = InkPoint(x, y, 0.32f, 0f, 0f, t)
+        surface.paperStyle = "blank"
+        controller.tool = controller.tool.copy(baseWidthMm = 1.8f, pressureGamma = PressureGamma.SENSITIVE)
+        controller.beginStroke(point(200f, 200f, 0))
+        controller.extendStroke(listOf(point(240f, 200f, 8), point(260f, 200f, 16)))
+        controller.predict(listOf(point(275f, 200f, 24)))
+        frame().recycle()
+        controller.extendStroke(listOf(point(250f, 200f, 24), point(220f, 230f, 32)))
+        val live = frame()
+        controller.endStroke()
+        controller.tool = controller.tool.copy(pressureGamma = PressureGamma.SOFT)
+        val committed = frame()
+        try {
+            val (x, y) = surface.pageToView(260f, 200f)
+            assertTrue(Color.red(live.getPixel(x.toInt(), y.toInt())) < 100)
+            assertTrue("Live ink must match the committed outline including the reversal", live.sameAs(committed))
+        } finally {
+            live.recycle()
+            committed.recycle()
+        }
     }
 
     @Test
@@ -82,13 +221,16 @@ class WriterInputInterruptionTest {
         assertEquals(0, controller.page.strokes.size)
     }
 
-    private fun InkSurfaceView.send(action: Int, x: Float, y: Float, toolType: Int) {
+    private fun InkSurfaceView.send(
+        action: Int, x: Float, y: Float, toolType: Int,
+        force: Float = 1f, time: Long = SystemClock.uptimeMillis(),
+    ) {
         val properties = MotionEvent.PointerProperties().apply { id = 0; this.toolType = toolType }
         val coordinates = MotionEvent.PointerCoords().apply {
-            this.x = x; this.y = y; pressure = 1f; size = 1f
+            this.x = x; this.y = y; pressure = force; size = 1f
         }
         val event = MotionEvent.obtain(
-            0L, SystemClock.uptimeMillis(), action, 1, arrayOf(properties), arrayOf(coordinates),
+            0L, time, action, 1, arrayOf(properties), arrayOf(coordinates),
             0, 0, 1f, 1f, 0, 0,
             if (toolType == MotionEvent.TOOL_TYPE_FINGER) InputDevice.SOURCE_TOUCHSCREEN else InputDevice.SOURCE_STYLUS,
             0,
@@ -100,9 +242,11 @@ class WriterInputInterruptionTest {
         }
     }
 
-    private fun InkSurfaceView.sendTwoPointers(action: Int, x1: Float, y1: Float, x2: Float, y2: Float) {
+    private fun InkSurfaceView.sendTwoPointers(
+        action: Int, x1: Float, y1: Float, x2: Float, y2: Float, time: Long = SystemClock.uptimeMillis(),
+    ) {
         val properties = arrayOf(
-            MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS },
+            MotionEvent.PointerProperties().apply { id = 0; toolType = if (readingMode) MotionEvent.TOOL_TYPE_FINGER else MotionEvent.TOOL_TYPE_STYLUS },
             MotionEvent.PointerProperties().apply { id = 1; toolType = MotionEvent.TOOL_TYPE_FINGER },
         )
         val coordinates = arrayOf(
@@ -113,7 +257,7 @@ class WriterInputInterruptionTest {
             action or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
         } else action
         val event = MotionEvent.obtain(
-            0L, SystemClock.uptimeMillis(), indexedAction, 2, properties, coordinates,
+            0L, time, indexedAction, 2, properties, coordinates,
             0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
         )
         try {

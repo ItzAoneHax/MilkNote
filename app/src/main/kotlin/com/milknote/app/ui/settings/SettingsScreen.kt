@@ -511,7 +511,7 @@ private fun WritingPage(
 ) {
     SettingsPageHeader("书写", "压感与出墨路径；更改即时生效")
     SettingsGroup {
-        SettingsSectionHeader("压感曲线", "轻触 0.3mm → 重按 2.2mm；示意线左轻右重")
+        SettingsSectionHeader("压感曲线", "示意笔迹从左到右逐渐加力")
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PressureGamma.entries.forEach { gamma ->
                 PressureCurveCard(
@@ -595,7 +595,7 @@ private fun PressureCurveCard(gamma: PressureGamma, selected: Boolean, onClick: 
                 val t = i / steps.toFloat()
                 val x = 4f + (size.width - 8f) * t
                 val y = size.height / 2f
-                val r = PressureCurve.MIN_RATIO + (PressureCurve.MAX_RATIO - PressureCurve.MIN_RATIO) * PressureCurve.curve(t, gamma)
+                val r = PressureCurve.widthRatio(com.milknote.ink.model.InkTool.PEN, t, gamma)
                 val radius = maxR * r / PressureCurve.MAX_RATIO
                 val p = Offset(x, y)
                 prev?.let { drawLine(ink, it, p, strokeWidth = radius * 2f, cap = StrokeCap.Round) }
