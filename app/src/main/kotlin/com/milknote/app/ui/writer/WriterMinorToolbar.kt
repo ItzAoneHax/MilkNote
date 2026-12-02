@@ -6,6 +6,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,7 +54,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.border
@@ -119,7 +124,7 @@ private class MinorItems(
     val onColor: (Long) -> Unit,
     val onColorDetail: (Int) -> Unit,
     val onWidth: (Float) -> Unit,
-    val onEraserWidth: (Float) -> Unit,
+    val onEraserPreset: (String) -> Unit,
     val onLassoMode: (LassoMode) -> Unit,
     val onLassoFilter: (LassoContent) -> Unit,
     val onLassoSettings: () -> Unit,
@@ -161,7 +166,7 @@ internal fun WriterMinorToolbar(
     onColor: (Long) -> Unit,
     onColorDetail: (Int) -> Unit = {},
     onWidth: (Float) -> Unit,
-    onEraserWidth: (Float) -> Unit,
+    onEraserPreset: (String) -> Unit,
     onLassoMode: (LassoMode) -> Unit,
     onLassoFilter: (LassoContent) -> Unit,
     onLassoSettings: () -> Unit,
@@ -181,13 +186,16 @@ internal fun WriterMinorToolbar(
     val spec = writerMinorSpec(selectedTool, state.toolSettings)
     val items = MinorItems(
         state, selectedTool, textStyle, shapeTool, shapeColor, shapeWidth,
-        onColor, onColorDetail, onWidth, onEraserWidth, onLassoMode, onLassoFilter, onLassoSettings,
+        onColor, onColorDetail, onWidth, onEraserPreset, onLassoMode, onLassoFilter, onLassoSettings,
         onImage, onTextEditor, onTextStyle, onShapeTool, onShapeColor,
         onShapeWidth, onStartShape, onSnip, onTape, onMaterials,
     )
     val listState = rememberLazyListState()
     LaunchedEffect(selectedTool) { listState.scrollToItem(0) }
     val vertical = dock == MinorDock.LEFT || dock == MinorDock.RIGHT
+    val eraserActive = spec.kind == WriterMinorKind.ERASER
+    val separateEraserSizes = eraserActive && !vertical && maxWidth < 690.dp
+    val tuneLabel = if (eraserActive) "橡皮设置" else "笔盒与参数"
     val reduced = LocalMilkMotion.current
     val dark = LocalMilkDark.current
     val scope = rememberCoroutineScope()
@@ -330,40 +338,66 @@ internal fun WriterMinorToolbar(
                     .semantics { contentDescription = "笔匣内容,可纵向滚动" },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) { minorToolItems(items, enabled, spec) }
-            DockIcon(MilkIcons.Sliders, "笔盒与参数", true, false, onTune, "writer-tune")
+            DockIcon(MilkIcons.Sliders, tuneLabel, true, false, onTune, "writer-tune")
             DockIcon(MilkIcons.SnipSpark, "框选提问", enabled, false, onSnip, "writer-snip", accent = true)
             DockIcon(MilkIcons.ChevronUp, "收起笔匣", true, false, onCollapse, "writer-collapse-minor")
         }
     } else {
-        Row(
-            Modifier
-                .widthIn(max = maxWidth)
-                .height(WriterMinorToolbarHeight + 8.dp)
-                .then(dockLayer)
-                .milkGlassRim(shape, dark = dark, elevation = rimElevation)
-                .padding(horizontal = 4.dp)
-                .semantics { contentDescription = "书写页悬浮笔匣" },
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            Modifier.widthIn(max = maxWidth).then(dockLayer),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            handle()
-            DockIcon(MilkIcons.Undo, "撤销", state.canUndo && enabled, false, onUndo, "writer-undo")
-            DockIcon(MilkIcons.Redo, "重做", state.canRedo && enabled, false, onRedo, "writer-redo")
-            DockDivider(vertical = false)
-            DockTools(vertical = false, state = state, selectedTool = selectedTool, enabled = enabled, onTool = onTool)
-            DockDivider(vertical = false)
-            LazyRow(
-                state = listState,
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .height(WriterMinorToolbarHeight)
-                    .testTag("writer-minor-tools")
-                    .semantics { contentDescription = "笔匣内容,可横向滚动" },
-                horizontalArrangement = if (listState.canScrollForward || listState.canScrollBackward) Arrangement.Start else Arrangement.Center,
+            val sizeBar: @Composable () -> Unit = {
+                Row(
+                    Modifier
+                        .height(48.dp)
+                        .milkGlassRim(shape, dark = dark, elevation = rimElevation)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 6.dp)
+                        .testTag("writer-minor-tools"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    state.toolSettings.eraserPresets.equipped.forEachIndexed { index, preset ->
+                        EraserPresetChip(preset, index, preset.id == state.toolSettings.eraserPresets.selectedId, enabled, onEraserPreset)
+                    }
+                    DockDivider(vertical = false)
+                    DockIcon(MilkIcons.Sliders, tuneLabel, true, false, onTune, "writer-tune")
+                }
+            }
+            if (separateEraserSizes && dock == MinorDock.BOTTOM) sizeBar()
+            Row(
+                Modifier
+                    .height(WriterMinorToolbarHeight + 8.dp)
+                    .milkGlassRim(shape, dark = dark, elevation = rimElevation)
+                    .then(if (separateEraserSizes) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
+                    .padding(horizontal = 4.dp)
+                    .semantics { contentDescription = "书写页悬浮笔匣" },
                 verticalAlignment = Alignment.CenterVertically,
-            ) { minorToolItems(items, enabled, spec) }
-            DockIcon(MilkIcons.Sliders, "笔盒与参数", true, false, onTune, "writer-tune")
-            DockIcon(MilkIcons.SnipSpark, "框选提问", enabled, false, onSnip, "writer-snip", accent = true)
-            DockIcon(MilkIcons.ChevronUp, "收起笔匣", true, false, onCollapse, "writer-collapse-minor")
+            ) {
+                handle()
+                DockIcon(MilkIcons.Undo, "撤销", state.canUndo && enabled, false, onUndo, "writer-undo")
+                DockIcon(MilkIcons.Redo, "重做", state.canRedo && enabled, false, onRedo, "writer-redo")
+                DockDivider(vertical = false)
+                DockTools(vertical = false, state = state, selectedTool = selectedTool, enabled = enabled, onTool = onTool)
+                DockDivider(vertical = false)
+                if (!separateEraserSizes) {
+                    LazyRow(
+                        state = listState,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .height(if (eraserActive) 48.dp else WriterMinorToolbarHeight)
+                            .testTag("writer-minor-tools")
+                            .semantics { contentDescription = "笔匣内容,可横向滚动" },
+                        horizontalArrangement = if (listState.canScrollForward || listState.canScrollBackward) Arrangement.Start else Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) { minorToolItems(items, enabled, spec) }
+                    DockIcon(MilkIcons.Sliders, tuneLabel, true, false, onTune, "writer-tune")
+                }
+                DockIcon(MilkIcons.SnipSpark, "框选提问", enabled, false, onSnip, "writer-snip", accent = true)
+                DockIcon(MilkIcons.ChevronUp, "收起笔匣", true, false, onCollapse, "writer-collapse-minor")
+            }
+            if (separateEraserSizes && dock != MinorDock.BOTTOM) sizeBar()
         }
     }
 }
@@ -538,17 +572,11 @@ private fun LazyListScope.minorToolItems(items: MinorItems, enabled: Boolean, sp
             }
         }
         WriterMinorKind.ERASER -> {
-            items(spec.widths.size, key = { "eraser-$it" }) { index ->
-                val width = spec.widths[index]
-                MinorWidthDot(
-                    diameter = listOf(4.dp, 10.dp, 22.dp)[index],
-                    label = listOf("小橡皮", "中橡皮", "大橡皮")[index],
-                    selected = abs(state.toolSettings.eraserWidthMm - width) < 0.1f,
-                    enabled = enabled,
-                    tag = "writer-eraser-width-$index",
-                    asBar = false,
-                    onClick = { items.onEraserWidth(width) },
-                )
+            val presets = state.toolSettings.eraserPresets
+            val equipped = presets.equipped
+            items(equipped.size, key = { "eraser-${equipped[it].id}" }) { index ->
+                val preset = equipped[index]
+                EraserPresetChip(preset, index, preset.id == presets.selectedId, enabled, items.onEraserPreset)
             }
         }
         WriterMinorKind.LASSO -> {
@@ -667,6 +695,39 @@ private fun LazyListScope.minorToolItems(items: MinorItems, enabled: Boolean, sp
     }
 }
 
+@Composable
+private fun EraserPresetChip(
+    preset: EraserPreset,
+    index: Int,
+    selected: Boolean,
+    enabled: Boolean,
+    onSelect: (String) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val label = "${eraserDiameterText(preset.diameterMm)} mm"
+    Box(
+        Modifier
+            .widthIn(min = 56.dp)
+            .height(48.dp)
+            .padding(horizontal = 2.dp, vertical = 5.dp)
+            .clip(PillShape)
+            .background(if (selected) cs.primary else Color.Transparent)
+            .border(1.dp, if (selected) Color.Transparent else cs.outline, PillShape)
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = { onSelect(preset.id) })
+            .testTag("writer-eraser-width-$index")
+            .semantics { contentDescription = "橡皮直径 $label" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = MilkText.micro,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = (if (selected) cs.onPrimary else cs.onSurface).copy(alpha = if (enabled) 1f else 0.38f),
+            maxLines = 1,
+        )
+    }
+}
+
 private fun lassoFilterIcon(filter: LassoContent): ImageVector = when (filter) {
     LassoContent.INK -> MilkIcons.InkStroke
     LassoContent.SHAPE -> MilkIcons.Shapes
@@ -735,7 +796,6 @@ private fun MinorWidthDot(
     enabled: Boolean,
     onClick: () -> Unit,
     tag: String,
-    asBar: Boolean = true,
 ) {
     val cs = MaterialTheme.colorScheme
     Box(
@@ -746,32 +806,23 @@ private fun MinorWidthDot(
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        if (asBar) {
-            val barHeight = when {
-                diameter <= 5.dp -> 1.6.dp
-                diameter <= 8.dp -> 3.dp
-                else -> 5.dp
-            }
+        val barHeight = when {
+            diameter <= 5.dp -> 1.6.dp
+            diameter <= 8.dp -> 3.dp
+            else -> 5.dp
+        }
+        Box(
+            Modifier
+                .size(28.dp, 28.dp)
+                .clip(CircleShape)
+                .background(if (selected) cs.primary.copy(alpha = 0.12f) else Color.Transparent),
+            contentAlignment = Alignment.Center,
+        ) {
             Box(
                 Modifier
-                    .size(28.dp, 28.dp)
-                    .clip(CircleShape)
-                    .background(if (selected) cs.primary.copy(alpha = 0.12f) else Color.Transparent),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    Modifier
-                        .width(15.dp)
-                        .height(barHeight)
-                        .clip(PillShape)
-                        .background(if (selected) cs.primary else cs.onSurfaceVariant),
-                )
-            }
-        } else {
-            Box(
-                Modifier
-                    .size(diameter.coerceAtMost(20.dp))
-                    .clip(CircleShape)
+                    .width(15.dp)
+                    .height(barHeight)
+                    .clip(PillShape)
                     .background(if (selected) cs.primary else cs.onSurfaceVariant),
             )
         }

@@ -24,12 +24,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +63,7 @@ import com.milknote.app.ui.common.MilkButtonVariant
 import com.milknote.app.ui.common.MilkCenterPanel
 import com.milknote.app.ui.common.MilkTextField
 import com.milknote.app.ui.common.MilkIconButton
+import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkPanelHeader
 import com.milknote.app.ui.common.MilkSectionLabel
 import com.milknote.app.ui.common.MilkSegmented
@@ -83,7 +86,7 @@ import kotlin.math.roundToInt
 
 /**
  * 笔设置中央面板(2026-11 重设计):标准浮层头(笔图标 + 标题 + 关闭)+ 眉标分区
- * (笔迹预览 / 粗细 / 压感灵敏度 / 专属色板);橡皮分支 = 大小芯片 + 擦除内容开关列表。
+ * (笔迹预览 / 粗细 / 压感灵敏度 / 专属色板);橡皮分支 = 尺寸预设 + 擦除内容开关。
  */
 @Composable
 internal fun PenSettingsDialog(
@@ -93,7 +96,9 @@ internal fun PenSettingsDialog(
     onWidth: (Float) -> Unit,
     onSelectColor: (Long) -> Unit,
     onColorDetail: (Int) -> Unit,
-    onEraserWidth: (Float) -> Unit = {},
+    onSaveEraserPreset: (String?, Float) -> Unit = { _, _ -> },
+    onEquipEraserPreset: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteEraserPreset: (String) -> Unit = {},
     onEraseTarget: (InkTool, Boolean) -> Unit = { _, _ -> },
     onAutoRevert: (Boolean) -> Unit = {},
     onGamma: (PressureGamma) -> Unit = {},
@@ -103,9 +108,27 @@ internal fun PenSettingsDialog(
     onClearPresets: () -> Unit = {},
 ) {
     if (tool == InkTool.ERASER) {
+        val presets = settings.eraserPresets
+        var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+        var diameterInput by rememberSaveable { mutableStateOf("") }
+        val editingPreset = presets.all.firstOrNull { it.id == editingId }
+        val editing = editingId != null
+        val diameter = diameterInput.trim().replace(',', '.').toFloatOrNull()
+            ?.takeIf { it in EraserPresets.sizeRange }
+        val close = { if (editing) editingId = null else onDismiss() }
+        val save = {
+            if (diameter != null) {
+                onSaveEraserPreset(editingPreset?.id, diameter)
+                editingId = null
+            }
+        }
         MilkCenterPanel(
-            title = "橡皮",
-            onDismiss = onDismiss,
+            title = when {
+                !editing -> "橡皮设置"
+                editingPreset == null -> "添加橡皮预设"
+                else -> "编辑橡皮预设"
+            },
+            onDismiss = close,
             maxWidth = 460.dp,
             icon = {
                 val cs = MaterialTheme.colorScheme
@@ -121,55 +144,43 @@ internal fun PenSettingsDialog(
                 }
             },
             footer = {
-                Spacer(Modifier.weight(1f))
-                MilkButton(label = "完成", onClick = onDismiss)
-            },
-        ) {
-            Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()).testTag("writer-panel-scroll")) {
-                Spacer(Modifier.height(6.dp))
-                MilkSectionLabel("橡皮大小", description = "按住擦过即整笔划删除")
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(2f to "小", 5f to "中", 9f to "大").forEach { (mm, label) ->
-                        com.milknote.app.ui.common.MilkChip(
-                            label = "$label · ${mm.toInt()} mm",
-                            selected = abs(settings.eraserWidthMm - mm) < 0.1f,
-                            onClick = { onEraserWidth(mm) },
-                            small = true,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(24.dp))
-                MilkSectionLabel("擦除内容", description = "关闭后橡皮划过该类笔迹不再删除；胶带 / 图片 / 文字卡片不受橡皮影响")
-                Spacer(Modifier.height(6.dp))
-                val eraseGroups = listOf(
-                    Triple("擦除画笔", listOf(InkTool.PEN, InkTool.BALL), "writer-eraser-target-ink"),
-                    Triple("擦除荧光笔", listOf(InkTool.HIGHLIGHTER), "writer-eraser-target-highlighter"),
-                    Triple("擦除图案笔", listOf(InkTool.DOODLE), "writer-eraser-target-doodle"),
-                    Triple("擦除图形", listOf(
-                        InkTool.LINE, InkTool.DASHED_LINE, InkTool.ARROW,
-                        InkTool.RECT, InkTool.OVAL, InkTool.TRIANGLE, InkTool.STAR, InkTool.POLYGON,
-                    ), "writer-eraser-target-shape"),
-                )
-                eraseGroups.forEachIndexed { index, (label, tools, tag) ->
-                    val on = tools.any { it in settings.eraserTargets }
-                    if (index > 0) PanelHairline()
-                    PanelSwitchRow(
-                        label = label,
-                        checked = on,
-                        tag = tag,
-                        onChange = { enabled -> tools.forEach { onEraseTarget(it, enabled) } },
+                if (editingPreset != null) {
+                    MilkButton(
+                        label = "删除", variant = MilkButtonVariant.TEXT, destructive = true,
+                        enabled = !editingPreset.equipped || presets.canChangeEquipment(editingPreset),
+                        onClick = { onDeleteEraserPreset(editingPreset.id); editingId = null },
                     )
                 }
-                PanelHairline()
-                PanelSwitchRow(
-                    label = "自动切回画笔",
-                    description = "擦完一笔后自动回到原书写笔（千本「自动取消」）",
-                    checked = settings.eraserAutoRevert,
-                    tag = "writer-eraser-auto-revert",
-                    onChange = onAutoRevert,
-                )
-                Spacer(Modifier.height(MilkSpace.sm))
+                Spacer(Modifier.weight(1f))
+                if (editing) {
+                    MilkButton(label = "取消", variant = MilkButtonVariant.TEXT, onClick = close)
+                    MilkButton(label = "保存", enabled = diameter != null, onClick = save)
+                } else {
+                    MilkButton(label = "完成", onClick = onDismiss)
+                }
+            },
+        ) {
+            val listScroll = rememberScrollState()
+            val editorScroll = rememberScrollState()
+            val scroll = if (editing) editorScroll else listScroll
+            Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(scroll).testTag("writer-panel-scroll")) {
+                Spacer(Modifier.height(6.dp))
+                if (editing) {
+                    EraserPresetEditor(diameterInput, diameter, editingPreset?.diameterMm ?: presets.selected.diameterMm,
+                        onInput = { diameterInput = it }, onSave = save)
+                } else {
+                    EraserPresetList(
+                        presets = presets,
+                        onEdit = { preset ->
+                            editingId = preset?.id.orEmpty()
+                            diameterInput = eraserDiameterText(preset?.diameterMm ?: presets.selected.diameterMm)
+                        },
+                        onEquip = onEquipEraserPreset,
+                    )
+                    Spacer(Modifier.height(24.dp))
+                    EraserBehaviorSettings(settings, onEraseTarget, onAutoRevert)
+                    Spacer(Modifier.height(MilkSpace.sm))
+                }
             }
         }
         return
@@ -324,6 +335,138 @@ private fun PanelHairline() {
     androidx.compose.material3.HorizontalDivider(
         color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
         modifier = Modifier.padding(start = 0.dp),
+    )
+}
+
+@Composable
+private fun EraserPresetList(
+    presets: EraserPresets,
+    onEdit: (EraserPreset?) -> Unit,
+    onEquip: (String, Boolean) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val equipped = presets.equipped.size
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("尺寸预设", style = MilkText.body, color = cs.onSurface, modifier = Modifier.weight(1f))
+        MilkButton(
+            label = "添加预设",
+            onClick = { onEdit(null) },
+            modifier = Modifier.testTag("writer-eraser-add"),
+            variant = MilkButtonVariant.SECONDARY,
+            size = MilkButtonSize.SMALL,
+            leading = { Icon(MilkIcons.Add, null, Modifier.size(14.dp)) },
+        )
+    }
+    Text(
+        if (equipped == EraserPresets.toolbarLimit) "工具栏 $equipped/3 · 关闭一项即可替换"
+        else "工具栏 $equipped/3",
+        style = MilkText.caption,
+        color = cs.onSurfaceVariant,
+        modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+    )
+    presets.all.forEach { preset ->
+        PanelHairline()
+        val label = "${eraserDiameterText(preset.diameterMm)} mm"
+        val selected = preset.id == presets.selectedId
+        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
+            EraserSizePreview(preset.diameterMm, Modifier.size(34.dp))
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MilkText.body, color = if (selected) cs.primary else cs.onSurface)
+                if (selected) Text("当前使用", style = MilkText.caption, color = cs.onSurfaceVariant)
+            }
+            MilkIconButton(
+                MilkIcons.Edit, "编辑 $label", { onEdit(preset) },
+                modifier = Modifier.testTag("writer-eraser-edit-${preset.id}"), iconSize = 16.dp,
+            )
+            MilkSwitch(
+                checked = preset.equipped,
+                enabled = presets.canChangeEquipment(preset),
+                onChange = { onEquip(preset.id, it) },
+                modifier = Modifier.testTag("writer-eraser-equip-${preset.id}")
+                    .semantics { contentDescription = "$label 显示在工具栏" },
+            )
+        }
+    }
+}
+
+@Composable
+private fun EraserPresetEditor(
+    input: String,
+    diameter: Float?,
+    initialDiameter: Float,
+    onInput: (String) -> Unit,
+    onSave: () -> Unit,
+) {
+    val previewDiameter = diameter ?: initialDiameter
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        MilkTextField(
+            value = input,
+            onValueChange = onInput,
+            modifier = Modifier.weight(1f).testTag("writer-eraser-diameter"),
+            label = "直径 (mm)",
+            keyboardType = KeyboardType.Decimal,
+            imeAction = ImeAction.Done,
+            onDone = onSave,
+        )
+        EraserSizePreview(previewDiameter, Modifier.padding(start = 12.dp).size(48.dp))
+    }
+    MilkSlider(
+        value = previewDiameter,
+        onValueChange = { onInput(eraserDiameterText((it * 10).roundToInt() / 10f)) },
+        valueRange = EraserPresets.sizeRange,
+        modifier = Modifier.testTag("writer-eraser-diameter-slider").semantics { contentDescription = "橡皮直径" },
+    )
+    Text(
+        if (diameter == null && input.isNotBlank()) "请输入 2–12 mm 之间的直径" else "2–12 mm",
+        style = MilkText.caption,
+        color = if (diameter == null && input.isNotBlank()) MaterialTheme.colorScheme.error
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun EraserSizePreview(diameter: Float, modifier: Modifier) {
+    val outline = MaterialTheme.colorScheme.onSurfaceVariant
+    Canvas(modifier) {
+        val radius = (diameter * 1.1f).dp.toPx()
+        drawCircle(outline, radius, style = Stroke(width = 2.4.dp.toPx()))
+        drawCircle(Color.White, radius, style = Stroke(width = 1.2.dp.toPx()))
+    }
+}
+
+@Composable
+private fun EraserBehaviorSettings(
+    settings: WriterToolSettings,
+    onEraseTarget: (InkTool, Boolean) -> Unit,
+    onAutoRevert: (Boolean) -> Unit,
+) {
+    MilkSectionLabel("擦除内容", description = "笔迹碰到橡皮范围时整笔擦除")
+    Spacer(Modifier.height(6.dp))
+    val eraseGroups = listOf(
+        Triple("擦除画笔", listOf(InkTool.PEN, InkTool.BALL), "writer-eraser-target-ink"),
+        Triple("擦除荧光笔", listOf(InkTool.HIGHLIGHTER), "writer-eraser-target-highlighter"),
+        Triple("擦除图案笔", listOf(InkTool.DOODLE), "writer-eraser-target-doodle"),
+        Triple("擦除图形", listOf(
+            InkTool.LINE, InkTool.DASHED_LINE, InkTool.ARROW,
+            InkTool.RECT, InkTool.OVAL, InkTool.TRIANGLE, InkTool.STAR, InkTool.POLYGON,
+        ), "writer-eraser-target-shape"),
+    )
+    eraseGroups.forEachIndexed { index, (label, tools, tag) ->
+        if (index > 0) PanelHairline()
+        PanelSwitchRow(
+            label = label,
+            checked = tools.any { it in settings.eraserTargets },
+            tag = tag,
+            onChange = { enabled -> tools.forEach { onEraseTarget(it, enabled) } },
+        )
+    }
+    PanelHairline()
+    PanelSwitchRow(
+        label = "自动切回画笔",
+        checked = settings.eraserAutoRevert,
+        tag = "writer-eraser-auto-revert",
+        onChange = onAutoRevert,
     )
 }
 

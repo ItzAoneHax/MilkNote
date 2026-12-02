@@ -17,6 +17,7 @@ import com.milknote.ink.model.PageElement
 import com.milknote.ink.model.PageInkState
 import com.milknote.ink.model.Stroke
 import com.milknote.ink.model.StrokeGeom
+import com.milknote.ink.model.ToolConfig
 import com.milknote.ink.model.isShape
 import com.milknote.ink.model.nextZIndex
 import com.milknote.ink.model.orderedElements
@@ -69,6 +70,12 @@ data class SelectionGuide(val vertical: Boolean, val position: Float, val start:
 class InkController {
 
     val page = PageInkState()
+
+    private var eraserHitTester: EraserHitTester? = null
+    private val erasedStrokeIds = mutableSetOf<String>()
+    private var erasePreviewStamp = 0L
+
+    internal fun isErasedInPreview(id: String): Boolean = id in erasedStrokeIds
 
     var tool: com.milknote.ink.model.ToolConfig = com.milknote.ink.model.ToolConfig()
         set(value) { field = value; notifyInvalidate() }
@@ -772,8 +779,8 @@ class InkController {
         notifyInvalidate()
     }
 
-    /** 渲染缓存失效键(页面版本 + 选中集版本 + 图片拖动版本) */
-    val renderStamp: Long get() = page.version * 1_000_003L + selectionStamp + imageDragStamp
+    /** 渲染缓存失效键(页面版本 + 选中集版本 + 图片拖动版本 + 擦除预览版本) */
+    val renderStamp: Long get() = page.version * 1_000_003L + selectionStamp + imageDragStamp + erasePreviewStamp
 
     /** 改绑 TEMP_ERASER 到单击类触发时:下一笔临时为橡皮(取用即复位) */
     @Volatile var oneShotEraser: Boolean = false
@@ -813,23 +820,41 @@ class InkController {
         (if (tool == InkTool.HIGHLIGHTER) base * 4f else base) * mmToPx / 2f
 
     fun beginStroke(first: InkPoint, toolOverride: com.milknote.ink.model.ToolConfig? = null) {
+        beginStroke(first, toolOverride, null)
+    }
+
+    internal fun beginStroke(first: InkPoint, toolOverride: ToolConfig?, hitTester: EraserHitTester?) {
         if (activePoints != null) endStroke()
         activeToolOverride = toolOverride ?: tool
         activeStartedAtMillis = System.currentTimeMillis()
         activePoints = mutableListOf(first)
         predictedTail = emptyList()
+        if (activeTool.tool == InkTool.ERASER) {
+            clearSelection()
+            eraserHitTester = hitTester
+            previewErase(first, first)
+            notifyInvalidate()
+        }
     }
 
     fun extendStroke(points: List<InkPoint>, prediction: List<InkPoint> = emptyList()) {
         val pts = activePoints ?: return
         if (points.isEmpty()) return
-        predictedTail = prediction
+        if (activeTool.tool == InkTool.ERASER) {
+            var previous = pts.last()
+            points.forEach { point ->
+                if (previous.x != point.x || previous.y != point.y) previewErase(previous, point)
+                previous = point
+            }
+        } else {
+            predictedTail = prediction
+        }
         pts.addAll(points)
         notifyInvalidate()
     }
 
     fun predict(points: List<InkPoint>) {
-        if (activePoints == null) { predictedTail = emptyList(); return }
+        if (activePoints == null || activeTool.tool == InkTool.ERASER) { predictedTail = emptyList(); return }
         predictedTail = points
         notifyInvalidate()
     }
@@ -855,11 +880,12 @@ class InkController {
         when (t.tool) {
             InkTool.LASER -> notifyInvalidate() // 仅活动轨迹；不进入 InkOp、文件或撤销栈
             InkTool.ERASER -> {
-                page.eraseStrokes(stroke, eraserTargets)?.let { op ->
+                page.removeStrokes { isErasedInPreview(it.id) }?.let { op ->
                     page.apply(op)
                     emitApply(op)
-                    notifyInvalidate()
                 }
+                clearErasePreview()
+                notifyInvalidate()
                 if (eraserAutoRevert) onEraserUsed?.invoke()
             }
             else -> {
@@ -876,7 +902,29 @@ class InkController {
         activePoints = null
         activeStartedAtMillis = 0L
         predictedTail = emptyList()
+        clearErasePreview()
         notifyInvalidate()
+    }
+
+    private fun previewErase(from: InkPoint, to: InkPoint) {
+        val radius = activeTool.baseWidthMm * StrokeGeom.MM_TO_PX / 2f
+        val matches = eraserHitTester?.sweep(from, to, radius)
+        val before = erasedStrokeIds.size
+        val targets = eraserTargets
+        for (stroke in page.strokes) {
+            if (stroke.id in erasedStrokeIds || (targets != null && stroke.tool !in targets)) continue
+            if (matches?.invoke(stroke) ?: StrokeGeom.intersects(stroke, from, to, radius)) {
+                erasedStrokeIds.add(stroke.id)
+            }
+        }
+        if (before != erasedStrokeIds.size) erasePreviewStamp++
+    }
+
+    private fun clearErasePreview() {
+        eraserHitTester = null
+        if (erasedStrokeIds.isEmpty()) return
+        erasedStrokeIds.clear()
+        erasePreviewStamp++
     }
 
     /** 撤销;统一流写 Undo 动作码,旧 onCommit 仍收到反向记录(兼容) */
@@ -1275,6 +1323,7 @@ class InkController {
         activeStartedAtMillis = 0L
         activeToolOverride = null
         predictedTail = emptyList()
+        clearErasePreview()
         clearSelection()
         notifyInvalidate()
     }
@@ -1308,6 +1357,7 @@ class InkController {
         images: List<ImageElement> = emptyList(),
         media: List<MediaElement> = emptyList(),
     ) {
+        cancelStroke()
         clearSelection()
         page.reset(strokes, cards, images, media)
         notifyInvalidate()
@@ -1322,6 +1372,7 @@ class InkController {
         activeStartedAtMillis = 0L
         activeToolOverride = null
         predictedTail = emptyList()
+        clearErasePreview()
         lassoLoop = null
         lassoStart = null
         lassoArmed = false

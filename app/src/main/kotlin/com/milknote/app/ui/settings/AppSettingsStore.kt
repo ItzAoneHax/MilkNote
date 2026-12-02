@@ -30,6 +30,7 @@ data class AppSettings(
     val trashDays: Int = 30,               // 回收站保留天数;0 = 永久保留
     val swipeNewPage: Boolean = true,      // 末页继续右滑自动新建页
     val penPresets: String = "",           // 笔盒收藏(编码字符串,见 WriterToolSettings.PenPreset)
+    val eraserPresets: String = "",
 )
 
 /**
@@ -55,6 +56,7 @@ class AppSettingsStore(context: Context) {
             trashDays = prefs[KEY_TRASH_DAYS] ?: 30,
             swipeNewPage = prefs[KEY_SWIPE_NEW_PAGE] ?: true,
             penPresets = prefs[KEY_PEN_PRESETS] ?: "",
+            eraserPresets = prefs[KEY_ERASER_PRESETS] ?: "",
         )
     }
 
@@ -102,6 +104,10 @@ class AppSettingsStore(context: Context) {
         store.edit { it[KEY_PEN_PRESETS] = encoded }
     }
 
+    suspend fun updateEraserPresets(transform: (String) -> String) {
+        store.edit { it[KEY_ERASER_PRESETS] = transform(it[KEY_ERASER_PRESETS].orEmpty()) }
+    }
+
     private companion object {
         val KEY_FRONT_BUFFER = booleanPreferencesKey("front_buffer_ink")
         val KEY_GAMMA = stringPreferencesKey("pressure_gamma")
@@ -114,5 +120,6 @@ class AppSettingsStore(context: Context) {
         val KEY_TRASH_DAYS = intPreferencesKey("trash_days")
         val KEY_SWIPE_NEW_PAGE = booleanPreferencesKey("swipe_new_page")
         val KEY_PEN_PRESETS = stringPreferencesKey("pen_presets")
+        val KEY_ERASER_PRESETS = stringPreferencesKey("eraser_presets")
     }
 }

@@ -85,26 +85,46 @@ object StrokeGeom {
 
     private fun pt(x: Float, y: Float, t: Long) = InkPoint(x, y, 0f, 0f, 0f, t)
 
-    /** 擦除判定:eraser 轨迹(按其宽度扩张)与目标几何(形状 = 可见轮廓)相交,且有点落在扩张盒内 */
+    /** 无渲染器时，按目标折线与扫过的圆形笔尖判定。 */
     fun intersects(target: Stroke, eraser: Stroke): Boolean {
-        val half = eraser.baseWidthMm * MM_TO_PX * 0.5f + 2f
-        val eb = bounds(eraser).expand(half)
-        if (!eb.intersects(bounds(target))) return false
-        val targetPts = polyline(target)
-        for (p in targetPts) if (eb.contains(p.x, p.y)) return true
-        // 点阵皆在盒外但轨迹可能穿过:退化为线段相交采样(目标轨迹点到 eraser 线段距离)
-        val eps = targetPts
-        val pts = eraser.points
-        if (eps.size < 2 || pts.size < 2) return false
-        for (i in 1 until eps.size) for (j in 1 until pts.size) {
-            if (segIntersects(eps[i - 1].x, eps[i - 1].y, eps[i].x, eps[i].y,
-                    pts[j - 1].x, pts[j - 1].y, pts[j].x, pts[j].y)) return true
+        val radius = eraser.baseWidthMm * MM_TO_PX / 2f
+        return eraser.points.indices.any { i ->
+            intersects(target, eraser.points[(i - 1).coerceAtLeast(0)], eraser.points[i], radius)
         }
-        return false
     }
 
-    /** 1mm ≈ px(按 160dpi 屏幕 xhdpi 基准;精确换算由渲染层注入,此处取保守常量) */
-    const val MM_TO_PX = 3.78f
+    internal fun intersects(target: Stroke, from: InkPoint, to: InkPoint, radius: Float): Boolean {
+        val reach = radius + target.baseWidthMm * MM_TO_PX / 2f
+        if (!segmentBounds(from, to).expand(reach + 32f).intersects(bounds(target))) return false
+        val points = polyline(target)
+        val limit = reach * reach
+        return points.indices.any { i ->
+            val a = points[(i - 1).coerceAtLeast(0)]
+            val b = points[i]
+            segIntersects(a.x, a.y, b.x, b.y, from.x, from.y, to.x, to.y) ||
+                pointSegmentDistanceSquared(a, from, to) <= limit ||
+                pointSegmentDistanceSquared(b, from, to) <= limit ||
+                pointSegmentDistanceSquared(from, a, b) <= limit ||
+                pointSegmentDistanceSquared(to, a, b) <= limit
+        }
+    }
+
+    internal fun segmentBounds(a: InkPoint, b: InkPoint) =
+        Box(minOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y))
+
+    /** 纸面坐标中一毫米对应的像素数，视口缩放前。 */
+    const val MM_TO_PX = 5.67f
+
+    private fun pointSegmentDistanceSquared(p: InkPoint, a: InkPoint, b: InkPoint): Float {
+        val dx = b.x - a.x
+        val dy = b.y - a.y
+        val lengthSquared = dx * dx + dy * dy
+        val t = if (lengthSquared == 0f) 0f else
+            (((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSquared).coerceIn(0f, 1f)
+        val x = p.x - (a.x + t * dx)
+        val y = p.y - (a.y + t * dy)
+        return x * x + y * y
+    }
 
     private fun segIntersects(x1: Float, y1: Float, x2: Float, y2: Float,
                               x3: Float, y3: Float, x4: Float, y4: Float): Boolean {

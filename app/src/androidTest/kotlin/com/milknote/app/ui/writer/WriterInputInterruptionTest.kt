@@ -16,7 +16,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.milknote.ink.input.InkController
 import com.milknote.ink.model.InkPoint
+import com.milknote.ink.model.InkTool
 import com.milknote.ink.model.PressureGamma
+import com.milknote.ink.model.Stroke
+import com.milknote.ink.model.ToolConfig
 import com.milknote.ink.render.InkSurfaceView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -73,6 +76,63 @@ class WriterInputInterruptionTest {
         val first = tapAtScale(600f)
         assertTrue("A stationary down/up must leave a visible dot", first.size > 4)
         assertEquals(first, tapAtScale(1200f))
+    }
+
+    @Test
+    fun eraserPreviewsTheSweptCircleAndCommitsOneUndoableGesture() = withSurface { surface, controller ->
+        fun dot(id: String, x: Float, y: Float) = Stroke(
+            id, InkTool.PEN, 0xFF121212, 1f, listOf(InkPoint(x, y, 0.5f, 0f, 0f, 0L)),
+        )
+        fun event(action: Int, x: Float, y: Float) {
+            val (vx, vy) = surface.pageToView(x, y)
+            surface.send(action, vx, vy, MotionEvent.TOOL_TYPE_STYLUS)
+        }
+        fun inkVisible(x: Float, y: Float): Boolean {
+            val frame = Bitmap.createBitmap(surface.width, surface.height, Bitmap.Config.ARGB_8888)
+            try {
+                surface.draw(Canvas(frame))
+                val (vx, vy) = surface.pageToView(x, y)
+                return Color.red(frame.getPixel(vx.toInt(), vy.toInt())) < 100
+            } finally {
+                frame.recycle()
+            }
+        }
+
+        surface.paperStyle = "blank"
+        controller.loadStrokes(listOf(dot("crossed", 150f, 150f), dot("insideBoxOnly", 100f, 180f)))
+        controller.tool = ToolConfig(tool = InkTool.ERASER, baseWidthMm = 4f)
+        assertTrue(inkVisible(150f, 150f))
+        event(MotionEvent.ACTION_DOWN, 100f, 100f)
+        event(MotionEvent.ACTION_MOVE, 200f, 200f)
+        assertTrue("Crossed stroke disappears before pen-up", !inkVisible(150f, 150f))
+        assertTrue("The sweep's bounding box is only a broad filter", inkVisible(100f, 180f))
+        event(MotionEvent.ACTION_CANCEL, 200f, 200f)
+        assertTrue(inkVisible(150f, 150f))
+
+        event(MotionEvent.ACTION_DOWN, 100f, 100f)
+        event(MotionEvent.ACTION_UP, 200f, 200f)
+        assertEquals(listOf("insideBoxOnly"), controller.page.strokes.map { it.id })
+        controller.undo()
+        assertEquals(listOf("crossed", "insideBoxOnly"), controller.page.strokes.map { it.id })
+    }
+
+    @Test
+    fun invertedEraserHitsVisibleDashButSkipsGap() = withSurface { surface, controller ->
+        val stroke = Stroke(
+            "dash", InkTool.DASHED_LINE, 0xFF121212, 4f,
+            listOf(InkPoint(100f, 100f, 1f, 0f, 0f, 0L), InkPoint(450f, 100f, 1f, 0f, 0f, 8L)),
+        )
+        controller.loadStrokes(listOf(stroke))
+        controller.eraserWidthMm = 2f
+        fun tap(x: Float) {
+            val (vx, vy) = surface.pageToView(x, 100f)
+            surface.send(MotionEvent.ACTION_DOWN, vx, vy, MotionEvent.TOOL_TYPE_ERASER)
+            surface.send(MotionEvent.ACTION_UP, vx, vy, MotionEvent.TOOL_TYPE_ERASER)
+        }
+        tap(190f)
+        assertEquals(listOf(stroke), controller.page.strokes)
+        tap(140f)
+        assertTrue(controller.page.strokes.isEmpty())
     }
 
     @Test

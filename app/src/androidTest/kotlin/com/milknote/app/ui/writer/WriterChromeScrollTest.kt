@@ -7,13 +7,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -22,6 +26,7 @@ import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import com.milknote.app.di.ServiceLocator
 import com.milknote.app.ui.cards.CardsViewModel
 import com.milknote.app.ui.theme.MilkTheme
@@ -45,21 +50,65 @@ class WriterChromeScrollTest {
         selectedTool: WriterMajorTool,
         onTool: (WriterMajorTool) -> Unit,
         onWidth: (Float) -> Unit,
+        maxWidth: Dp = 1100.dp,
+        presets: EraserPresets = EraserPresets.defaults,
+        onEraserPreset: (String) -> Unit = { id -> onWidth(presets.equipped.first { it.id == id }.diameterMm) },
     ) {
         WriterMinorToolbar(
-            state = WriterUiState(),
+            state = WriterUiState(toolSettings = WriterToolSettings(eraserPresets = presets)),
             selectedTool = selectedTool,
             textStyle = CardTextStyle(),
             shapeTool = InkTool.RECT, shapeColor = 0xFF23221E, shapeWidth = 0.7f,
-            dock = MinorDock.TOP, maxWidth = 1100.dp,
+            dock = MinorDock.TOP, maxWidth = maxWidth,
             onUndo = {}, onRedo = {}, onCollapse = {},
             onTool = onTool,
-            onColor = {}, onWidth = onWidth, onEraserWidth = onWidth,
+            onColor = {}, onWidth = onWidth, onEraserPreset = onEraserPreset,
             onLassoMode = {}, onLassoFilter = {},
             onLassoSettings = {}, onImage = {}, onTextEditor = {}, onTextStyle = {},
             onShapeTool = {}, onShapeColor = {}, onShapeWidth = {}, onStartShape = {},
             onSnip = {}, onTape = {}, onMaterials = {}, onTune = {},
         )
+    }
+
+    @Test
+    fun compactEraserShowsEquippedDiametersAndSettingsWithoutScrolling() {
+        var presets by mutableStateOf(EraserPresets.defaults.save(null, 7.4f))
+        rule.setContent {
+            MilkTheme {
+                Box(Modifier.width(340.dp).height(130.dp)) {
+                    dockContent(WriterMajorTool.ERASER, onTool = {}, onWidth = {}, maxWidth = 340.dp,
+                        presets = presets, onEraserPreset = { presets = presets.select(it) })
+                }
+            }
+        }
+        rule.onNodeWithTag("writer-tune").assertIsDisplayed()
+        rule.onNodeWithTag("writer-eraser-width-1").assertIsDisplayed().assertIsSelected()
+        rule.onNodeWithText("7.4 mm").assertDoesNotExist()
+        rule.onNodeWithTag("writer-eraser-width-2").assertIsDisplayed().performClick().assertIsSelected()
+    }
+
+    @Test
+    fun eraserPresetEditorUsesBothNumericInputAndSlider() {
+        var presets by mutableStateOf(EraserPresets.defaults)
+        rule.setContent {
+            MilkTheme {
+                PenSettingsDialog(
+                    tool = InkTool.ERASER, settings = WriterToolSettings(eraserPresets = presets),
+                    onDismiss = {}, onWidth = {}, onSelectColor = {}, onColorDetail = {},
+                    onSaveEraserPreset = { id, diameter -> presets = presets.save(id, diameter) },
+                )
+            }
+        }
+        rule.onNodeWithTag("writer-eraser-add").performClick()
+        rule.onNode(hasSetTextAction(), useUnmergedTree = true).performTextClearance()
+        rule.onNode(hasSetTextAction(), useUnmergedTree = true).performTextInput("7.4")
+        rule.onNodeWithText("保存").performClick()
+        rule.runOnIdle { assertEquals(7.4f, presets.all.last().diameterMm) }
+
+        rule.onNodeWithTag("writer-eraser-edit-${presets.all.last().id}").performClick()
+        rule.onNodeWithTag("writer-eraser-diameter-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(8.6f) }
+        rule.onNodeWithText("保存").performClick()
+        rule.runOnIdle { assertEquals(8.6f, presets.all.last().diameterMm) }
     }
 
     @Test
@@ -89,7 +138,7 @@ class WriterChromeScrollTest {
         var selectedTool by mutableStateOf(WriterMajorTool.BRUSH)
         rule.setContent {
             MilkTheme {
-                Box(Modifier.width(1100.dp).height(60.dp)) {
+                Box(Modifier.width(1100.dp).height(120.dp)) {
                     dockContent(selectedTool, onTool = {}, onWidth = { selectedWidth = it })
                 }
             }

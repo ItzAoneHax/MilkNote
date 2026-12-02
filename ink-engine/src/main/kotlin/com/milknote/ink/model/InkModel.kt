@@ -258,20 +258,15 @@ class PageInkState {
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
 
-    /** 整笔划擦除:与 eraser 轨迹包围盒/轨迹相交的笔迹全部移除,返回产生的 Batch op;
-     *  [targets] 非空时只擦除命中集合内 tool 的笔迹(千本笔记 P019「擦除画笔/荧光笔/涂鸦笔」对齐)。 */
-    fun eraseStrokes(eraser: Stroke, targets: Set<InkTool>? = null): InkOp.Batch? {
-        val ops = mutableListOf<InkOp>()
-        val it = strokes.listIterator()
-        while (it.hasNext()) {
-            val s = it.next()
-            if (targets != null && s.tool !in targets) continue
-            if (StrokeGeom.intersects(s, eraser)) {
-                ops.add(InkOp.Remove(s, it.previousIndex()))
-            }
+    /** 整笔擦除，按原始层序记录删除以便撤销。 */
+    fun eraseStrokes(eraser: Stroke, targets: Set<InkTool>? = null): InkOp.Batch? =
+        removeStrokes { (targets == null || it.tool in targets) && StrokeGeom.intersects(it, eraser) }
+
+    internal fun removeStrokes(matches: (Stroke) -> Boolean): InkOp.Batch? {
+        val ops = strokes.indices.reversed().mapNotNull { index ->
+            strokes[index].takeIf(matches)?.let { InkOp.Remove(it, index) }
         }
-        if (ops.isEmpty()) return null
-        return InkOp.Batch(ops.reversed()) // 从后往前删,保留下标语义
+        return ops.takeIf { it.isNotEmpty() }?.let { InkOp.Batch(it) }
     }
 
     private fun applyLayers(states: List<LayerState>) {

@@ -80,7 +80,6 @@ fun writerMinorSpec(tool: WriterMajorTool, settings: WriterToolSettings): Writer
         WriterMajorTool.ERASER -> WriterMinorSpec(
             kind = WriterMinorKind.ERASER,
             tool = InkTool.ERASER,
-            widths = listOf(2f, 5f, 9f),
         )
         WriterMajorTool.LASSO -> WriterMinorSpec(WriterMinorKind.LASSO)
         WriterMajorTool.IMAGE -> WriterMinorSpec(WriterMinorKind.IMAGE)

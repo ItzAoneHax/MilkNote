@@ -62,10 +62,10 @@ class WriterToolSettingsTest {
     @Test
     fun `橡皮三档保留原笔且实际 effective 宽度生效`() {
         val pen = WriterToolSettings().selectColor(0xFF102030).selectWidth(1.2f)
-        val small = pen.selectEraserWidth(2f)
+        val small = pen.copy(eraserPresets = pen.eraserPresets.select("small")).selectTool(InkTool.ERASER)
         assertEquals(2f, small.effective.baseWidthMm)
         assertEquals(InkTool.ERASER, small.effective.tool)
-        val large = small.selectEraserWidth(9f)
+        val large = small.copy(eraserPresets = small.eraserPresets.select("large"))
         assertEquals(9f, large.effective.baseWidthMm)
         assertEquals(0xFF102030, large.current.color)
         val restored = large.toggleEraser()
@@ -90,7 +90,7 @@ class WriterToolSettingsTest {
         val eraser = pen.toggleEraser()
         assertEquals(InkTool.PEN, eraser.currentTool)
         assertEquals(InkTool.ERASER, eraser.effective.tool)
-        assertEquals(4f, eraser.effective.baseWidthMm)
+        assertEquals(5f, eraser.effective.baseWidthMm)
         assertEquals(0xFF102030, eraser.current.color)
         assertEquals(1.2f, eraser.current.baseWidthMm)
         assertEquals(pen, eraser.toggleEraser())

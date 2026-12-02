@@ -51,7 +51,7 @@ class WriterMajorToolTest {
 
         val eraser = writerMinorSpec(WriterMajorTool.ERASER, settings)
         assertEquals(WriterMinorKind.ERASER, eraser.kind)
-        assertEquals(listOf(2f, 5f, 9f), eraser.widths)
+        assertEquals(listOf(2f, 5f, 9f), settings.eraserPresets.equipped.map { it.diameterMm })
         assertTrue(eraser.colors.isEmpty())
     }
 

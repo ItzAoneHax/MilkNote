@@ -149,11 +149,7 @@ class WriterViewModel : ViewModel() {
             }
         }
         addInvalidator { syncToolbarState() }
-        // 橡皮「自动切回画笔」(千本 P019 自动取消):擦完一笔回到原书写笔
-        onEraserUsed = {
-            val s = _state.value.toolSettings
-            if (s.eraserAutoRevert && s.eraserTemporary) toggleEraser()
-        }
+        onEraserUsed = ::revertEraserAfterStroke
     }
 
     private val _state = MutableStateFlow(WriterUiState())
@@ -1176,6 +1172,7 @@ class WriterViewModel : ViewModel() {
 
     /** 双开分屏右侧独立控制器(支持对照阅读与直接手写批注;同页重复窗格只读) */
     val splitController = InkController().apply {
+        onEraserUsed = ::revertEraserAfterStroke
         onDrawingChange = { change ->
             val nb = splitNotebookId
             val page = splitPageId
@@ -1724,6 +1721,10 @@ class WriterViewModel : ViewModel() {
 
     fun toggleEraser() = applyToolSettings(_state.value.toolSettings.toggleEraser())
 
+    private fun revertEraserAfterStroke() {
+        if (_state.value.toolSettings.eraserTemporary) toggleEraser()
+    }
+
     fun setColor(color: Long) = applyToolSettings(_state.value.toolSettings.selectColor(color))
 
     fun setPaletteColor(index: Int, color: Long) = applyToolSettings(
@@ -1732,7 +1733,26 @@ class WriterViewModel : ViewModel() {
 
     fun setWidth(mm: Float) = applyToolSettings(_state.value.toolSettings.selectWidth(mm))
 
-    fun setEraserWidth(mm: Float) = applyToolSettings(_state.value.toolSettings.selectEraserWidth(mm))
+    fun selectEraserPreset(id: String) {
+        setTool(InkTool.ERASER)
+        updateEraserPresets { it.select(id) }
+    }
+
+    fun saveEraserPreset(id: String?, diameterMm: Float) = updateEraserPresets { it.save(id, diameterMm) }
+
+    fun equipEraserPreset(id: String, equipped: Boolean) = updateEraserPresets { it.equip(id, equipped) }
+
+    fun deleteEraserPreset(id: String) = updateEraserPresets { it.delete(id) }
+
+    private fun updateEraserPresets(transform: (EraserPresets) -> EraserPresets) {
+        viewModelScope.launch {
+            try {
+                ServiceLocator.appSettings.updateEraserPresets { transform(EraserPresets.decode(it)).encode() }
+            } catch (_: java.io.IOException) {
+                toast("橡皮预设保存失败，请重试")
+            }
+        }
+    }
 
     /** 橡皮内容开关(千本 P019);切换时保持临时橡皮态不跳笔 */
     fun setEraserTarget(tool: InkTool, enabled: Boolean) =
@@ -1937,6 +1957,7 @@ class WriterViewModel : ViewModel() {
             ServiceLocator.appSettings.flow.collect { s ->
                 frontBufferFlag = s.frontBufferInk
                 val settings = _state.value.toolSettings.withPressureGamma(s.pressureGamma)
+                    .copy(eraserPresets = EraserPresets.decode(s.eraserPresets))
                 applyToolSettings(settings)
                 _state.value = _state.value.copy(
                     frontBufferEnabled = s.frontBufferInk,

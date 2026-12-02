@@ -133,7 +133,7 @@ class InkSurfaceView @JvmOverloads constructor(
         }
 
     // ---- 页面几何(逻辑页 mm @ 5.67px/mm ≈ 144dpi;尺寸/方向由笔记本元数据注入) ----
-    val mmToPx: Float = 5.67f
+    val mmToPx: Float = StrokeGeom.MM_TO_PX
     var pageWidthPx: Float = 210f * mmToPx
         private set
     var pageHeightPx: Float = 297f * mmToPx
@@ -162,6 +162,7 @@ class InkSurfaceView @JvmOverloads constructor(
     // 悬停光标
     private var hoverX = -1f
     private var hoverY = -1f
+    private var hoverTool = MotionEvent.TOOL_TYPE_UNKNOWN
 
     /** 本会话是否见过笔(DESIGN-V0 §3.4:TYPE_STYLUS 存在时手指只导航;无笔时单指=合法书写,双指=缩放) */
     private var stylusSeen = false
@@ -189,9 +190,6 @@ class InkSurfaceView @JvmOverloads constructor(
                 cancelFrontStroke()
             }
         }
-
-    // 本笔是否倒置橡皮
-    private var invertedEraser = false
 
     // 套索/拖动输入状态(数据在 controller,这里只记路由)
     private var lassoStrokeActive = false
@@ -460,14 +458,13 @@ class InkSurfaceView @JvmOverloads constructor(
         return super.dispatchTouchEvent(event)
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        val c = controller
+    override fun onHoverEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_ENTER -> {
-                // 笔靠近数字化器即视为「有笔」(悬停也是 STYLUS 事件流)
-                if (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS ||
-                    event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER
-                ) stylusSeen = true
+                hoverTool = event.getToolType(0)
+                if (hoverTool == MotionEvent.TOOL_TYPE_STYLUS || hoverTool == MotionEvent.TOOL_TYPE_ERASER) {
+                    stylusSeen = true
+                }
                 hoverX = event.x; hoverY = event.y
                 invalidate()
                 return true
@@ -478,12 +475,22 @@ class InkSurfaceView @JvmOverloads constructor(
                 return true
             }
         }
+        return super.onHoverEvent(event)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val c = controller
+        when (event.actionMasked) {
+            MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_EXIT ->
+                return onHoverEvent(event)
+        }
         val pointerTool = event.getToolType(0)
         if (pointerTool == MotionEvent.TOOL_TYPE_STYLUS || pointerTool == MotionEvent.TOOL_TYPE_ERASER) {
             runCatching { predictor?.record(event) }
         }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                hoverX = -1f; hoverY = -1f
                 zoomEndDebounce.reset()
                 clearEdgeSwipe()
                 val tool = pointerTool
@@ -494,10 +501,9 @@ class InkSurfaceView @JvmOverloads constructor(
                 }
                 if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) {
                     stylusSeen = true
-                    invertedEraser = tool == MotionEvent.TOOL_TYPE_ERASER
                     val raw = collectRaw(event)
                     if (routeSpecialDown(event, c, raw)) return true
-                    beginInk(c, raw)
+                    beginInk(c, raw, inverted = tool == MotionEvent.TOOL_TYPE_ERASER)
                     return true
                 }
                 // 手指:控制柄/已选区/图片与文字点按优先;其他区域在连接笔后仅导航。
@@ -607,7 +613,11 @@ class InkSurfaceView @JvmOverloads constructor(
                     }
                     isWriting() && c != null -> {
                         val batch = writingPoints(event)
-                        val tail = if (fingerDrawing || frontTrace != null) emptyList() else predictTail(event)
+                        val tail = if (fingerDrawing || frontTrace != null || c.activeTool.tool == InkTool.ERASER) {
+                            emptyList()
+                        } else {
+                            predictTail(event)
+                        }
                         c.extendStroke(batch, tail)
                         pushFrontBatch(batch)
                     }
@@ -742,6 +752,7 @@ class InkSurfaceView @JvmOverloads constructor(
      */
     private fun routeSpecialDown(event: MotionEvent, c: InkController?, raw: List<InkPoint>): Boolean {
         if (c == null) return false
+        if (isEraserInput(c, event.getToolType(0))) return false
         val px = pageX(event.x); val py = pageY(event.y)
         val handle = c.hitSelectionHandle(px, py, 24f * resources.displayMetrics.density / zoom, 48f * resources.displayMetrics.density / zoom)
         if (handle != null && c.beginSelectionTransform(handle)) {
@@ -783,18 +794,26 @@ class InkSurfaceView @JvmOverloads constructor(
         return false
     }
 
-    private fun beginInk(c: InkController?, raw: List<InkPoint>, fixed: Boolean = false) {
+    private fun isEraserInput(c: InkController, toolType: Int): Boolean {
+        if (toolType == MotionEvent.TOOL_TYPE_ERASER) return true
+        val hold = holdActionProvider?.invoke()
+        if (c.lassoArmed || hold == InkAction.LASO) return false
+        return c.tool.tool == InkTool.ERASER || c.oneShotEraser || hold == InkAction.TEMP_ERASER
+    }
+
+    private fun beginInk(c: InkController?, raw: List<InkPoint>, fixed: Boolean = false, inverted: Boolean = false) {
         if (c == null) return
         // 工具覆盖:倒置橡皮 > 按住修饰(临时橡皮)> 一次性临时橡皮(改绑到单击类触发)
         val hold = holdActionProvider?.invoke()
         val override: ToolConfig? = when {
-            invertedEraser -> ToolConfig(tool = InkTool.ERASER, baseWidthMm = c.eraserWidthMm)
+            inverted -> ToolConfig(tool = InkTool.ERASER, baseWidthMm = c.eraserWidthMm)
             hold == InkAction.TEMP_ERASER || c.consumeOneShotEraser() ->
                 ToolConfig(tool = InkTool.ERASER, baseWidthMm = c.eraserWidthMm)
             else -> null
         }
         val batch = if (fixed) raw.map { fixedPressure(toPage(it)) } else raw.map(::toPage)
-        c.beginStroke(batch.first(), override)
+        val erasing = (override ?: c.tool).tool == InkTool.ERASER
+        c.beginStroke(batch.first(), override, if (erasing) RenderedEraserHitTester(mmToPx) else null)
         if (batch.size > 1) c.extendStroke(batch.subList(1, batch.size))
         beginFrontStroke(batch, c.activeTool)
         postInvalidateOnAnimation()
@@ -862,6 +881,7 @@ class InkSurfaceView @JvmOverloads constructor(
     private val cursorPaint = Paint().apply {
         color = 0x6618191B.toInt(); style = Paint.Style.STROKE; strokeWidth = 1.5f; isAntiAlias = true
     }
+    private val eraserRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
     /** 主题应用到纸面层(亮=纯白纸,暗=石墨纸 + 浅墨光标 + 亮蓝套索) */
     private fun applyPaperTheme() {
@@ -1027,13 +1047,34 @@ class InkSurfaceView @JvmOverloads constructor(
         // 纸面细边(纸感优先:纸不可动)
         canvas.drawRect(panX, panY, panX + pageWidthPx * zoom, panY + pageHeightPx * zoom, framePaint)
 
-        // 悬停光标:小圆环 + 当前笔宽预览(DESIGN-V0 §3.1)
-        if (hoverX >= 0 && c != null) {
-            val r = c.cursorRadiusPx(mmToPx) * zoom
-            canvas.drawCircle(hoverX, hoverY, maxOf(r, 3f), cursorPaint)
-        }
+        if (c != null && !readingMode) drawCursor(canvas, c)
         canvas.restore()
         canvas.restore() // 整体 bounds 裁剪(见 onDraw 开头)
+    }
+
+    private fun drawCursor(canvas: Canvas, c: InkController) {
+        val contact = if (c.activeTool.tool == InkTool.ERASER) c.confirmedPoints?.lastOrNull() else null
+        val eraserWidth = when {
+            contact != null -> c.activeTool.baseWidthMm
+            hoverX >= 0f && !c.drawing && isEraserInput(c, hoverTool) -> c.eraserWidthMm
+            else -> null
+        }
+        if (eraserWidth != null) {
+            canvas.clipRect(panX, panY, panX + pageWidthPx * zoom, panY + pageHeightPx * zoom)
+            val x = contact?.let { it.x * zoom + panX } ?: hoverX
+            val y = contact?.let { it.y * zoom + panY } ?: hoverY
+            val radius = eraserWidth * mmToPx * zoom / 2f
+            val density = resources.displayMetrics.density
+            eraserRingPaint.color = 0xD9545862.toInt()
+            eraserRingPaint.strokeWidth = minOf(2.2f * density, 1.25f * radius)
+            canvas.drawCircle(x, y, radius, eraserRingPaint)
+            eraserRingPaint.color = android.graphics.Color.WHITE
+            eraserRingPaint.strokeWidth = minOf(1.3f * density, 0.75f * radius)
+            canvas.drawCircle(x, y, radius, eraserRingPaint)
+        } else if (hoverX >= 0f && !c.drawing) {
+            val radius = c.cursorRadiusPx(mmToPx) * zoom
+            canvas.drawCircle(hoverX, hoverY, maxOf(radius, 3f), cursorPaint)
+        }
     }
 
     /** 已确认的页坐标轨迹，只为新到的采样构建轮廓。 */
@@ -1049,7 +1090,9 @@ class InkSurfaceView @JvmOverloads constructor(
             livePoints = null
             liveTrace = null
             livePath.rewind()
-            c.activeSnapshot()?.let { canvas.drawPath(StrokeRenderer.buildPath(it, mmToPx), paintFor(it.color, it.tool)) }
+            if (c.activeTool.tool != InkTool.ERASER) {
+                c.activeSnapshot()?.let { canvas.drawPath(StrokeRenderer.buildPath(it, mmToPx), paintFor(it.color, it.tool)) }
+            }
             return
         }
         val tool = c.activeTool
@@ -1214,6 +1257,7 @@ class InkSurfaceView @JvmOverloads constructor(
         val cardDragId = c.cardDragOffset()?.first
         for (element in c.page.orderedElements()) {
             if (c.isSelected(element.ref)) continue
+            if (element is PageElement.Ink && c.isErasedInPreview(element.value.id)) continue
             if (element is PageElement.Image && element.value.id == imgDragId) continue
             if (element is PageElement.Card && element.value.id == cardDragId) continue
             drawElement(canvas, element)

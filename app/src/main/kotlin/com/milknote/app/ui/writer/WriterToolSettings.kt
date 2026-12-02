@@ -46,12 +46,14 @@ data class WriterToolSettings(
     val configs: Map<InkTool, ToolConfig> = defaultToolConfigs,
     val palettes: Map<InkTool, List<Long>> = defaultToolPalettes,
     val eraserTemporary: Boolean = false,
-    val eraserWidthMm: Float = 4f,
+    val eraserPresets: EraserPresets = EraserPresets.defaults,
     val eraserTargets: Set<InkTool> = defaultEraseTargets,
     val eraserAutoRevert: Boolean = false,
     /** 单笔压感档覆盖(千本「笔尖/压感灵敏度」);缺省用全局设置档 */
     val gammaOverrides: Map<InkTool, PressureGamma> = emptyMap(),
 ) {
+    val eraserWidthMm: Float get() = eraserPresets.selected.diameterMm
+
     val current: ToolConfig get() = configs.getValue(currentTool).let { config ->
         gammaOverrides[currentTool]?.let { config.copy(pressureGamma = it) } ?: config
     }
@@ -66,11 +68,6 @@ data class WriterToolSettings(
     }
 
     fun toggleEraser(): WriterToolSettings = copy(eraserTemporary = !eraserTemporary)
-
-    fun selectEraserWidth(mm: Float): WriterToolSettings = copy(
-        eraserWidthMm = mm.coerceIn(2f, 12f),
-        eraserTemporary = true,
-    )
 
     /** 橡皮内容开关(千本 P019:擦除画笔/荧光笔/涂鸦笔…);不可关闭最后一类,避免橡皮失效难排查 */
     fun setEraserTarget(tool: InkTool, enabled: Boolean): WriterToolSettings {
