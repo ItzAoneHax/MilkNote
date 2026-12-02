@@ -85,25 +85,25 @@ class WriterChromeScrollTest {
                 }
             }
         }
-        fun ringWidth(index: Int, color: Color): Int {
+        fun circleWidth(index: Int, color: Color): Int {
             val pixels = rule.onNodeWithTag("writer-eraser-width-$index").captureToImage().toPixelMap()
-            val edgePixels = (0 until pixels.width).filter { pixels[it, pixels.height / 2] == color }
-            assertTrue("Preset $index should show its ring color on both edges", edgePixels.size >= 2)
-            return edgePixels.last() - edgePixels.first()
+            val centerY = pixels.height / 2
+            assertEquals("Preset $index should use a solid fill", color, pixels[pixels.width / 2, centerY])
+            return (0 until pixels.width).count { pixels[it, centerY] == color }
         }
 
         rule.onNodeWithTag("writer-tune").assertIsDisplayed()
         rule.onNodeWithTag("writer-eraser-width-1").assertIsDisplayed().assertIsSelected()
         rule.onNodeWithText("5 mm").assertDoesNotExist()
         rule.onNodeWithContentDescription("橡皮直径 7.4 mm").assertDoesNotExist()
-        val darkGray = Color(0xFF424242)
-        val small = ringWidth(0, darkGray)
-        val medium = ringWidth(1, Color.Black)
-        val large = ringWidth(2, darkGray)
-        assertTrue("Ring diameters follow presets", small < medium && medium < large)
+        val unselectedGray = Color(0xFF707070)
+        val small = circleWidth(0, unselectedGray)
+        val medium = circleWidth(1, Color.Black)
+        val large = circleWidth(2, unselectedGray)
+        assertTrue("Circle diameters follow presets", small < medium && medium < large)
         rule.onNodeWithTag("writer-eraser-width-2").assertIsDisplayed().performClick().assertIsSelected()
         rule.runOnIdle { dark = true }
-        assertTrue(ringWidth(1, darkGray) < ringWidth(2, Color.Black))
+        assertTrue(circleWidth(1, unselectedGray) < circleWidth(2, Color.Black))
     }
 
     @Test

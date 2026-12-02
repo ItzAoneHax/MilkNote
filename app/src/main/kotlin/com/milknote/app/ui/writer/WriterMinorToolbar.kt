@@ -704,7 +704,7 @@ private fun EraserPresetButton(
     onSelect: (String) -> Unit,
 ) {
     val label = "${eraserDiameterText(preset.diameterMm)} mm"
-    val circleColor = if (selected) Color.Black else Color(0xFF424242)
+    val circleColor = if (selected) Color.Black else Color(0xFF707070)
     val previewDiameter = (4f + 2f * preset.diameterMm).dp
     Box(
         Modifier
@@ -717,7 +717,7 @@ private fun EraserPresetButton(
     ) {
         val swatch = if (LocalMilkDark.current) Modifier.background(PaperLight, CircleShape) else Modifier
         Box(Modifier.size(34.dp).then(swatch).alpha(if (enabled) 1f else 0.38f), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(previewDiameter).border(2.dp, circleColor, CircleShape))
+            Box(Modifier.size(previewDiameter).background(circleColor, CircleShape))
         }
     }
 }
