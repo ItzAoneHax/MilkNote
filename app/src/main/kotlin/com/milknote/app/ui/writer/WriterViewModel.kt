@@ -81,6 +81,7 @@ data class WriterUiState(
     val selectionSnapEnabled: Boolean = true,
     val frontBufferEnabled: Boolean = false,  // 前置缓冲出墨(设置)
     val snip: SnipUiState = SnipUiState(),    // ④ 框选模式(AGENT-BACKEND §4.2)
+    val bilibili: BilibiliPlayerUiState = BilibiliPlayerUiState(),
 ) {
     val tool: ToolConfig get() = toolSettings.current
     val currentPageIndex: Int get() = pages.indexOfFirst { it.pageId == currentPageId }
@@ -812,6 +813,161 @@ class WriterViewModel : ViewModel() {
             withContext(Dispatchers.Main) {
                 if (id != null) toast("已将函数图像加入笔记") else toast("插入函数图像失败")
                 onResult(id != null)
+            }
+        }
+    }
+
+    // ---- 内置 Bilibili 悬浮播放器 ----
+
+    fun toggleBilibiliPlayer() {
+        _state.value = _state.value.copy(
+            bilibili = _state.value.bilibili.copy(open = !_state.value.bilibili.open),
+        )
+    }
+
+    fun closeBilibiliPlayer() {
+        if (!_state.value.bilibili.open) return
+        _state.value = _state.value.copy(
+            bilibili = _state.value.bilibili.copy(open = false),
+        )
+    }
+
+    fun updateBilibiliState(transform: (BilibiliPlayerUiState) -> BilibiliPlayerUiState) {
+        _state.value = _state.value.copy(bilibili = transform(_state.value.bilibili))
+    }
+
+    /** 将 Bilibili 视频框选截图保存至当前笔记本 images/ 并作为可撤销 ImageElement 插入当前页。 */
+    fun insertCapturedBitmap(
+        bitmap: Bitmap,
+        onResult: (Boolean) -> Unit = {},
+    ) {
+        val page = PageRef(notebookId, _state.value.currentPageId)
+        val nb = _state.value.notebook
+        if (page.notebookId.isEmpty() || page.pageId.isEmpty() || nb == null) {
+            bitmap.recycle()
+            toast("插入截图失败：当前未打开笔记页")
+            onResult(false)
+            return
+        }
+        viewModelScope.launch {
+            val imgW = bitmap.width.coerceAtLeast(1)
+            val imgH = bitmap.height.coerceAtLeast(1)
+            val png = withContext(Dispatchers.Default) {
+                try {
+                    BilibiliCapture.encodePng(bitmap)
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+            val rel = withContext(Dispatchers.IO) {
+                BilibiliCapture.saveCapturePng(File(repo.notebookDir(page.notebookId), "images"), png)
+            }
+            val (pageW, pageH) = nb.pageMm(page.pageId, PageRenderer.MM_TO_PX)
+            val scale = minOf(pageW * 0.65f / imgW, pageH * 0.50f / imgH, 1f)
+            val width = (imgW * scale).coerceAtLeast(minOf(48f, pageW))
+            val height = (imgH * scale).coerceAtLeast(1f)
+            val image = ImageElement(
+                id = UUID.randomUUID().toString().substring(0, 12),
+                src = rel,
+                x = (pageW - width) / 2f,
+                y = (pageH - height) / 2f,
+                width = width,
+                height = height,
+                createdAt = System.currentTimeMillis(),
+            )
+            val inserted = insertImageElementToPage(page, image)
+            withContext(Dispatchers.Main) {
+                if (inserted) toast("已将视频截图插入笔记") else toast("插入视频截图失败")
+                onResult(inserted)
+            }
+        }
+    }
+
+    /** 将 Bilibili 视频框选截图存为知识卡片。 */
+    fun saveCapturedBitmapAsCard(
+        bitmap: Bitmap,
+        videoTitle: String,
+        onResult: (Boolean) -> Unit = {},
+    ) {
+        val nb = _state.value.notebook
+        val pageId = _state.value.currentPageId
+        viewModelScope.launch {
+            val saved = runCatching {
+                val png = withContext(Dispatchers.Default) {
+                    try {
+                        BilibiliCapture.encodePng(bitmap)
+                    } finally {
+                        bitmap.recycle()
+                    }
+                }
+                withContext(Dispatchers.IO) {
+                    val dir = File(ServiceLocator.appContext.filesDir, "cards/assets").apply { mkdirs() }
+                    val file = File(dir, "bili-${UUID.randomUUID()}.png")
+                    file.writeBytes(png)
+                    val now = System.currentTimeMillis()
+                    val cleanTitle = videoTitle.trim().take(36).ifBlank { "B站视频截图" }
+                    ServiceLocator.cardRepository.upsert(
+                        NoteCard(
+                            id = UUID.randomUUID().toString().substring(0, 12),
+                            title = cleanTitle,
+                            body = "",
+                            imageSrc = "assets/${file.name}",
+                            sourceNotebookId = nb?.id,
+                            sourcePageId = pageId.takeIf { it.isNotEmpty() },
+                            createdAt = now,
+                            updatedAt = now,
+                        ),
+                    )
+                }
+            }
+            withContext(Dispatchers.Main) {
+                toast(if (saved.isSuccess) "已保存截图到卡片" else "保存卡片失败")
+                onResult(saved.isSuccess)
+            }
+        }
+    }
+
+    /** 将 Bilibili 视频框选截图附加到右侧 AI 教师草稿并展开抽屉。 */
+    fun sendCapturedBitmapToAi(
+        bitmap: Bitmap,
+        onResult: (Boolean) -> Unit = {},
+    ) {
+        val nb = _state.value.notebook
+        val pageId = _state.value.currentPageId
+        if (nb == null || pageId.isEmpty()) {
+            bitmap.recycle()
+            toast("发送失败：当前未打开笔记页")
+            onResult(false)
+            return
+        }
+        viewModelScope.launch {
+            val widthPx = bitmap.width
+            val heightPx = bitmap.height
+            val png = withContext(Dispatchers.Default) {
+                try {
+                    BilibiliCapture.encodePng(bitmap)
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+            withContext(Dispatchers.Main) {
+                val agent = ServiceLocator.agentController
+                val ref = PageRef(nb.id, pageId)
+                agent.bindPage(ref)
+                if (!agent.state.value.drawerOpen) {
+                    agent.openDrawer(ref)
+                }
+                val name = agent.addSystemImageAttachment(
+                    png = png,
+                    jpeg = false,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    logicalName = "bilibili_snip.png",
+                    mentionName = "视频截图",
+                )
+                val ok = name != null
+                toast(if (ok) "已将视频截图加入 AI 附件" else "加入 AI 附件失败")
+                onResult(ok)
             }
         }
     }

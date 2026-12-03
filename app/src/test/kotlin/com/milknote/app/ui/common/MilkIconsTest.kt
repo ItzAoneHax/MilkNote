@@ -102,6 +102,7 @@ class MilkIconsTest {
             MilkIcons.BrokenImage,
             MilkIcons.Camera,
             MilkIcons.Video,
+            MilkIcons.BilibiliTv,
             MilkIcons.Play,
             MilkIcons.Mic,
             MilkIcons.MagnetSnap,

@@ -941,6 +941,18 @@ object MilkIcons {
         }
     }
 
+    /** Bilibili 电视图标：双天线 + 圆角屏幕 + 内置播放三角，线性统一 1.7f 描边 */
+    val BilibiliTv: ImageVector by lazy {
+        icon("BilibiliTv") {
+            stroke {
+                moveTo(8f, 3.5f); lineTo(10.5f, 6.5f)
+                moveTo(16f, 3.5f); lineTo(13.5f, 6.5f)
+                roundRect(3f, 6.5f, 21f, 20f, 3f)
+                moveTo(10.2f, 10.6f); lineTo(15.4f, 13.25f); lineTo(10.2f, 15.9f); close()
+            }
+        }
+    }
+
     val Play: ImageVector by lazy {
         icon("Play") {
             svgStroke("M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z")

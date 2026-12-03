@@ -198,6 +198,12 @@ fun MilkRoot() {
                     screen = MilkScreen.Export(s.notebookId)
                 },
                 CommandItem("id_newpage", "新建页", section = "笔记", icon = MilkIcons.PageAdd) { writerVm.newPage() },
+                CommandItem(
+                    id = "id_bilibili",
+                    title = if (st.bilibili.open) "关闭 Bilibili 播放器" else "打开 Bilibili 播放器",
+                    section = "学习",
+                    icon = MilkIcons.BilibiliTv,
+                ) { writerVm.toggleBilibiliPlayer() },
                 CommandItem("id_settings", "设置", section = "通用", icon = MilkIcons.Settings) { openSettings(true, "appearance") },
             )
         }

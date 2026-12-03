@@ -830,6 +830,8 @@ fun WriterScreen(
                     )
                 },
                 functionGraphOpen = centralPanelState.open == WriterPanel.FUNCTION_GRAPH,
+                onBilibili = vm::toggleBilibiliPlayer,
+                bilibiliOpen = state.bilibili.open,
                 onSelectTab = { vm.open(it) },
                 onCloseTab = vm::closeTab,
                 onToggleSplit = { vm.toggleSplit() },
@@ -937,6 +939,35 @@ fun WriterScreen(
                 Text("退出专注", style = MilkText.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
             }
             androidx.activity.compose.BackHandler(enabled = true) { focusMode = false }
+        }
+
+        if (state.bilibili.open) {
+            val density = LocalDensity.current
+            val minTopPx = with(density) { (chromeHeight + 8.dp).toPx() }
+            // 顶部悬浮笔匣可见时，首次打开默认落在笔匣下方避免遮挡（仍可自由拖至顶栏下方）
+            val defaultTopOffsetPx = with(density) {
+                if (!focusMode && !minorCollapsed && selectedMajorTool != WriterMajorTool.READING && minorDock == MinorDock.TOP) {
+                    (WriterMinorToolbarHeight + 18.dp).toPx()
+                } else {
+                    0f
+                }
+            }
+            BilibiliFloatingPlayer(
+                state = state.bilibili,
+                containerWidthPx = constraints.maxWidth.toFloat(),
+                containerHeightPx = constraints.maxHeight.toFloat(),
+                minTopPx = minTopPx,
+                defaultTopOffsetPx = defaultTopOffsetPx,
+                dark = dark,
+                onStateChange = vm::updateBilibiliState,
+                onClose = vm::closeBilibiliPlayer,
+                onInsertScreenshot = { bmp, done -> vm.insertCapturedBitmap(bmp, done) },
+                onSaveScreenshotCard = { bmp, done ->
+                    vm.saveCapturedBitmapAsCard(bmp, state.bilibili.title, done)
+                },
+                onSendScreenshotToAi = { bmp, done -> vm.sendCapturedBitmapToAi(bmp, done) },
+                onToast = vm::toast,
+            )
         }
 
     when (centralPanelState.open) {

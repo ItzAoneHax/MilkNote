@@ -63,6 +63,8 @@ internal fun WriterMajorToolbar(
     agentBusy: Boolean,
     onFunctionGraph: () -> Unit,
     functionGraphOpen: Boolean,
+    onBilibili: () -> Unit = {},
+    bilibiliOpen: Boolean = false,
     onSelectTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
     onToggleSplit: () -> Unit,
@@ -203,6 +205,13 @@ internal fun WriterMajorToolbar(
                 functionGraphOpen,
                 onFunctionGraph,
                 "writer-function-graph",
+            )
+            BarIcon(
+                MilkIcons.BilibiliTv,
+                if (bilibiliOpen) "关闭 Bilibili 播放器" else "Bilibili 播放器",
+                bilibiliOpen,
+                onBilibili,
+                "writer-bilibili",
             )
             Box {
                 BarIcon(MilkIcons.MoreDots, "更多", moreExpanded, onMoreToggle, "writer-more")
