@@ -157,6 +157,7 @@ private val BilibiliMinHeight = 240.dp
 private val BilibiliDefaultWidth = 500.dp
 private val BilibiliEdgeMargin = 8.dp
 private val BilibiliTabs = listOf(BilibiliNavPage.SEARCH, BilibiliNavPage.FAVORITES, BilibiliNavPage.PLAYER)
+internal const val BILIBILI_TOUCH_GESTURES_ASSET = "bilibili/touch-gestures.js"
 
 private val DESKTOP_PLAYER_LAYOUT_JS = """
     (function() {
@@ -1648,6 +1649,9 @@ private fun BilibiliDesktopWebView(
     AndroidView(
         modifier = modifier.testTag("bilibili-webview"),
         factory = { context ->
+            val touchGestures = context.assets.open(BILIBILI_TOUCH_GESTURES_ASSET)
+                .bufferedReader().use { it.readText() }
+            val desktopScripts = "$DESKTOP_PLAYER_LAYOUT_JS\n$touchGestures"
             WebView(context).apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1710,7 +1714,7 @@ private fun BilibiliDesktopWebView(
 
                     private fun applyDesktopLayout(view: WebView, url: String?) {
                         if (BilibiliUrlParser.desktopVideoRef(url) != null) {
-                            view.evaluateJavascript(DESKTOP_PLAYER_LAYOUT_JS, null)
+                            view.evaluateJavascript(desktopScripts, null)
                         }
                     }
 
