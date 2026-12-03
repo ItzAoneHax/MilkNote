@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.view.View
 import android.webkit.WebView
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.height
@@ -34,8 +35,20 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import androidx.core.view.allViews
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.milknote.app.ui.cards.CardsViewModel
 import com.milknote.app.ui.theme.MilkTheme
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
@@ -507,6 +520,7 @@ class BilibiliFloatingPlayerTest {
         }
 
         rule.onNodeWithTag("bilibili-tab-favorites").performClick()
+        rule.onNodeWithTag("bilibili-library-account_favorites").performClick()
         rule.waitUntil(3_000) { playerState.favItems.isNotEmpty() }
         rule.onNodeWithTag("bilibili-favorites-page").assertIsDisplayed()
         rule.onNodeWithText("默认收藏夹课程").assertIsDisplayed()
@@ -525,5 +539,138 @@ class BilibiliFloatingPlayerTest {
         rule.onNodeWithTag("bilibili-player-back").performClick()
         rule.onNodeWithTag("bilibili-favorites-page").assertIsDisplayed()
         rule.onNodeWithText("考研数学合集课程").assertIsDisplayed()
+    }
+
+    @Test
+    fun videoLibrary_savesFavoritesAndResumesActuallyPlayedPart() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = File(context.cacheDir, "bilibili-${UUID.randomUUID()}.preferences_pb")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val store = BilibiliLibraryStore(PreferenceDataStoreFactory.create(scope = scope) { file })
+        val bvid = "BV1Eb411u7Fw"
+        val part = BilibiliVideoRef(bvid = bvid, page = 2)
+        val url = BilibiliUrlParser.desktopVideoUrl(part)!!
+        var playerState by mutableStateOf(BilibiliPlayerUiState(
+            open = true,
+            activePage = BilibiliNavPage.PLAYER,
+            videoRef = part,
+            currentPage = 2,
+            loadedUrl = url,
+            title = "高等数学",
+        ))
+        lateinit var hostView: View
+        try {
+            rule.setContent {
+                hostView = LocalView.current
+                MilkTheme {
+                    BoxWithConstraints(Modifier.width(336.dp).height(430.dp)) {
+                        BilibiliFloatingPlayer(
+                            state = playerState,
+                            containerWidthPx = constraints.maxWidth.toFloat(),
+                            containerHeightPx = constraints.maxHeight.toFloat(),
+                            minTopPx = 0f,
+                            dark = false,
+                            onStateChange = { transform -> playerState = transform(playerState) },
+                            onClose = {},
+                            onInsertScreenshot = { _, done -> done(true) },
+                            onSaveScreenshotCard = { _, done -> done(true) },
+                            onSendScreenshotToAi = { _, done -> done(true) },
+                            onToast = {},
+                            dataPort = FakeBilibiliDataPort(account = null),
+                            libraryStoreOverride = store,
+                        )
+                    }
+                }
+            }
+            val web = rule.runOnIdle {
+                hostView.allViews.filterIsInstance<WebView>().single { it.isShown }.apply {
+                    stopLoading()
+                    loadDataWithBaseURL(url, """
+                        <div id="bilibili-player"><video></video></div>
+                        <script>
+                          window.started = false;
+                          window.samples = 0;
+                          Object.defineProperties(document.querySelector('video'), {
+                            played: { get: () => { window.samples++; return { length: Number(window.started) }; } },
+                            currentTime: { get: () => 93 }
+                          });
+                        </script>
+                    """.trimIndent(), "text/html", "UTF-8", null)
+                }
+            }
+            val sampled = AtomicBoolean()
+            rule.waitUntil(10_000) {
+                rule.runOnIdle { web.evaluateJavascript("window.samples > 0") { sampled.set(it == "true") } }
+                sampled.get()
+            }
+            assertTrue(runBlocking { store.library.first().history.isEmpty() })
+
+            val favorite = rule.onNodeWithTag("bilibili-toggle-local-favorite")
+            favorite.performClick()
+            rule.waitUntil(5_000) { runBlocking { store.library.first().favorites.size == 1 } }
+            rule.runOnIdle { web.evaluateJavascript("window.started = true", null) }
+            rule.waitUntil(5_000) { runBlocking { store.library.first().history.singleOrNull()?.positionSec == 93 } }
+
+            val savedVideo = rule.onNodeWithTag("bilibili-saved-$bvid")
+            val remove = rule.onNodeWithTag("bilibili-remove-$bvid")
+            rule.onNodeWithTag("bilibili-tab-favorites").performClick()
+            savedVideo.assertIsDisplayed()
+            savedVideo.assertTextContains("高等数学")
+            remove.performClick()
+            rule.waitUntil(5_000) { runBlocking { store.library.first().favorites.isEmpty() } }
+            rule.onNodeWithText("暂无应用内收藏").assertIsDisplayed()
+
+            rule.onNodeWithTag("bilibili-library-history").performClick()
+            savedVideo.assertTextContains("P2 · 看到 01:33")
+            savedVideo.performClick()
+            assertEquals("$url&t=93", playerState.loadedUrl)
+            rule.onNodeWithTag("bilibili-player-back").performClick()
+            rule.onNodeWithTag("bilibili-library-history").assertIsDisplayed()
+            remove.performClick()
+            rule.waitUntil(5_000) { runBlocking { store.library.first().history.isEmpty() } }
+            rule.onNodeWithText("暂无观看历史").assertIsDisplayed()
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun videoLibrary_restoresListsAndMergesVideoAliasesAcrossParts() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = File(context.cacheDir, "bilibili-${UUID.randomUUID()}.preferences_pb")
+        val originalScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val reopenedScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val original = BilibiliLibraryStore(PreferenceDataStoreFactory.create(scope = originalScope) { file })
+            val av = BilibiliSavedVideo(BilibiliVideoRef(aid = "48624233"), "高等数学")
+            val bv = av.copy(
+                ref = BilibiliVideoRef(bvid = "BV1Eb411u7Fw", aid = "48624233", page = 2),
+                partLabel = "P2 · 函数极限",
+                positionSec = 315,
+            )
+            original.setFavorite(av, true)
+            original.recordPlayback(av.copy(positionSec = 23))
+            original.recordPlayback(BilibiliSavedVideo(BilibiliVideoRef(bvid = "BV1GJ411x7h7"), "另一视频"))
+            original.recordPlayback(bv.copy(finished = true))
+            originalScope.coroutineContext[Job]!!.cancelAndJoin()
+
+            val reopened = BilibiliLibraryStore(PreferenceDataStoreFactory.create(scope = reopenedScope) { file })
+            val library = reopened.library.first()
+            assertEquals(listOf("BV1Eb411u7Fw", "BV1GJ411x7h7"), library.history.map { it.ref.displayId })
+            assertEquals(315, library.history.first().positionSec)
+            assertEquals(bv.ref, library.history.first().playbackRef)
+            assertEquals(bv.ref.copy(page = 1), library.favorites.single().playbackRef)
+
+            reopened.removeHistory(av.ref)
+            assertEquals(1, reopened.library.first().history.size)
+            assertEquals(1, reopened.library.first().favorites.size)
+            reopened.setFavorite(bv, false)
+            assertTrue(reopened.library.first().favorites.isEmpty())
+        } finally {
+            originalScope.coroutineContext[Job]!!.cancelAndJoin()
+            reopenedScope.coroutineContext[Job]!!.cancelAndJoin()
+            file.delete()
+        }
     }
 }

@@ -50,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -78,6 +79,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
@@ -112,6 +114,7 @@ import com.milknote.app.ui.theme.OverlaySurfaceLight
 import com.milknote.app.ui.theme.OverlayText
 import com.milknote.app.ui.theme.PillShape
 import com.milknote.app.ui.theme.ScrimCanvas
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -127,6 +130,7 @@ data class BilibiliPlayerUiState(
     // 播放页（支持分P与合集）
     val videoRef: BilibiliVideoRef? = null,
     val videoDetail: BilibiliVideoDetail? = null,
+    val videoCard: BilibiliVideoCard? = null,
     val currentPage: Int = 1,
     val loadedUrl: String? = null,
     val title: String = "Bilibili",
@@ -139,6 +143,7 @@ data class BilibiliPlayerUiState(
     val searchTotalPages: Int = 1,
     val searchHasSearched: Boolean = false,
     // 原生收藏页
+    val libraryPage: BilibiliLibraryPage = BilibiliLibraryPage.LOCAL_FAVORITES,
     val account: BilibiliAccount? = null,
     val browseUid: Long? = null,
     val favFolders: List<BilibiliFavFolder> = emptyList(),
@@ -292,15 +297,30 @@ internal fun BilibiliFloatingPlayer(
     defaultTopOffsetPx: Float = 0f,
     dataPort: BilibiliDataPort = DefaultBilibiliDataPort,
     captureOverride: (suspend () -> Bitmap?)? = null,
+    libraryStoreOverride: BilibiliLibraryStore? = null,
 ) {
     if (containerWidthPx <= 0f || containerHeightPx <= 0f) return
 
     val cs = MaterialTheme.colorScheme
+    val context = LocalContext.current
     val density = LocalDensity.current
     val clipboard = LocalClipboardManager.current
     val hostView = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val libraryStore = remember(context, libraryStoreOverride) { libraryStoreOverride ?: BilibiliLibraryStore(context) }
+    val library by libraryStore.library.collectAsState(initial = null)
+    val latestOnToast by rememberUpdatedState(onToast)
+
+    fun writeLibrary(failureMessage: String? = null, update: suspend BilibiliLibraryStore.() -> Unit) {
+        ServiceLocator.appScope.launch(Dispatchers.Main.immediate) {
+            try {
+                libraryStore.update()
+            } catch (_: IOException) {
+                if (failureMessage != null) latestOnToast(failureMessage)
+            }
+        }
+    }
 
     val marginPx = with(density) { BilibiliEdgeMargin.toPx() }
     val minWidthPx = with(density) { BilibiliMinWidth.toPx() }
@@ -471,55 +491,63 @@ internal fun BilibiliFloatingPlayer(
         reloadNonce++
     }
 
-    val openVideo: (BilibiliVideoRef, BilibiliNavPage, String?) -> Unit =
-        open@{ ref, sourcePage, initialTitle ->
-            shortLinkSeq++
-            resolvingLink = false
-            val targetPage = ref.page.coerceAtLeast(1)
-            val normalizedRef = ref.copy(page = targetPage)
-            val desktopUrl = BilibiliUrlParser.desktopVideoUrl(normalizedRef)
-            if (desktopUrl == null) {
-                onToast("无法识别此视频编号")
-                return@open
-            }
-            val reqSeq = ++videoDetailSeq
-            exitFullscreen()
-            webError = null
-            rendererTerminated = false
-            loadProgress = 0
-            partsOpen = false
-            exitSnip(false)
+    fun openVideo(
+        ref: BilibiliVideoRef,
+        sourcePage: BilibiliNavPage,
+        initialTitle: String?,
+        card: BilibiliVideoCard? = null,
+    ) {
+        shortLinkSeq++
+        resolvingLink = false
+        val targetPage = ref.page.coerceAtLeast(1)
+        val normalizedRef = ref.copy(page = targetPage)
+        val desktopUrl = BilibiliUrlParser.desktopVideoUrl(normalizedRef)
+        if (desktopUrl == null) {
+            onToast("无法识别此视频编号")
+            return
+        }
+        val reqSeq = ++videoDetailSeq
+        exitFullscreen()
+        webError = null
+        rendererTerminated = false
+        loadProgress = 0
+        partsOpen = false
+        exitSnip(false)
+        onStateChange {
+            it.copy(
+                activePage = BilibiliNavPage.PLAYER,
+                returnPage = if (sourcePage == BilibiliNavPage.PLAYER) it.returnPage else sourcePage,
+                videoRef = normalizedRef,
+                videoDetail = null,
+                videoCard = card,
+                currentPage = targetPage,
+                loadedUrl = desktopUrl,
+                title = initialTitle?.takeIf(String::isNotBlank) ?: normalizedRef.displayId.ifEmpty { "Bilibili" },
+            )
+        }
+        scope.launch {
+            val detail = dataPort.fetchVideoDetail(normalizedRef).getOrNull() ?: return@launch
+            if (reqSeq != videoDetailSeq) return@launch
             onStateChange {
+                val current = it.videoRef ?: normalizedRef
+                val matchedPart = detail.pages.firstOrNull { part -> part.page == current.page } ?: detail.pages.firstOrNull()
+                val resolvedPage = matchedPart?.page ?: current.page
+                val updatedRef = current.copy(
+                    bvid = detail.bvid.ifBlank { normalizedRef.bvid },
+                    aid = detail.aid.ifBlank { normalizedRef.aid },
+                    page = resolvedPage,
+                    startSec = current.startSec.takeIf { resolvedPage == current.page },
+                )
                 it.copy(
-                    activePage = BilibiliNavPage.PLAYER,
-                    returnPage = if (sourcePage == BilibiliNavPage.PLAYER) it.returnPage else sourcePage,
-                    videoRef = normalizedRef,
-                    videoDetail = null,
-                    currentPage = targetPage,
-                    loadedUrl = desktopUrl,
-                    title = initialTitle?.takeIf(String::isNotBlank) ?: normalizedRef.displayId.ifEmpty { "Bilibili" },
+                    videoRef = updatedRef,
+                    videoDetail = detail,
+                    currentPage = resolvedPage,
+                    loadedUrl = if (resolvedPage == current.page) it.loadedUrl else BilibiliUrlParser.desktopVideoUrl(updatedRef),
+                    title = detail.title,
                 )
             }
-            scope.launch {
-                val detail = dataPort.fetchVideoDetail(normalizedRef).getOrNull() ?: return@launch
-                if (reqSeq != videoDetailSeq) return@launch
-                val matchedPart = detail.pages.firstOrNull { it.page == targetPage } ?: detail.pages.firstOrNull()
-                val resolvedPage = matchedPart?.page ?: targetPage
-                onStateChange {
-                    val updatedRef = (it.videoRef ?: normalizedRef).copy(
-                        bvid = detail.bvid.ifBlank { normalizedRef.bvid },
-                        aid = detail.aid.ifBlank { normalizedRef.aid },
-                        page = resolvedPage,
-                    )
-                    it.copy(
-                        videoRef = updatedRef,
-                        videoDetail = detail,
-                        currentPage = resolvedPage,
-                        title = detail.title,
-                    )
-                }
-            }
         }
+    }
 
     val selectPart: (BilibiliVideoPart) -> Unit = { part ->
         val curRef = latestState.videoRef
@@ -746,9 +774,10 @@ internal fun BilibiliFloatingPlayer(
         }
     }
 
-    // 切到收藏页时自动探测已有登录态并加载收藏夹
-    LaunchedEffect(state.activePage) {
-        if (state.activePage == BilibiliNavPage.FAVORITES && !favCheckedAccount) {
+    LaunchedEffect(state.activePage, state.libraryPage) {
+        if (state.activePage == BilibiliNavPage.FAVORITES &&
+            state.libraryPage == BilibiliLibraryPage.ACCOUNT_FAVORITES && !favCheckedAccount
+        ) {
             refreshAccountAndFavorites()
         }
     }
@@ -957,7 +986,7 @@ internal fun BilibiliFloatingPlayer(
                     label = {
                         when (it) {
                             BilibiliNavPage.SEARCH -> "搜索"
-                            BilibiliNavPage.FAVORITES -> "收藏"
+                            BilibiliNavPage.FAVORITES -> "视频库"
                             BilibiliNavPage.PLAYER -> "播放"
                         }
                     },
@@ -1018,96 +1047,123 @@ internal fun BilibiliFloatingPlayer(
                                     aid = card.aid.takeIf { it.isNotBlank() },
                                     page = 1,
                                 )
-                                openVideo(ref, BilibiliNavPage.SEARCH, card.title)
+                                openVideo(ref, BilibiliNavPage.SEARCH, card.title, card)
                             },
                         )
                     }
 
                     BilibiliNavPage.FAVORITES -> {
-                        BilibiliFavoritesPage(
-                            account = state.account,
-                            browseUid = state.browseUid,
-                            folders = state.favFolders,
-                            selectedFolderId = state.selectedFolderId,
-                            items = state.favItems,
-                            loadingFolders = favLoadingFolders,
-                            loadingItems = favLoadingItems,
-                            loadingMore = favLoadingMore,
-                            error = favError,
-                            hasMore = state.favHasMore,
-                            dataPort = dataPort,
-                            onRefresh = refreshAccountAndFavorites,
-                            onSelectFolder = { fid -> loadFavFolderVideos(fid, 1) },
-                            onLoadMore = {
-                                val fid = state.selectedFolderId
-                                if (fid != null && !favLoadingMore && state.favHasMore) {
-                                    loadFavFolderVideos(fid, state.favPage + 1)
+                        BilibiliLibraryPageContent(
+                            selected = state.libraryPage,
+                            library = library,
+                            onSelectPage = { page -> onStateChange { it.copy(libraryPage = page) } },
+                            onOpen = { video ->
+                                openVideo(video.playbackRef, BilibiliNavPage.FAVORITES, video.title, video.asCard())
+                            },
+                            onRemove = { video ->
+                                if (state.libraryPage == BilibiliLibraryPage.HISTORY) {
+                                    writeLibrary("删除观看记录失败，请重试") { removeHistory(video.ref) }
+                                } else {
+                                    writeLibrary("取消收藏失败，请重试") { setFavorite(video, false) }
                                 }
                             },
-                            onBrowseUid = { uid ->
-                                onStateChange {
-                                    it.copy(
-                                        browseUid = uid,
-                                        favFolders = emptyList(),
-                                        selectedFolderId = null,
-                                        favItems = emptyList(),
+                        ) {
+                            BilibiliFavoritesPage(
+                                account = state.account,
+                                browseUid = state.browseUid,
+                                folders = state.favFolders,
+                                selectedFolderId = state.selectedFolderId,
+                                items = state.favItems,
+                                loadingFolders = favLoadingFolders,
+                                loadingItems = favLoadingItems,
+                                loadingMore = favLoadingMore,
+                                error = favError,
+                                hasMore = state.favHasMore,
+                                dataPort = dataPort,
+                                onRefresh = refreshAccountAndFavorites,
+                                onSelectFolder = { fid -> loadFavFolderVideos(fid, 1) },
+                                onLoadMore = {
+                                    val fid = state.selectedFolderId
+                                    if (fid != null && !favLoadingMore && state.favHasMore) {
+                                        loadFavFolderVideos(fid, state.favPage + 1)
+                                    }
+                                },
+                                onBrowseUid = { uid ->
+                                    onStateChange {
+                                        it.copy(
+                                            browseUid = uid,
+                                            favFolders = emptyList(),
+                                            selectedFolderId = null,
+                                            favItems = emptyList(),
+                                        )
+                                    }
+                                    loadFavFoldersForMid(uid)
+                                },
+                                onLoginSuccess = {
+                                    favCheckedAccount = false
+                                    refreshAccountAndFavorites()
+                                    onToast("Bilibili 账号已登录")
+                                },
+                                onLogout = {
+                                    favFoldersSeq++
+                                    favVideosSeq++
+                                    favLoadingFolders = false
+                                    favLoadingItems = false
+                                    favLoadingMore = false
+                                    favError = null
+                                    dataPort.logout()
+                                    favCheckedAccount = true
+                                    onStateChange {
+                                        it.copy(
+                                            account = null,
+                                            browseUid = null,
+                                            favFolders = emptyList(),
+                                            selectedFolderId = null,
+                                            favItems = emptyList(),
+                                            favHasMore = false,
+                                        )
+                                    }
+                                    onToast("已退出 Bilibili 登录")
+                                },
+                                onSelectVideo = { card ->
+                                    val ref = BilibiliVideoRef(
+                                        bvid = card.bvid.takeIf { it.isNotBlank() },
+                                        aid = card.aid.takeIf { it.isNotBlank() },
+                                        page = 1,
                                     )
-                                }
-                                loadFavFoldersForMid(uid)
-                            },
-                            onLoginSuccess = {
-                                favCheckedAccount = false
-                                refreshAccountAndFavorites()
-                                onToast("Bilibili 账号已登录")
-                            },
-                            onLogout = {
-                                favFoldersSeq++
-                                favVideosSeq++
-                                favLoadingFolders = false
-                                favLoadingItems = false
-                                favLoadingMore = false
-                                favError = null
-                                dataPort.logout()
-                                favCheckedAccount = true
-                                onStateChange {
-                                    it.copy(
-                                        account = null,
-                                        browseUid = null,
-                                        favFolders = emptyList(),
-                                        selectedFolderId = null,
-                                        favItems = emptyList(),
-                                        favHasMore = false,
-                                    )
-                                }
-                                onToast("已退出 Bilibili 登录")
-                            },
-                            onSelectVideo = { card ->
-                                val ref = BilibiliVideoRef(
-                                    bvid = card.bvid.takeIf { it.isNotBlank() },
-                                    aid = card.aid.takeIf { it.isNotBlank() },
-                                    page = 1,
-                                )
-                                openVideo(ref, BilibiliNavPage.FAVORITES, card.title)
-                            },
-                        )
+                                    openVideo(ref, BilibiliNavPage.FAVORITES, card.title, card)
+                                },
+                            )
+                        }
                     }
 
                     BilibiliNavPage.PLAYER -> {
                         Column(Modifier.fillMaxSize().testTag("bilibili-player-page")) {
                             val targetUrl = state.loadedUrl
+                            val currentVideo = state.libraryVideo()
+                            val saved = currentVideo != null && library?.favorites.orEmpty().any {
+                                it.ref.isSameVideo(currentVideo.ref)
+                            }
                             if (targetUrl != null && capturedFrame == null) {
                                 PlayerControlSubBar(
                                     title = state.title,
-                                    compact = compactWindow,
+                                    showEpisodeArrows = widthDp >= 440.dp,
                                     returnPage = state.returnPage,
                                     detail = state.videoDetail,
                                     currentBvid = state.videoRef?.bvid.orEmpty(),
                                     currentPage = state.currentPage,
                                     partsOpen = partsOpen,
+                                    favorite = saved,
+                                    canFavorite = currentVideo != null && library != null,
                                     onBack = { switchTab(state.returnPage) },
                                     onPrevPart = { stepPart(-1) },
                                     onNextPart = { stepPart(1) },
                                     onToggleParts = { partsOpen = !partsOpen },
+                                    onToggleFavorite = {
+                                        currentVideo?.let { video ->
+                                            writeLibrary("更新应用内收藏失败，请重试") { setFavorite(video, !saved) }
+                                        }
+                                    },
                                     onReload = reloadVideo,
                                 )
                             }
@@ -1129,11 +1185,14 @@ internal fun BilibiliFloatingPlayer(
                                         BilibiliDesktopWebView(
                                             url = targetUrl,
                                             visible = state.open,
+                                            libraryVideo = currentVideo,
+                                            onPlayback = { video -> writeLibrary { recordPlayback(video) } },
                                             onVideoNavigation = { ref ->
-                                                if (latestState.videoRef?.displayId == ref.displayId) {
+                                                val current = latestState.videoRef
+                                                if (current != null && current.isSameVideo(ref)) {
                                                     onStateChange {
                                                         it.copy(
-                                                            videoRef = ref,
+                                                            videoRef = current.copy(page = ref.page, startSec = ref.startSec),
                                                             currentPage = ref.page,
                                                             loadedUrl = BilibiliUrlParser.desktopVideoUrl(ref),
                                                         )
@@ -1355,16 +1414,19 @@ internal fun BilibiliFloatingPlayer(
 @Composable
 private fun PlayerControlSubBar(
     title: String,
-    compact: Boolean,
+    showEpisodeArrows: Boolean,
     returnPage: BilibiliNavPage,
     detail: BilibiliVideoDetail?,
     currentBvid: String,
     currentPage: Int,
     partsOpen: Boolean,
+    favorite: Boolean,
+    canFavorite: Boolean,
     onBack: () -> Unit,
     onPrevPart: () -> Unit,
     onNextPart: () -> Unit,
     onToggleParts: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onReload: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -1409,7 +1471,7 @@ private fun PlayerControlSubBar(
     ) {
         BilibiliIconButton(
             icon = MilkIcons.ArrowLeft,
-            label = if (returnPage == BilibiliNavPage.FAVORITES) "返回收藏" else "返回搜索",
+            label = if (returnPage == BilibiliNavPage.FAVORITES) "返回视频库" else "返回搜索",
             active = false,
             tag = "bilibili-player-back",
             onClick = onBack,
@@ -1434,7 +1496,7 @@ private fun PlayerControlSubBar(
             }
         }
         if (showEpisodeControls) {
-            if (!compact) {
+            if (showEpisodeArrows) {
                 BilibiliIconButton(
                     icon = MilkIcons.ChevronLeft,
                     label = "上一集",
@@ -1457,7 +1519,7 @@ private fun PlayerControlSubBar(
                 tag = "bilibili-parts-toggle",
                 onClick = onToggleParts,
             )
-            if (!compact) {
+            if (showEpisodeArrows) {
                 BilibiliIconButton(
                     icon = MilkIcons.ChevronRight,
                     label = "下一集",
@@ -1468,6 +1530,14 @@ private fun PlayerControlSubBar(
                 )
             }
         }
+        BilibiliIconButton(
+            icon = MilkIcons.Star,
+            label = if (favorite) "取消应用内收藏" else "添加到应用内收藏",
+            active = favorite,
+            enabled = canFavorite,
+            tag = "bilibili-toggle-local-favorite",
+            onClick = onToggleFavorite,
+        )
         BilibiliIconButton(
             icon = MilkIcons.Refresh,
             label = "重新加载视频",
@@ -1505,7 +1575,7 @@ private fun BilibiliEmptyPlayerView(
                 modifier = Modifier.testTag("bilibili-goto-search"),
             )
             MilkButton(
-                label = "收藏夹",
+                label = "视频库",
                 variant = MilkButtonVariant.SECONDARY,
                 size = MilkButtonSize.SMALL,
                 onClick = onGoFavorites,
@@ -1675,6 +1745,8 @@ private fun CornerResizeHandle(
 private fun BilibiliDesktopWebView(
     url: String,
     visible: Boolean,
+    libraryVideo: BilibiliSavedVideo?,
+    onPlayback: (BilibiliSavedVideo) -> Unit,
     onVideoNavigation: (BilibiliVideoRef) -> Unit,
     onWebViewReady: (WebView) -> Unit,
     onWebViewReleased: (WebView) -> Unit,
@@ -1693,6 +1765,8 @@ private fun BilibiliDesktopWebView(
     val latestOnCustomHide by rememberUpdatedState(onCustomViewHide)
     val latestVisible by rememberUpdatedState(visible)
     val loadedUrlRef = remember { arrayOfNulls<String>(1) }
+    var playbackView by remember { mutableStateOf<WebView?>(null) }
+    BilibiliWatchHistory(playbackView, url, visible, libraryVideo, onPlayback)
 
     fun loadTarget(view: WebView, targetUrl: String) {
         loadedUrlRef[0] = targetUrl
@@ -1819,6 +1893,7 @@ private fun BilibiliDesktopWebView(
                     }
                 }
                 onWebViewReady(this)
+                playbackView = this
                 loadTarget(this, url)
             }
         },

@@ -80,6 +80,7 @@ import com.milknote.app.ui.common.MilkButtonVariant
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkInlineAction
 import com.milknote.app.ui.common.MilkInlineTone
+import com.milknote.app.ui.common.MilkSegmented
 import com.milknote.app.ui.common.MilkTextField
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
@@ -973,10 +974,77 @@ internal fun BilibiliPartsOverlay(
 // ==================== 公共原生视频卡片与控件 ====================
 
 @Composable
+internal fun BilibiliLibraryPageContent(
+    selected: BilibiliLibraryPage,
+    library: BilibiliLibrary?,
+    onSelectPage: (BilibiliLibraryPage) -> Unit,
+    onOpen: (BilibiliSavedVideo) -> Unit,
+    onRemove: (BilibiliSavedVideo) -> Unit,
+    accountContent: @Composable () -> Unit,
+) {
+    Column(Modifier.fillMaxSize().testTag("bilibili-library")) {
+        MilkSegmented(
+            options = BilibiliLibraryPage.entries,
+            selected = selected,
+            label = { it.label },
+            onSelect = onSelectPage,
+            modifier = Modifier.padding(horizontal = MilkSpace.md),
+            testTagFor = { "bilibili-library-${it.name.lowercase()}" },
+        )
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            val history = selected == BilibiliLibraryPage.HISTORY
+            val videos = if (history) library?.history else library?.favorites
+            when {
+                selected == BilibiliLibraryPage.ACCOUNT_FAVORITES -> accountContent()
+                videos == null -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp))
+                videos.isEmpty() -> BilibiliPageFeedback(
+                    message = if (history) "播放过的视频会显示在这里" else "点按播放器中的星标收藏视频",
+                    title = if (history) "暂无观看历史" else "暂无应用内收藏",
+                    icon = if (history) MilkIcons.History else MilkIcons.Star,
+                )
+                else -> LazyColumn(
+                    modifier = Modifier.fillMaxSize().testTag("bilibili-saved-video-list"),
+                    contentPadding = PaddingValues(horizontal = MilkSpace.sm),
+                ) {
+                    items(videos, key = { it.ref.displayId }) { video ->
+                        val progress = when {
+                            !history -> null
+                            video.finished -> "已看完"
+                            video.positionSec > 0 -> "看到 ${BilibiliApiParser.formatDuration(video.positionSec)}"
+                            else -> null
+                        }
+                        val status = listOfNotNull(video.partLabel.takeIf(String::isNotBlank), progress)
+                            .joinToString(" · ")
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            BilibiliVideoRow(
+                                item = video.asCard(),
+                                status = status,
+                                showChevron = false,
+                                onClick = { onOpen(video) },
+                                modifier = Modifier.weight(1f).testTag("bilibili-saved-${video.ref.displayId}"),
+                            )
+                            BilibiliIconButton(
+                                icon = if (history) MilkIcons.Trash else MilkIcons.Star,
+                                label = if (history) "删除 ${video.title} 的观看记录" else "取消收藏 ${video.title}",
+                                active = !history,
+                                tag = "bilibili-remove-${video.ref.displayId}",
+                                onClick = { onRemove(video) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun BilibiliVideoRow(
     item: BilibiliVideoCard,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    status: String = "",
+    showChevron: Boolean = true,
 ) {
     val cs = MaterialTheme.colorScheme
     Row(
@@ -1018,8 +1086,17 @@ private fun BilibiliVideoRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (status.isNotBlank()) {
+                Text(
+                    text = status,
+                    style = MilkText.caption,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
-        if (!item.invalid) {
+        if (!item.invalid && showChevron) {
             Icon(MilkIcons.ChevronRight, null, Modifier.size(16.dp), tint = cs.onSurfaceVariant)
         }
     }
