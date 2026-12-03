@@ -1,33 +1,43 @@
 # MilkNote
 
-> 为小米平板 + 小米焦点触控笔打造的低延迟手写笔记应用,内置 Agent 框选讲解。
+MilkNote 是一款面向 Android 平板的手写笔记应用，重点适配小米平板和小米焦点触控笔。可以用它记课堂笔记、批注 PDF，或边看课边把视频画面记到纸上。
 
-设计文档见 [docs/](docs/):[DESIGN-V0.md](docs/DESIGN-V0.md)(总体) · [PEN-ADAPTATION.md](docs/PEN-ADAPTATION.md)(焦点笔适配) · [AGENT-BACKEND.md](docs/AGENT-BACKEND.md)(Agent,M2) · [PENENGINE-APPLY.md](docs/PENENGINE-APPLY.md)(SDK 申请,前瞻)。
+[下载 APK](https://github.com/ItzAoneHax/MilkNote/releases/download/latest/app-debug.apk) · [查看版本更新](https://github.com/ItzAoneHax/MilkNote/releases/tag/latest)
 
-## 模块
+当前提供调试版 APK，适用于 Android 12（API 31）及以上版本。
 
-| 模块 | 职责 |
-|---|---|
-| `:app` | Compose UI:①书架 ②新建弹窗 ③书写页 + 笔诊断面板 + 导出 |
-| `:ink-engine` | 笔迹引擎:采集/压感映射/变宽渲染/protobuf 序列化/纸面 |
-| `:note-domain` | 笔记本域:`.milk` 目录格式(notebook.json + p*.pb 追加流) |
-| `:device-mi` | 焦点笔适配:PenInputPort / 手势判定(双击350/长按400) / 防误掌 / 按键映射 / 事件流水 |
+## 主要功能
 
-## 构建
+- **手写与批注** — 支持压感笔迹、荧光笔、整笔擦除、套索和撤销重做。可以调整纸张样式，也可以把 PDF 导入书架后直接在页面上标注。
+- **边看边记** — 在书写页打开「学习视频」，用悬浮播放器观看 B 站课程，框选视频画面后直接插入笔记。
+- **AI 教师** — 框选笔记中的题目、公式或图表，发给 AI 教师讲解，再把回答贴回纸面。
+- **整理与备份** — 在书架中用文件夹整理笔记本，按页导出 PDF、PNG 或 JPG，也可以导出 `.milk.zip` 备份并从书架导入。
+
+## 配置 AI 教师
+
+在「设置 → 模型与隐私」中添加模型服务，填写服务地址和 API Key，再选择要使用的模型。框选讲解需要支持图片输入的模型，并在模型配置里启用「图片」输入类型。手写、批注和本地导出无需配置模型。
+
+## 从源码构建
+
+项目使用 Kotlin 和 Jetpack Compose。构建需要 JDK 17、Android SDK Platform 35 和 Build Tools 34.0.0。用 Android Studio 打开仓库根目录并同步 Gradle，或在根目录运行以下命令。
 
 ```bash
-./gradlew :app:assembleDebug        # APK → app/build/outputs/apk/debug/
-./gradlew test                      # 单元测试(压感曲线/proto roundtrip/手势判定/页面状态)
+./gradlew :app:assembleDebug
+./gradlew test
 ```
 
-要求:JDK 17+,Android SDK(API 35)。国内网络已按阿里云镜像解析(`~/.gradle/init.d/mirrors.gradle`)。
+Windows 下使用 `gradlew.bat` 执行相同任务。构建生成的 APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。
 
-## 当前状态(M1 书写核心)
+| 模块 | 职责 |
+| --- | --- |
+| [`app`](app/) | 书架、书写页、设置、导入和导出 |
+| [`ink-engine`](ink-engine/) | 笔迹采样、压感映射、渲染与序列化 |
+| [`note-domain`](note-domain/) | 笔记本与页面模型、`.milk` 存储及备份导入 |
+| [`device-mi`](device-mi/) | 小米触控笔输入、按键映射与诊断 |
+| [`agent`](agent/) | 模型服务、会话与工具调用 |
 
-已交付:变宽压感笔迹(S-γ 曲线 + EMA)、批次点展开、免缓冲派发、MotionPredictor 预测尾巴、
-整笔划橡皮、撤销/重做(含落盘镜像)、`.milk` 追加流持久化、书架/新建/书写三屏、笔诊断面板(P1 事件流水)、PNG/PDF 导出。
+开发文档见 [初版设计](docs/DESIGN-V0.md)、[触控笔适配](docs/PEN-ADAPTATION.md)、[AI 教师实现](docs/AGENT-BACKEND.md) 和 [PenEngine 集成调研](docs/PENENGINE-APPLY.md)。
 
-进行中:FrontBufferedRenderer 前置缓冲出墨(当前为 Canvas+Picture 路径)、蓝牙笔电量 GATT、
-Pro 笔触控区(PenEngine SDK 反射壳已就位)。
+## 反馈
 
-真机 P1 验证:装 debug 包 → 长按顶栏 🪶 电量胶囊打开「笔诊断」→ 按 [PEN-ADAPTATION §7](docs/PEN-ADAPTATION.md) 表格逐键操作并截图流水。
+欢迎通过 [GitHub Issues](https://github.com/ItzAoneHax/MilkNote/issues) 报告问题或提出建议。反馈书写或笔键问题时，请附上应用版本、平板型号、系统版本和触控笔型号。
