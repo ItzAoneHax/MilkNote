@@ -47,7 +47,7 @@ object PressureCurve {
             InkTool.HIGHLIGHTER -> 1f                   // 恒宽
             InkTool.ERASER -> 1f
             InkTool.RECT, InkTool.OVAL, InkTool.LINE, InkTool.DASHED_LINE, InkTool.ARROW,
-            InkTool.TRIANGLE, InkTool.STAR, InkTool.POLYGON, InkTool.DOODLE, InkTool.LASER -> 1f
+            InkTool.TRIANGLE, InkTool.STAR, InkTool.POLYGON, InkTool.DOODLE, InkTool.LASER, InkTool.SHAPE_PATH -> 1f
         }
     }
 

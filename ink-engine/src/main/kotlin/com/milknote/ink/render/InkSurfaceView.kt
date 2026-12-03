@@ -24,6 +24,7 @@ import android.widget.FrameLayout
 import androidx.graphics.lowlatency.CanvasFrontBufferedRenderer
 import com.milknote.ink.input.InkAction
 import com.milknote.ink.input.InkController
+import com.milknote.ink.input.PenHoldAction
 import com.milknote.ink.input.StylusLift
 import com.milknote.ink.input.SelectionHandle
 import com.milknote.ink.model.ElementGeom
@@ -37,6 +38,8 @@ import com.milknote.ink.model.ToolConfig
 import com.milknote.ink.model.orderedElements
 import kotlin.math.abs
 import kotlin.math.hypot
+
+private const val PEN_HOLD_DELAY_MS = 500L
 
 /**
  * 书写纸面(PEN-ADAPTATION 通路①挂点:「Compose 外层 AndroidView」)。
@@ -61,8 +64,10 @@ class InkSurfaceView @JvmOverloads constructor(
     var controller: InkController? = null
         set(value) {
             if (field === value) return
+            resetPenHold()
             cancelFrontStroke()
             field?.removeInvalidator(invalidator)
+            field?.resumePenStroke()
             field = value
             value?.addInvalidator(invalidator)
             value?.cardHeightProvider = { card ->
@@ -73,7 +78,18 @@ class InkSurfaceView @JvmOverloads constructor(
             postInvalidateOnAnimation()
         }
 
-    private val invalidator = { postInvalidateOnAnimation() }
+    private val invalidator = {
+        if (controller?.drawing != true) resetPenHold()
+        postInvalidateOnAnimation()
+    }
+
+    var penHoldActions: Set<PenHoldAction> = PenHoldAction.defaults
+        set(value) {
+            if (field == value) return
+            field = value
+            resetPenHold()
+            controller?.resumePenStroke()
+        }
 
     /** device-mi 首览拦截:返回 true = 消费(事件不再进入本视图) */
     var inputInterceptor: ((MotionEvent) -> Boolean)? = null
@@ -165,6 +181,10 @@ class InkSurfaceView @JvmOverloads constructor(
     private var stylusSeen = false
     private var fingerDrawing = false
     private var inkPointerId = MotionEvent.INVALID_POINTER_ID
+    private var penHoldAnchor: InkPoint? = null
+    private var penHoldPointCount = 0
+    private var penHoldDueAt = 0L
+    private val previewPenHold = Runnable(::checkPenHold)
 
     /**
      * 蓝牙笔已连接(GATT 电量有来源)——即便笔尚未碰过屏,也视为「有笔」:
@@ -404,6 +424,7 @@ class InkSurfaceView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
+        if (penHoldAnchor != null) cancelInk(controller)
         detachFrontRenderer()
         super.onDetachedFromWindow()
     }
@@ -479,6 +500,7 @@ class InkSurfaceView @JvmOverloads constructor(
         }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                resetPenHold()
                 zoomEndDebounce.reset()
                 clearEdgeSwipe()
                 val tool = pointerTool
@@ -610,6 +632,13 @@ class InkSurfaceView @JvmOverloads constructor(
                             predictTail(event)
                         }
                         c.extendStroke(batch, tail)
+                        if (movedPastPenHoldAnchor(batch)) {
+                            c.resumePenStroke()
+                            penHoldAnchor = batch.last()
+                            penHoldPointCount = c.confirmedPoints?.size ?: 0
+                            if (penHoldDueAt == 0L) postDelayed(previewPenHold, PEN_HOLD_DELAY_MS)
+                            penHoldDueAt = SystemClock.uptimeMillis() + PEN_HOLD_DELAY_MS
+                        }
                         pushFrontBatch(batch)
                     }
                     else -> {
@@ -681,6 +710,7 @@ class InkSurfaceView @JvmOverloads constructor(
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                resetPenHold()
                 clearEdgeSwipe()
                 if (transformActive != null) {
                     transformActive = null
@@ -796,6 +826,7 @@ class InkSurfaceView @JvmOverloads constructor(
         val erasing = (override ?: c.tool).tool == InkTool.ERASER
         c.beginStroke(batch.first(), override, if (erasing) RenderedEraserHitTester(mmToPx) else null, stylus = !fixed)
         if (batch.size > 1) c.extendStroke(batch.subList(1, batch.size))
+        if (c.contactTaper && penHoldActions.isNotEmpty()) penHoldAnchor = batch.last()
         beginFrontStroke(batch, c)
         postInvalidateOnAnimation()
     }
@@ -808,6 +839,8 @@ class InkSurfaceView @JvmOverloads constructor(
         val batch = writingPoints(event, index)
         val confirmed = c.confirmedPoints ?: return
         val history = batch.subList(0, batch.lastIndex)
+        if (c.hasHeldShape && movedPastPenHoldAnchor(history)) c.resumePenStroke()
+        resetPenHold()
         val keepRelease = !c.contactTaper || StylusLift.keepRelease(confirmed, history, batch.last())
         val accepted = if (keepRelease) batch else history
         if (accepted.isNotEmpty()) pushFrontBatch(accepted)
@@ -822,10 +855,40 @@ class InkSurfaceView @JvmOverloads constructor(
     }
 
     private fun cancelInk(c: InkController?) {
+        resetPenHold()
         c?.cancelStroke()
         inkPointerId = MotionEvent.INVALID_POINTER_ID
         fingerDrawing = false
         cancelFrontStroke()
+    }
+
+    private fun movedPastPenHoldAnchor(batch: List<InkPoint>): Boolean {
+        val anchor = penHoldAnchor ?: return false
+        val slop = 3f * resources.displayMetrics.density / zoom
+        return batch.any { hypot(it.x - anchor.x, it.y - anchor.y) > slop }
+    }
+
+    private fun checkPenHold() {
+        if (penHoldAnchor == null) return
+        val remaining = penHoldDueAt - SystemClock.uptimeMillis()
+        if (remaining > 0L) {
+            postDelayed(previewPenHold, remaining)
+            return
+        }
+        penHoldDueAt = 0L
+        val c = controller ?: return
+        val minimumSize = maxOf(6f * mmToPx, 24f * resources.displayMetrics.density / zoom)
+        if (c.previewPenHold(penHoldActions, penHoldPointCount, minimumSize) && frontTrace != null) {
+            cancelFrontStroke()
+        }
+    }
+
+    private fun resetPenHold() {
+        if (penHoldAnchor == null) return
+        removeCallbacks(previewPenHold)
+        penHoldAnchor = null
+        penHoldPointCount = 0
+        penHoldDueAt = 0L
     }
 
     private fun isWriting(): Boolean = controller?.drawing == true
@@ -1079,7 +1142,7 @@ class InkSurfaceView @JvmOverloads constructor(
     private val livePath = Path()
     private fun drawActiveInk(canvas: Canvas, c: InkController) {
         val points = c.confirmedPoints
-        if (points == null || !c.activeTool.tool.isPen) {
+        if (points == null || !c.activeTool.tool.isPen || c.hasHeldShape) {
             livePoints = null
             liveTrace = null
             livePath.rewind()

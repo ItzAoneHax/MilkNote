@@ -25,17 +25,19 @@ enum class InkTool(val id: String) {
     STAR("star"),
     POLYGON("polygon"),
     DOODLE("doodle"),     // 图案笔：沿自由轨迹生成花纹
-    LASER("laser");       // 临时指示：只显示活动轨迹，不写持久化
+    LASER("laser"),       // 临时指示：只显示活动轨迹，不写持久化
+    SHAPE_PATH("shape_path"); // 拟合轮廓：点集为实际路径，可绕任意角度旋转
 
     companion object { fun of(id: String): InkTool = entries.firstOrNull { it.id == id } ?: PEN }
 }
 
-/** 形状工具:两点 Stroke(起点/终点定义几何),恒定轮廓宽 = baseWidthMm */
+/** 恒宽形状；SHAPE_PATH 存储完整轮廓，其余形状由两点定义。 */
 val InkTool.isShape: Boolean
-    get() = this in setOf(
-        InkTool.RECT, InkTool.OVAL, InkTool.LINE, InkTool.DASHED_LINE,
-        InkTool.ARROW, InkTool.TRIANGLE, InkTool.STAR, InkTool.POLYGON,
-    )
+    get() = when (this) {
+        InkTool.RECT, InkTool.OVAL, InkTool.LINE, InkTool.DASHED_LINE, InkTool.ARROW,
+        InkTool.TRIANGLE, InkTool.STAR, InkTool.POLYGON, InkTool.SHAPE_PATH -> true
+        else -> false
+    }
 
 internal val InkTool.isPen: Boolean get() = this == InkTool.PEN || this == InkTool.BALL
 

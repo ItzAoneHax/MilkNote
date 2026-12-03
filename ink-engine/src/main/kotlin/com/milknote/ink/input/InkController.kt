@@ -91,6 +91,8 @@ class InkController {
 
     /** 活动笔迹(书写中);点列表可变以避免每点拷贝 */
     private var activePoints: MutableList<InkPoint>? = null
+    private var heldShape: PenHoldFit? = null
+    internal val hasHeldShape: Boolean get() = heldShape != null
     /** 本笔生成时间锚(beginStroke 建立,endStroke 写入 Stroke.createdAt) */
     private var activeStartedAtMillis = 0L
     /** 本笔工具覆盖(倒置笔 TOOL_TYPE_ERASER → 橡皮;副键按住书写 = 临时橡皮) */
@@ -803,16 +805,33 @@ class InkController {
         val pts = activePoints ?: return null
         if (pts.isEmpty()) return null
         val t = activeTool
+        val shape = heldShape
         return Stroke(
             id = "active",
-            tool = t.tool,
+            tool = shape?.tool ?: t.tool,
             color = t.color,
             baseWidthMm = t.baseWidthMm,
             pressureGamma = t.pressureGamma,
-            points = if (t.tool.isPen) pts.toList() else pts + predictedTail,
+            points = shape?.points ?: if (t.tool.isPen) pts.toList() else pts + predictedTail,
             createdAt = activeStartedAtMillis,
-            contactTaper = contactTaper,
+            contactTaper = shape == null && contactTaper,
         )
+    }
+
+    internal fun previewPenHold(enabled: Set<PenHoldAction>, pointCount: Int, minimumSize: Float): Boolean {
+        val points = activePoints ?: return false
+        if (!contactTaper || enabled.isEmpty()) return false
+        val fit = PenHoldFitter.fit(points.subList(0, pointCount.coerceAtMost(points.size)), minimumSize) ?: return false
+        if (fit.action !in enabled) return false
+        heldShape = fit
+        notifyInvalidate()
+        return true
+    }
+
+    internal fun resumePenStroke() {
+        if (heldShape == null) return
+        heldShape = null
+        notifyInvalidate()
     }
 
     fun beginStroke(first: InkPoint, toolOverride: com.milknote.ink.model.ToolConfig? = null) {
@@ -859,21 +878,23 @@ class InkController {
     fun endStroke(): Stroke? {
         val pts = activePoints ?: return null
         val t = activeTool
+        val shape = heldShape
         val startedAt = activeStartedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
         activePoints = null
+        heldShape = null
         activeToolOverride = null
         activeStartedAtMillis = 0L
         predictedTail = emptyList()
         val stroke = Stroke(
             id = UUID.randomUUID().toString(),
-            tool = t.tool,
+            tool = shape?.tool ?: t.tool,
             color = t.color,
             baseWidthMm = t.baseWidthMm,
             pressureGamma = t.pressureGamma,
-            points = pts.toList(),
+            points = shape?.points ?: pts.toList(),
             zIndex = page.nextZIndex(),
             createdAt = startedAt,
-            contactTaper = contactTaper,
+            contactTaper = shape == null && contactTaper,
         )
         contactTaper = false
         when (t.tool) {
@@ -900,6 +921,7 @@ class InkController {
         contactTaper = false
         activeToolOverride = null
         activePoints = null
+        heldShape = null
         activeStartedAtMillis = 0L
         predictedTail = emptyList()
         clearErasePreview()
@@ -1320,6 +1342,7 @@ class InkController {
         page.images.clear()
         page.media.clear()
         activePoints = null
+        heldShape = null
         contactTaper = false
         activeStartedAtMillis = 0L
         activeToolOverride = null
@@ -1370,6 +1393,7 @@ class InkController {
      */
     fun loadDrawing(drawing: PageInkState) {
         activePoints = null
+        heldShape = null
         contactTaper = false
         activeStartedAtMillis = 0L
         activeToolOverride = null

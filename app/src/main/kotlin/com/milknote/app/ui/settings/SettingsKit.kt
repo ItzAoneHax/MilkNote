@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -66,6 +67,7 @@ import com.milknote.app.ui.common.MilkIconButton
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkKeyCap
 import com.milknote.app.ui.common.MilkRadioRow
+import com.milknote.app.ui.common.MilkSwitch
 import com.milknote.app.ui.common.MilkTextField
 import com.milknote.app.ui.common.milkEdgeHairline
 import com.milknote.app.ui.common.softClickable
@@ -523,6 +525,21 @@ internal fun SettingsRow(
             trailing(this)
         }
     }
+}
+
+@Composable
+internal fun SettingsToggleRow(
+    title: String,
+    checked: Boolean,
+    subtitle: String? = null,
+    onChange: (Boolean) -> Unit,
+) {
+    SettingsRow(
+        title = title,
+        subtitle = subtitle,
+        modifier = Modifier.toggleable(checked, role = Role.Switch, onValueChange = onChange),
+        trailing = { MilkSwitch(checked = checked, onChange = null) },
+    )
 }
 
 /** 值列:当前值(mono 按需)+ 细箭头 */

@@ -1,5 +1,6 @@
 package com.milknote.ink.render
 
+import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import com.milknote.ink.model.InkPoint
@@ -181,6 +182,23 @@ object StrokeRenderer {
             InkTool.TRIANGLE, InkTool.STAR, InkTool.POLYGON -> {
                 val points = com.milknote.ink.model.StrokeGeom.polyline(stroke)
                 for (i in 1 until points.size) addSegment(path, points[i - 1], points[i], half)
+            }
+            InkTool.SHAPE_PATH -> {
+                if (pts.size == 1) {
+                    path.addCircle(a.x, a.y, half.coerceAtLeast(0.4f), Path.Direction.CW)
+                    return path
+                }
+                val centerline = Path().apply {
+                    moveTo(a.x, a.y)
+                    for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
+                    if (a.x == b.x && a.y == b.y) close()
+                }
+                Paint().apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = half * 2f
+                    strokeJoin = Paint.Join.ROUND
+                    strokeCap = Paint.Cap.ROUND
+                }.getFillPath(centerline, path)
             }
             else -> {}
         }

@@ -30,6 +30,7 @@ import com.milknote.app.ui.theme.MilkText
 import com.milknote.device.pen.PenAction
 import com.milknote.device.pen.PenCapabilities
 import com.milknote.device.pen.PenTrigger
+import com.milknote.ink.input.PenHoldAction
 import com.milknote.ink.model.PressureGamma
 import com.milknote.notes.model.PAPER_COLORS
 import com.milknote.notes.model.PAPER_KINDS
@@ -90,6 +91,18 @@ internal fun settingsSearchEntries(
                 writes.launch { settings.setSwipeNewPage(checked) }
             }
         })
+        PenHoldAction.entries.forEach { action ->
+            val title = action.settingsTitle
+            add(SettingsSearchEntry(
+                "pen-hold-${action.id}", "writing", title,
+                action.settingsDescription ?: PEN_HOLD_DESCRIPTION,
+                section = PEN_HOLD_SECTION,
+            ) {
+                SearchSwitch(title, action in appSettings.penHoldActions) { checked ->
+                    writes.launch { settings.setPenHoldAction(action, checked) }
+                }
+            })
+        }
         supportedTriggers(caps?.stylusButtonCount).forEach { trigger ->
             add(SettingsSearchEntry(
                 "pen-${trigger.name}", "pen", trigger.label, PEN_MAPPING_DESCRIPTION, PenAction.entries.map { it.label }, "按键映射",

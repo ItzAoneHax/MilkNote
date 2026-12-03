@@ -92,6 +92,7 @@ import com.milknote.app.ui.theme.PaperDark
 import com.milknote.app.ui.theme.PaperLight
 import com.milknote.device.pen.PenAction
 import com.milknote.device.pen.PenTrigger
+import com.milknote.ink.input.PenHoldAction
 import com.milknote.ink.input.PressureCurve
 import com.milknote.ink.model.PressureGamma
 import kotlinx.coroutines.Dispatchers
@@ -200,6 +201,7 @@ fun SettingsScreen(onBack: () -> Unit, initialPage: String = "appearance") {
                         setPressure = { scope.launch { settings.setPressureGamma(it) } },
                         setFrontBuffer = { scope.launch { settings.setFrontBufferInk(it) } },
                         setSwipeNewPage = { scope.launch { settings.setSwipeNewPage(it) } },
+                        setPenHoldAction = { action, enabled -> scope.launch { settings.setPenHoldAction(action, enabled) } },
                     )
                     "pen" -> PenPage(
                         mapping = mapping,
@@ -517,6 +519,7 @@ private fun WritingPage(
     setPressure: (PressureGamma) -> Unit,
     setFrontBuffer: (Boolean) -> Unit,
     setSwipeNewPage: (Boolean) -> Unit,
+    setPenHoldAction: (PenHoldAction, Boolean) -> Unit,
 ) {
     SettingsPageHeader("书写", "压感与出墨路径；更改即时生效")
     SettingsGroup {
@@ -532,6 +535,7 @@ private fun WritingPage(
             }
         }
     }
+    PenHoldSettings(appSettings.penHoldActions, setPenHoldAction)
     SettingsGroup {
         SettingsSectionHeader("出墨与翻页")
         SettingsCard {

@@ -112,6 +112,7 @@ import com.milknote.app.ui.theme.OverlayText
 import com.milknote.app.ui.theme.PillShape
 import com.milknote.device.pen.PenAction
 import com.milknote.ink.input.InkAction
+import com.milknote.ink.input.PenHoldAction
 import com.milknote.ink.model.InkTool
 import com.milknote.ink.model.MediaElement
 import com.milknote.ink.render.InkSurfaceView
@@ -467,7 +468,12 @@ fun WriterScreen(
                                 )
                             }
                             Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(6.dp))) {
-                                PaperCanvas(vm, state, dark, penConnected, surfaceRef, selectedMajorTool == WriterMajorTool.READING, swipeNewPage = appSettings.swipeNewPage)
+                                PaperCanvas(
+                                    vm, state, dark, penConnected, surfaceRef,
+                                    readingMode = selectedMajorTool == WriterMajorTool.READING,
+                                    penHoldActions = appSettings.penHoldActions,
+                                    swipeNewPage = appSettings.swipeNewPage,
+                                )
                             }
                         }
                         Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -520,12 +526,18 @@ fun WriterScreen(
                                 SplitPaperCanvas(
                                     vm, state, dark, penConnected,
                                     readingMode = selectedMajorTool == WriterMajorTool.READING || duplicateSplit,
+                                    penHoldActions = appSettings.penHoldActions,
                                 )
                             }
                         }
                     }
                 } else {
-                    PaperCanvas(vm, state, dark, penConnected, surfaceRef, selectedMajorTool == WriterMajorTool.READING, swipeNewPage = appSettings.swipeNewPage)
+                    PaperCanvas(
+                        vm, state, dark, penConnected, surfaceRef,
+                        readingMode = selectedMajorTool == WriterMajorTool.READING,
+                        penHoldActions = appSettings.penHoldActions,
+                        swipeNewPage = appSettings.swipeNewPage,
+                    )
                 }
                 shapeConfig?.let { config ->
                     if (state.snip.phase == SnipPhase.IDLE) {
@@ -1364,6 +1376,7 @@ private fun PaperCanvas(
     penConnected: Boolean,
     surfaceRef: androidx.compose.runtime.MutableState<InkSurfaceView?>,
     readingMode: Boolean,
+    penHoldActions: Set<PenHoldAction>,
     swipeNewPage: Boolean = true,
 ) {
     AndroidView(
@@ -1390,6 +1403,7 @@ private fun PaperCanvas(
         },
         update = { view ->
             view.controller = vm.controller
+            view.penHoldActions = penHoldActions
             val spec = state.notebook?.pageSpec(state.currentPageId)
             view.paperStyle = spec?.paper ?: "dot"
             view.imageDir = state.notebook?.id?.let { ServiceLocator.repository.notebookDir(it) }
@@ -1420,6 +1434,7 @@ private fun SplitPaperCanvas(
     dark: Boolean,
     penConnected: Boolean,
     readingMode: Boolean,
+    penHoldActions: Set<PenHoldAction>,
 ) {
     val splitNb = state.splitNotebook ?: return
     AndroidView(
@@ -1432,6 +1447,7 @@ private fun SplitPaperCanvas(
         },
         update = { view ->
             view.controller = vm.splitController
+            view.penHoldActions = penHoldActions
             val spec = splitNb.pageSpec(state.splitPageId)
             view.paperStyle = spec.paper
             view.imageDir = ServiceLocator.repository.notebookDir(splitNb.id)

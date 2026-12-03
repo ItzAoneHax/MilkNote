@@ -4,15 +4,19 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import com.milknote.app.di.ServiceLocator
 import com.milknote.app.ui.theme.MilkTheme
+import com.milknote.ink.input.PenHoldAction
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -75,6 +79,30 @@ class SettingsSearchInteractionTest {
             rule.onNodeWithText("未找到匹配的设置").assertDoesNotExist()
         } finally {
             runBlocking { store.setDefaultPaperColor(previous) }
+        }
+    }
+
+    @Test
+    fun changesOnePenHoldActionThroughSearchAndShowsAllSixSwitchesInWritingSettings() {
+        val store = ServiceLocator.appSettings
+        val previous = runBlocking { store.flow.first().penHoldActions }
+        val line = PenHoldAction.LINE
+        try {
+            runBlocking { store.setPenHoldAction(line, true) }
+            showSearch()
+            rule.onNodeWithTag("settings-search").performTextInput(line.settingsTitle)
+            rule.onNodeWithContentDescription(line.settingsTitle).assertIsOn().performClick()
+            val saved = runBlocking { withTimeout(5_000) { store.flow.first { line !in it.penHoldActions } } }
+            org.junit.Assert.assertEquals(previous - line, saved.penHoldActions)
+            rule.onNodeWithContentDescription(line.settingsTitle).assertIsOff()
+            rule.onNodeWithContentDescription("前往书写：${line.settingsTitle}").performClick()
+            PenHoldAction.entries.forEach { action ->
+                val toggle = rule.onNode(isToggleable() and hasText(action.settingsTitle))
+                toggle.performScrollTo().assertIsDisplayed()
+                if (action in saved.penHoldActions) toggle.assertIsOn() else toggle.assertIsOff()
+            }
+        } finally {
+            runBlocking { store.setPenHoldAction(line, line in previous) }
         }
     }
 }

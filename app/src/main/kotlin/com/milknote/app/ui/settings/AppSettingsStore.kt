@@ -5,7 +5,9 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.milknote.ink.input.PenHoldAction
 import com.milknote.ink.model.PressureGamma
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -31,6 +33,7 @@ data class AppSettings(
     val swipeNewPage: Boolean = true,      // 末页继续右滑自动新建页
     val penPresets: String = "",           // 笔盒收藏(编码字符串,见 WriterToolSettings.PenPreset)
     val eraserPresets: String = "",
+    val penHoldActions: Set<PenHoldAction> = PenHoldAction.defaults,
 )
 
 /**
@@ -42,6 +45,7 @@ class AppSettingsStore(context: Context) {
     private val store = context.settingsStore
 
     val flow: Flow<AppSettings> = store.data.map { prefs ->
+        val disabledPenHoldActions = prefs[KEY_DISABLED_PEN_HOLD_ACTIONS].orEmpty()
         AppSettings(
             frontBufferInk = prefs[KEY_FRONT_BUFFER] ?: false,
             pressureGamma = prefs[KEY_GAMMA]?.let { runCatching { PressureGamma.valueOf(it) }.getOrNull() }
@@ -57,6 +61,7 @@ class AppSettingsStore(context: Context) {
             swipeNewPage = prefs[KEY_SWIPE_NEW_PAGE] ?: true,
             penPresets = prefs[KEY_PEN_PRESETS] ?: "",
             eraserPresets = prefs[KEY_ERASER_PRESETS] ?: "",
+            penHoldActions = PenHoldAction.entries.filterNot { it.id in disabledPenHoldActions }.toSet(),
         )
     }
 
@@ -108,6 +113,13 @@ class AppSettingsStore(context: Context) {
         store.edit { it[KEY_ERASER_PRESETS] = transform(it[KEY_ERASER_PRESETS].orEmpty()) }
     }
 
+    suspend fun setPenHoldAction(action: PenHoldAction, enabled: Boolean) {
+        store.edit {
+            val disabled = it[KEY_DISABLED_PEN_HOLD_ACTIONS].orEmpty()
+            it[KEY_DISABLED_PEN_HOLD_ACTIONS] = if (enabled) disabled - action.id else disabled + action.id
+        }
+    }
+
     private companion object {
         val KEY_FRONT_BUFFER = booleanPreferencesKey("front_buffer_ink")
         val KEY_GAMMA = stringPreferencesKey("pressure_gamma")
@@ -121,5 +133,6 @@ class AppSettingsStore(context: Context) {
         val KEY_SWIPE_NEW_PAGE = booleanPreferencesKey("swipe_new_page")
         val KEY_PEN_PRESETS = stringPreferencesKey("pen_presets")
         val KEY_ERASER_PRESETS = stringPreferencesKey("eraser_presets")
+        val KEY_DISABLED_PEN_HOLD_ACTIONS = stringSetPreferencesKey("disabled_pen_hold_actions")
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.milknote.ink.input.InkController
+import com.milknote.ink.input.PenHoldAction
 import com.milknote.ink.model.InkPoint
 import com.milknote.ink.model.InkTool
 import com.milknote.ink.model.PressureGamma
@@ -32,7 +33,7 @@ class WriterInputInterruptionTest {
     @get:Rule
     val rule = createComposeRule()
 
-    private fun withSurface(block: (InkSurfaceView, InkController) -> Unit) {
+    private fun showSurface(): Pair<InkSurfaceView, InkController> {
         val controller = InkController()
         lateinit var surface: InkSurfaceView
         rule.setContent {
@@ -47,11 +48,86 @@ class WriterInputInterruptionTest {
             )
         }
         rule.waitForIdle()
-        rule.runOnUiThread {
-            surface.setPageSizePx(600f, 600f)
-            block(surface, controller)
-        }
+        rule.runOnUiThread { surface.setPageSizePx(600f, 600f) }
+        return surface to controller
+    }
+
+    private fun withSurface(block: (InkSurfaceView, InkController) -> Unit) {
+        val (surface, controller) = showSurface()
+        rule.runOnUiThread { block(surface, controller) }
         rule.waitForIdle()
+    }
+
+    @Test
+    fun penHoldPreviewsThenCommitsOneShapeAndContinuedInkCanCancelThePreview() {
+        val (surface, controller) = showSurface()
+        fun send(action: Int, x: Float, y: Float) {
+            val (vx, vy) = surface.pageToView(x, y)
+            surface.send(action, vx, vy, MotionEvent.TOOL_TYPE_STYLUS, force = 0.55f)
+        }
+        fun beginLine() {
+            send(MotionEvent.ACTION_DOWN, 120f, 220f)
+            send(MotionEvent.ACTION_MOVE, 230f, 224f)
+            send(MotionEvent.ACTION_MOVE, 365f, 220f)
+            assertEquals(InkTool.PEN, controller.activeSnapshot()?.tool)
+        }
+        fun waitForPreview() = rule.waitUntil(3_000) {
+            rule.runOnUiThread { controller.activeSnapshot()?.tool == InkTool.LINE }
+        }
+
+        rule.runOnUiThread { beginLine() }
+        waitForPreview()
+        rule.runOnUiThread {
+            assertTrue(controller.page.strokes.isEmpty())
+            send(MotionEvent.ACTION_UP, 365f, 220f)
+            assertEquals(InkTool.LINE, controller.page.strokes.single().tool)
+            controller.undo()
+            assertTrue(controller.page.strokes.isEmpty())
+            controller.redo()
+            assertEquals(InkTool.LINE, controller.page.strokes.single().tool)
+            controller.undo()
+            beginLine()
+        }
+        waitForPreview()
+        rule.runOnUiThread {
+            send(MotionEvent.ACTION_MOVE, 365f, 280f)
+            assertEquals(InkTool.PEN, controller.activeSnapshot()?.tool)
+            send(MotionEvent.ACTION_UP, 365f, 280f)
+            assertEquals(InkTool.PEN, controller.page.strokes.single().tool)
+            controller.undo()
+            beginLine()
+        }
+        waitForPreview()
+        rule.runOnUiThread {
+            send(MotionEvent.ACTION_CANCEL, 365f, 220f)
+            assertEquals(null, controller.activeSnapshot())
+            assertTrue(controller.page.strokes.isEmpty())
+        }
+    }
+
+    @Test
+    fun penHoldRespectsActionSwitchesAndIgnoresFingerInk() {
+        val (surface, controller) = showSurface()
+        fun drawAndHold(toolType: Int) {
+            fun send(action: Int, x: Float) {
+                val (vx, vy) = surface.pageToView(x, 220f)
+                surface.send(action, vx, vy, toolType, force = 0.55f)
+            }
+            rule.runOnUiThread {
+                send(MotionEvent.ACTION_DOWN, 120f)
+                send(MotionEvent.ACTION_MOVE, 365f)
+            }
+            SystemClock.sleep(650L)
+            rule.runOnUiThread {
+                assertEquals(InkTool.PEN, controller.activeSnapshot()?.tool)
+                send(MotionEvent.ACTION_UP, 365f)
+                assertEquals(InkTool.PEN, controller.page.strokes.single().tool)
+                controller.undo()
+            }
+        }
+        drawAndHold(MotionEvent.TOOL_TYPE_FINGER)
+        rule.runOnUiThread { surface.penHoldActions = PenHoldAction.defaults - PenHoldAction.LINE }
+        drawAndHold(MotionEvent.TOOL_TYPE_STYLUS)
     }
 
     @Test
