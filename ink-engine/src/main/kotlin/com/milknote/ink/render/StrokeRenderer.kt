@@ -36,6 +36,7 @@ object StrokeRenderer {
             return out
         }
         val filter = DisplayWidthFilter()
+        val taper = PenTaper.forStroke(stroke, stroke.baseWidthMm * mmToPx)
         var lastT = pts[0].timeMs
         for (i in pts.indices) {
             val p = pts[i]
@@ -43,7 +44,7 @@ object StrokeRenderer {
             val wPx = stroke.baseWidthMm * ratio * mmToPx
             val dt = (p.timeMs - lastT).toFloat().coerceIn(0.1f, 50f)
             lastT = p.timeMs
-            out[i] = filter.next(wPx, dt) / 2f
+            out[i] = filter.next(wPx, dt) / 2f * (taper?.scaleAt(i) ?: 1f)
         }
         return out
     }
@@ -51,8 +52,15 @@ object StrokeRenderer {
     /** 构建填充路径。空/单点退化为圆点;形状工具走 [buildShapePath]。 */
     fun buildPath(stroke: Stroke, mmToPx: Float, gamma: PressureGamma = stroke.pressureGamma): Path {
         if (stroke.tool == InkTool.PEN || stroke.tool == InkTool.BALL) {
-            val trace = PenTrace(stroke.tool, stroke.baseWidthMm * mmToPx, gamma)
-            return Path().also { path -> stroke.points.forEach { trace.append(path, it) } }
+            val baseWidth = stroke.baseWidthMm * mmToPx
+            val trace = PenTrace(stroke.tool, baseWidth, gamma)
+            val taper = PenTaper.forStroke(stroke, baseWidth)
+            return Path().also { path ->
+                stroke.points.forEachIndexed { index, point ->
+                    val start = if (taper != null && index == taper.firstIndex) taper.startFraction else 0f
+                    trace.append(path, point, taper?.scaleAt(index) ?: 1f, start)
+                }
+            }
         }
         if (stroke.tool.isShape) return buildShapePath(stroke, mmToPx)
         if (stroke.tool == InkTool.DOODLE) return buildDoodlePath(stroke, mmToPx)

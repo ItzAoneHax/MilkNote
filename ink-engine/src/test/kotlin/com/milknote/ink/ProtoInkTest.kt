@@ -69,6 +69,15 @@ class ProtoInkTest {
         }
     }
 
+    @Test fun penTaperSurvivesReloadAlongsideRawPressureAndLegacyStrokes() {
+        val legacy = stroke("legacy")
+        val tapered = stroke("new").copy(endTaper = 0.8f)
+        val out = ByteArrayOutputStream()
+        ProtoInk.writeRecord(out, ProtoInk.recordOf(legacy))
+        ProtoInk.writeRecord(out, ProtoInk.recordOf(tapered))
+        assertEquals(listOf(legacy, tapered), ProtoInk.readPage(out.toByteArray().inputStream()))
+    }
+
     @Test fun `空文件可读`() {
         assertEquals(0, ProtoInk.readPage(ByteArrayInputStream(ByteArray(0))).size)
     }

@@ -57,6 +57,7 @@ data class Stroke(
     val zIndex: Long = 0L,  // 全局层序;旧数据 0 按历史层带排序
     val createdAt: Long = 0L, // 生成 Unix 毫秒;0 = 旧笔记缺省,不伪造
     val pressureGamma: PressureGamma = PressureGamma.STANDARD,
+    val endTaper: Float = 0f, // 收笔渐细强度 [0,1]，0 兼容旧笔迹
 )
 
 /**

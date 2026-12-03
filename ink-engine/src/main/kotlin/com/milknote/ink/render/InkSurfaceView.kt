@@ -24,6 +24,7 @@ import android.widget.FrameLayout
 import androidx.graphics.lowlatency.CanvasFrontBufferedRenderer
 import com.milknote.ink.input.InkAction
 import com.milknote.ink.input.InkController
+import com.milknote.ink.input.StylusLift
 import com.milknote.ink.input.SelectionHandle
 import com.milknote.ink.model.ElementGeom
 import com.milknote.ink.model.InkPoint
@@ -162,6 +163,7 @@ class InkSurfaceView @JvmOverloads constructor(
     /** 本会话是否见过笔(DESIGN-V0 §3.4:TYPE_STYLUS 存在时手指只导航;无笔时单指=合法书写,双指=缩放) */
     private var stylusSeen = false
     private var fingerDrawing = false
+    private var inkPointerId = MotionEvent.INVALID_POINTER_ID
 
     /**
      * 蓝牙笔已连接(GATT 电量有来源)——即便笔尚未碰过屏,也视为「有笔」:
@@ -180,9 +182,7 @@ class InkSurfaceView @JvmOverloads constructor(
             if (field == value) return
             field = value
             if (value) {
-                controller?.cancelStroke()
-                fingerDrawing = false
-                cancelFrontStroke()
+                cancelInk(controller)
             }
         }
 
@@ -473,6 +473,7 @@ class InkSurfaceView @JvmOverloads constructor(
                 return onHoverEvent(event)
         }
         val pointerTool = event.getToolType(0)
+        val inkIndex = event.findPointerIndex(inkPointerId)
         if (pointerTool == MotionEvent.TOOL_TYPE_STYLUS || pointerTool == MotionEvent.TOOL_TYPE_ERASER) {
             runCatching { predictor?.record(event) }
         }
@@ -490,7 +491,7 @@ class InkSurfaceView @JvmOverloads constructor(
                     stylusSeen = true
                     val raw = collectRaw(event)
                     if (routeSpecialDown(event, c, raw)) return true
-                    beginInk(c, raw, inverted = tool == MotionEvent.TOOL_TYPE_ERASER)
+                    beginInk(c, event.getPointerId(0), raw, inverted = tool == MotionEvent.TOOL_TYPE_ERASER)
                     return true
                 }
                 // 手指:控制柄/已选区/图片与文字点按优先;其他区域在连接笔后仅导航。
@@ -507,17 +508,19 @@ class InkSurfaceView @JvmOverloads constructor(
                     lastPanX = event.x; lastPanY = event.y
                     scaleDetector.onTouchEvent(event)
                 } else {
-                    fingerDrawing = true
-                    beginInk(c, collectRaw(event), fixed = true)
+                    beginInk(c, event.getPointerId(0), collectRaw(event), fixed = true)
                 }
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
                 if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) clearEdgeSwipe()
                 if (fingerDrawing && event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
-                    c?.cancelStroke()   // 双指:取消手指书写,转入缩放
-                    fingerDrawing = false
-                    cancelFrontStroke()
+                    cancelInk(c)   // 双指:取消手指书写,转入缩放
+                }
+                if (event.actionMasked == MotionEvent.ACTION_POINTER_UP && inkIndex == event.actionIndex && c?.drawing == true) {
+                    finishInk(c, event, inkIndex)
+                    syncLastPanToRemainingPointer(event)
+                    return true
                 }
                 if (lassoStrokeActive && event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
                     lassoStrokeActive = false
@@ -598,9 +601,9 @@ class InkSurfaceView @JvmOverloads constructor(
                         )
                         return true
                     }
-                    isWriting() && c != null -> {
-                        val batch = writingPoints(event)
-                        val tail = if (fingerDrawing || frontTrace != null || c.activeTool.tool == InkTool.ERASER) {
+                    c?.drawing == true && inkIndex >= 0 -> {
+                        val batch = writingPoints(event, inkIndex)
+                        val tail = if (fingerDrawing || event.pointerCount > 1 || frontTrace != null || c.activeTool.tool == InkTool.ERASER) {
                             emptyList()
                         } else {
                             predictTail(event)
@@ -671,17 +674,7 @@ class InkSurfaceView @JvmOverloads constructor(
                         dragActive = false
                         c?.endSelectionDrag()
                     }
-                    isWriting() -> {
-                        val batch = writingPoints(event)
-                        pushFrontBatch(batch)
-                        c?.extendStroke(batch)
-                        c?.endStroke()
-                        fingerDrawing = false
-                        if (frontTrace != null) {
-                            frontTrace = null
-                            scheduleFrontCommit()
-                        }
-                    }
+                    c?.drawing == true && inkIndex == event.actionIndex -> finishInk(c, event, inkIndex)
                     else -> scaleDetector.onTouchEvent(event)
                 }
                 return true
@@ -693,8 +686,7 @@ class InkSurfaceView @JvmOverloads constructor(
                     c?.cancelSelectionTransform()
                 }
                 if (isWriting()) {
-                    c?.cancelStroke()
-                    cancelFrontStroke()
+                    cancelInk(c)
                 }
                 if (lassoStrokeActive) {
                     lassoStrokeActive = false
@@ -713,7 +705,6 @@ class InkSurfaceView @JvmOverloads constructor(
                     imageDragActive = false
                     c?.cancelImageDrag()
                 }
-                fingerDrawing = false
                 scaleDetector.onTouchEvent(event)
                 return true
             }
@@ -788,8 +779,10 @@ class InkSurfaceView @JvmOverloads constructor(
         return c.tool.tool == InkTool.ERASER || c.oneShotEraser || hold == InkAction.TEMP_ERASER
     }
 
-    private fun beginInk(c: InkController?, raw: List<InkPoint>, fixed: Boolean = false, inverted: Boolean = false) {
+    private fun beginInk(c: InkController?, pointerId: Int, raw: List<InkPoint>, fixed: Boolean = false, inverted: Boolean = false) {
         if (c == null) return
+        inkPointerId = pointerId
+        fingerDrawing = fixed
         // 工具覆盖:倒置橡皮 > 按住修饰(临时橡皮)> 一次性临时橡皮(改绑到单击类触发)
         val hold = holdActionProvider?.invoke()
         val override: ToolConfig? = when {
@@ -806,6 +799,37 @@ class InkSurfaceView @JvmOverloads constructor(
         postInvalidateOnAnimation()
     }
 
+    private fun finishInk(c: InkController, event: MotionEvent, index: Int) {
+        if ((event.flags and MotionEvent.FLAG_CANCELED) != 0) {
+            cancelInk(c)
+            return
+        }
+        val batch = writingPoints(event, index)
+        val confirmed = c.confirmedPoints ?: return
+        val lift = if (!fingerDrawing && c.activeTool.isPen) {
+            StylusLift.resolve(confirmed, batch.subList(0, batch.lastIndex), batch.last())
+        } else null
+        val accepted = if (lift?.keepRelease == false) batch.subList(0, batch.lastIndex) else batch
+        val taper = lift?.taper ?: 0f
+        // The committed outline may refine the already visible cap. Present the new tail there.
+        if (taper == 0f && accepted.isNotEmpty()) pushFrontBatch(accepted)
+        c.extendStroke(accepted)
+        c.endStroke(taper)
+        inkPointerId = MotionEvent.INVALID_POINTER_ID
+        fingerDrawing = false
+        if (frontTrace != null) {
+            frontTrace = null
+            scheduleFrontCommit()
+        }
+    }
+
+    private fun cancelInk(c: InkController?) {
+        c?.cancelStroke()
+        inkPointerId = MotionEvent.INVALID_POINTER_ID
+        fingerDrawing = false
+        cancelFrontStroke()
+    }
+
     private fun isWriting(): Boolean = controller?.drawing == true
 
     /** 手指书写:固定压感(降级矩阵:手指 = 固定笔宽) */
@@ -814,25 +838,25 @@ class InkSurfaceView @JvmOverloads constructor(
     private fun toPage(p: InkPoint) = p.copy(x = pageX(p.x), y = pageY(p.y))
 
     /** 批次点展开(PEN-ADAPTATION §3.3):历史点 + 当前点,时间序(视口坐标) */
-    private fun collectRaw(event: MotionEvent): List<InkPoint> {
+    private fun collectRaw(event: MotionEvent, pointer: Int = 0): List<InkPoint> {
         val out = ArrayList<InkPoint>(event.historySize + 1)
         for (h in 0 until event.historySize) {
             out.add(
                 InkPoint(
-                    event.getHistoricalX(0, h), event.getHistoricalY(0, h),
-                    event.getHistoricalPressure(0, h).coerceIn(0f, 1f),
-                    event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, 0, h),
-                    event.getHistoricalAxisValue(MotionEvent.AXIS_ORIENTATION, 0, h),
+                    event.getHistoricalX(pointer, h), event.getHistoricalY(pointer, h),
+                    event.getHistoricalPressure(pointer, h).coerceIn(0f, 1f),
+                    event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, pointer, h),
+                    event.getHistoricalAxisValue(MotionEvent.AXIS_ORIENTATION, pointer, h),
                     event.getHistoricalEventTime(h),
                 )
             )
         }
         out.add(
             InkPoint(
-                event.getX(0), event.getY(0),
-                event.pressure.coerceIn(0f, 1f),
-                event.getAxisValue(MotionEvent.AXIS_TILT, 0),
-                event.getAxisValue(MotionEvent.AXIS_ORIENTATION, 0),
+                event.getX(pointer), event.getY(pointer),
+                event.getPressure(pointer).coerceIn(0f, 1f),
+                event.getAxisValue(MotionEvent.AXIS_TILT, pointer),
+                event.getAxisValue(MotionEvent.AXIS_ORIENTATION, pointer),
                 event.eventTime,
             )
         )
@@ -851,7 +875,7 @@ class InkSurfaceView @JvmOverloads constructor(
         }
     }
 
-    private fun writingPoints(event: MotionEvent) = collectRaw(event).map {
+    private fun writingPoints(event: MotionEvent, pointer: Int) = collectRaw(event, pointer).map {
         val p = toPage(it)
         if (fingerDrawing) fixedPressure(p) else p
     }

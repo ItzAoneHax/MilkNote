@@ -28,6 +28,7 @@ object ProtoInk {
             .setColor(color.toHex())
             .setBaseWidth(baseWidthMm)
             .setZIndex(zIndex)
+            .setEndTaper(endTaper)
         if (pressureGamma != PressureGamma.STANDARD) b.setPressureGamma(pressureGamma.name)
         if (createdAt > 0L) b.setCreatedAt(createdAt)
         points.forEach {
@@ -50,6 +51,7 @@ object ProtoInk {
         zIndex = zIndex,
         pressureGamma = PressureGamma.entries.firstOrNull { it.name == pressureGamma } ?: PressureGamma.STANDARD,
         createdAt = if (hasCreatedAt()) createdAt else 0L,
+        endTaper = endTaper,
     )
 
     fun Long.toHex(): String = "#%08X".format(this)

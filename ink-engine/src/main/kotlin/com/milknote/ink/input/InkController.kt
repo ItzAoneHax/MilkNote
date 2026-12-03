@@ -852,7 +852,9 @@ class InkController {
         notifyInvalidate()
     }
 
-    fun endStroke(): Stroke? {
+    fun endStroke(): Stroke? = endStroke(0f)
+
+    internal fun endStroke(endTaper: Float): Stroke? {
         val pts = activePoints ?: return null
         val t = activeTool
         val startedAt = activeStartedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
@@ -869,6 +871,7 @@ class InkController {
             points = pts.toList(),
             zIndex = page.nextZIndex(),
             createdAt = startedAt,
+            endTaper = endTaper,
         )
         when (t.tool) {
             InkTool.LASER -> notifyInvalidate() // 仅活动轨迹；不进入 InkOp、文件或撤销栈

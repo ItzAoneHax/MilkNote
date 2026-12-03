@@ -292,6 +292,69 @@ class WriterInputInterruptionTest {
     }
 
     @Test
+    fun quickPenLiftNarrowsTheVisibleTailAndKeepsTheMeasuredEnd() = withSurface { surface, controller ->
+        val start = SystemClock.uptimeMillis()
+        controller.tool = ToolConfig(tool = InkTool.PEN, baseWidthMm = 1.4f)
+        fun send(action: Int, x: Float, pressure: Float, offset: Long) {
+            val (vx, vy) = surface.pageToView(x, 200f)
+            surface.send(action, vx, vy, MotionEvent.TOOL_TYPE_STYLUS, pressure, start + offset)
+        }
+        send(MotionEvent.ACTION_DOWN, 100f, 0.6f, 0)
+        send(MotionEvent.ACTION_MOVE, 130f, 0.6f, 8)
+        send(MotionEvent.ACTION_MOVE, 160f, 0.6f, 16)
+        send(MotionEvent.ACTION_UP, 160f, 0f, 20)
+
+        val image = surface.snapshotBitmap(1800, withPaper = false)
+        try {
+            fun coverage(x: Int) = (580..620).sumOf { Color.alpha(image.getPixel(x * 3, it)) }
+            assertTrue("The accepted trajectory must remain visible to its endpoint", coverage(159) > 0)
+            assertTrue("The final pen mark should narrow toward the endpoint", coverage(159) < coverage(130) * 0.6f)
+            assertEquals("The duplicate release should not be a new sample", 3, controller.page.strokes.single().points.size)
+        } finally {
+            image.recycle()
+        }
+    }
+
+    @Test
+    fun fastSuccessiveStrokesKeepAForwardLiftAndDiscardAReleaseRebound() = withSurface { surface, controller ->
+        val start = SystemClock.uptimeMillis()
+        fun send(action: Int, x: Float, y: Float, pressure: Float, offset: Long) {
+            val (vx, vy) = surface.pageToView(x, y)
+            surface.send(action, vx, vy, MotionEvent.TOOL_TYPE_STYLUS, pressure, start + offset)
+        }
+        send(MotionEvent.ACTION_DOWN, 100f, 200f, 0.5f, 0)
+        send(MotionEvent.ACTION_MOVE, 120f, 200f, 0.45f, 8)
+        send(MotionEvent.ACTION_UP, 129f, 203f, 0f, 12)
+        send(MotionEvent.ACTION_DOWN, 140f, 205f, 0.5f, 16)
+        send(MotionEvent.ACTION_MOVE, 160f, 205f, 0.45f, 24)
+        send(MotionEvent.ACTION_UP, 145f, 220f, 0f, 28)
+
+        val (first, second) = controller.page.strokes
+        assertEquals(2, controller.page.strokes.size)
+        assertEquals(129f, first.points.last().x, 0.01f)
+        assertEquals(203f, first.points.last().y, 0.01f)
+        assertEquals(160f, second.points.last().x, 0.01f)
+        assertEquals(205f, second.points.last().y, 0.01f)
+    }
+
+    @Test
+    fun liftingTheStylusBeforeTheSecondContactCommitsOnlyStylusInk() = withSurface { surface, controller ->
+        val start = SystemClock.uptimeMillis()
+        surface.send(MotionEvent.ACTION_DOWN, 140f, 160f, MotionEvent.TOOL_TYPE_STYLUS, time = start)
+        surface.send(MotionEvent.ACTION_MOVE, 165f, 170f, MotionEvent.TOOL_TYPE_STYLUS, time = start + 8)
+        surface.sendTwoPointers(MotionEvent.ACTION_POINTER_DOWN, 165f, 170f, 320f, 300f, start + 10)
+        surface.sendTwoPointers(MotionEvent.ACTION_POINTER_UP, 172f, 173f, 320f, 300f, start + 14, actionIndex = 0)
+        assertEquals(false, controller.drawing)
+        assertEquals(1, controller.page.strokes.size)
+        val stroke = controller.page.strokes.single()
+        val (x, y) = surface.pageToView(stroke.points.last().x, stroke.points.last().y)
+        assertEquals(172f, x, 0.01f)
+        assertEquals(173f, y, 0.01f)
+        surface.send(MotionEvent.ACTION_UP, 320f, 300f, MotionEvent.TOOL_TYPE_FINGER, time = start + 20)
+        assertEquals(listOf(stroke), controller.page.strokes)
+    }
+
+    @Test
     fun secondContact_doesNotCreateAnotherStroke() = withSurface { surface, controller ->
         surface.send(MotionEvent.ACTION_DOWN, 140f, 160f, MotionEvent.TOOL_TYPE_STYLUS)
         surface.sendTwoPointers(MotionEvent.ACTION_POINTER_DOWN, 140f, 160f, 320f, 300f)
@@ -333,6 +396,7 @@ class WriterInputInterruptionTest {
 
     private fun InkSurfaceView.sendTwoPointers(
         action: Int, x1: Float, y1: Float, x2: Float, y2: Float, time: Long = SystemClock.uptimeMillis(),
+        actionIndex: Int = 1,
     ) {
         val properties = arrayOf(
             MotionEvent.PointerProperties().apply { id = 0; toolType = if (readingMode) MotionEvent.TOOL_TYPE_FINGER else MotionEvent.TOOL_TYPE_STYLUS },
@@ -343,7 +407,7 @@ class WriterInputInterruptionTest {
             MotionEvent.PointerCoords().apply { x = x2; y = y2; pressure = 1f; size = 1f },
         )
         val indexedAction = if (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_POINTER_UP) {
-            action or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+            action or (actionIndex shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
         } else action
         val event = MotionEvent.obtain(
             0L, time, indexedAction, 2, properties, coordinates,
