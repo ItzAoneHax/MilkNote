@@ -543,6 +543,7 @@ private fun LazyListScope.minorToolItems(items: MinorItems, enabled: Boolean, sp
                     active = state.tool.color == color,
                     enabled = enabled,
                     modifier = Modifier.testTag("writer-minor-color-$index"),
+                    onClickLabel = if (state.tool.color == color) "精细调色" else null,
                     onClick = {
                         if (state.tool.color == color) items.onColorDetail(index) else items.onColor(color)
                     },

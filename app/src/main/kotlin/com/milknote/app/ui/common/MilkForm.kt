@@ -7,6 +7,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -747,7 +748,7 @@ fun MilkComposerField(
 @Composable
 fun MilkSwitch(
     checked: Boolean,
-    onChange: (Boolean) -> Unit,
+    onChange: ((Boolean) -> Unit)?,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
@@ -783,15 +784,17 @@ fun MilkSwitch(
     Box(
         modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-            .clickable(
+            .then(if (onChange == null) Modifier else Modifier.toggleable(
+                value = checked,
                 interactionSource = interaction,
                 indication = null,
                 enabled = enabled,
                 role = Role.Switch,
-            ) {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onChange(!checked)
-            },
+                onValueChange = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onChange(it)
+                },
+            )),
         contentAlignment = Alignment.Center,
     ) {
         Box(

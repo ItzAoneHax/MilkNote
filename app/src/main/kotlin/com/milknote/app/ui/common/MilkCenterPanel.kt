@@ -1,6 +1,9 @@
 package com.milknote.app.ui.common
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -85,20 +88,20 @@ fun MilkCenterPanel(
             dismissOnClickOutside = closable,
         ),
     ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .imePadding()
-                .padding(MilkSpace.xxl),
-            contentAlignment = Alignment.Center,
-        ) {
+        val dismiss by rememberUpdatedState(onDismiss)
+        Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.Center) {
+            if (closable) {
+                Spacer(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
+            }
             Column(
                 modifier
+                    .padding(MilkSpace.xxl)
                     .widthIn(max = maxWidth)
                     .fillMaxWidth()
                     .heightIn(max = maxHeight)
                     .milkPanelEnter()
-                    .milkDialogSurface(),
+                    .milkDialogSurface()
+                    .pointerInput(Unit) { /* Keep taps on blank panel space inside the dialog. */ },
             ) {
                 MilkPanelHeader(title = title, subtitle = subtitle, icon = icon, closable = closable, onDismiss = onDismiss)
                 Column(

@@ -977,6 +977,7 @@ fun WriterScreen(
 
     when (centralPanelState.open) {
         WriterPanel.TOOL -> {
+            val penScroll = androidx.compose.foundation.rememberScrollState()
             val colorIndex = detailColor
             if (colorIndex == null) {
                 detailTool?.let { tool ->
@@ -987,6 +988,8 @@ fun WriterScreen(
                         onWidth = vm::setWidth,
                         onSelectColor = vm::setColor,
                         onColorDetail = { colorDetailDirect = false; detailColor = it },
+                        penScroll = penScroll,
+                        onSelectEraserPreset = vm::selectEraserPreset,
                         onSaveEraserPreset = vm::saveEraserPreset,
                         onEquipEraserPreset = vm::equipEraserPreset,
                         onDeleteEraserPreset = vm::deleteEraserPreset,
@@ -995,7 +998,10 @@ fun WriterScreen(
                         onGamma = vm::setPenGamma,
                         presets = penPresets,
                         onSavePreset = vm::saveCurrentPenPreset,
-                        onApplyPreset = vm::applyPenPreset,
+                        onApplyPreset = { preset ->
+                            vm.applyPenPreset(preset)
+                            detailTool = preset.tool
+                        },
                         onClearPresets = vm::clearPenPresets,
                     )
                 }

@@ -1,5 +1,6 @@
 package com.milknote.app.ui.writer
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -11,6 +12,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
@@ -104,6 +107,71 @@ class WriterChromeScrollTest {
         rule.onNodeWithTag("writer-eraser-width-2").assertIsDisplayed().performClick().assertIsSelected()
         rule.runOnIdle { dark = true }
         assertTrue(circleWidth(1, unselectedGray) < circleWidth(2, Color.Black))
+    }
+
+    @Test
+    fun selectedColorKeepsInkCenterAndSeparatesItFromTheFixedRing() {
+        var active by mutableStateOf(false)
+        var dark by mutableStateOf(false)
+        val red = Color(0xFFEE2222)
+        rule.setContent {
+            MilkTheme(darkTheme = dark) {
+                Box(Modifier.background(if (dark) Color.DarkGray else Color.White)) {
+                    InkColorDot(0xFFEE2222, "红墨", active) { active = !active }
+                }
+            }
+        }
+        val dot = rule.onNodeWithContentDescription("红墨")
+        fun centerLine(): List<Color> {
+            val pixels = dot.captureToImage().toPixelMap()
+            return (pixels.width / 2 until pixels.width).map { pixels[it, pixels.height / 2] }
+        }
+        val idle = centerLine()
+        dot.performClick().assertIsSelected()
+        for (darkTheme in listOf(false, true)) {
+            rule.runOnIdle { dark = darkTheme }
+            val selected = centerLine()
+            val inkRadius = selected.takeWhile { it == red }.size
+            val ring = selected.indexOf(Color.Black)
+            assertTrue("Solid ink core shrinks", inkRadius > 0 && inkRadius < idle.takeWhile { it == red }.size)
+            assertTrue("Visible space between ink and black ring", ring - inkRadius >= 2)
+            assertTrue("Gap contrasts with both ink and ring", selected[(inkRadius + ring) / 2].green > 0.55f)
+            assertTrue("Swatch bounds do not move", kotlin.math.abs(selected.indexOfLast { it == Color.Black } -
+                idle.indexOfLast { it != Color.White }) <= 2)
+        }
+    }
+
+    @Test
+    fun penPaletteSelectsThenEditsTheEighthColorAndKeepsDoneVisible() {
+        var settings by mutableStateOf(WriterToolSettings())
+        var edited = -1
+        rule.setContent {
+            MilkTheme {
+                PenSettingsDialog(InkTool.PEN, settings, onDismiss = {}, onWidth = {},
+                    onSelectColor = { settings = settings.selectColor(it) }, onColorDetail = { edited = it })
+            }
+        }
+        rule.onNodeWithText("完成").assertIsDisplayed()
+        val last = rule.onNodeWithContentDescription("颜色 8").performScrollTo()
+        last.performClick().assertIsSelected()
+        rule.runOnIdle { assertEquals(-1, edited) }
+        last.performClick()
+        rule.runOnIdle { assertEquals(7, edited) }
+        rule.onNodeWithText("完成").assertIsDisplayed()
+    }
+
+    @Test
+    fun eraserTargetRowTogglesAndProtectsLastGroup() {
+        var settings by mutableStateOf(WriterToolSettings(eraserTargets = setOf(InkTool.PEN, InkTool.HIGHLIGHTER)))
+        rule.setContent {
+            MilkTheme {
+                PenSettingsDialog(InkTool.ERASER, settings, onDismiss = {}, onWidth = {}, onSelectColor = {},
+                    onColorDetail = {}, onEraseTarget = { tool, enabled -> settings = settings.setEraserTarget(tool, enabled) })
+            }
+        }
+        rule.onNodeWithText("擦除画笔").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(setOf(InkTool.HIGHLIGHTER), settings.eraserTargets) }
+        rule.onNodeWithTag("writer-eraser-target-highlighter").performScrollTo().assertIsNotEnabled()
     }
 
     @Test

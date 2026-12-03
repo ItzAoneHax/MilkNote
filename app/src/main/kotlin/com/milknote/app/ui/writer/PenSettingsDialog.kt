@@ -1,12 +1,17 @@
 package com.milknote.app.ui.writer
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -17,17 +22,18 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,56 +44,51 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asComposePath
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.milknote.app.ui.common.MilkActionChip
 import com.milknote.app.ui.common.MilkButton
 import com.milknote.app.ui.common.MilkButtonSize
 import com.milknote.app.ui.common.MilkButtonVariant
 import com.milknote.app.ui.common.MilkCenterPanel
-import com.milknote.app.ui.common.MilkTextField
+import com.milknote.app.ui.common.MilkChip
+import com.milknote.app.ui.common.MilkConfirmDialog
+import com.milknote.app.ui.common.MilkHairlineDivider
 import com.milknote.app.ui.common.MilkIconButton
 import com.milknote.app.ui.common.MilkIcons
-import com.milknote.app.ui.common.MilkPanelHeader
-import com.milknote.app.ui.common.MilkSectionLabel
 import com.milknote.app.ui.common.MilkSegmented
 import com.milknote.app.ui.common.MilkSlider
 import com.milknote.app.ui.common.MilkSwitch
-import com.milknote.app.ui.theme.InkBlackArgb
-import com.milknote.app.ui.theme.InkDark
-import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.common.MilkTextField
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
 import com.milknote.ink.model.InkPoint
-import com.milknote.ink.model.Stroke as InkStroke
-import com.milknote.ink.render.StrokeRenderer
-import com.milknote.ink.model.ToolConfig
 import com.milknote.ink.model.InkTool
 import com.milknote.ink.model.PressureGamma
-import kotlin.math.abs
+import com.milknote.ink.model.Stroke as InkStroke
+import com.milknote.ink.model.ToolConfig
+import com.milknote.ink.render.StrokeRenderer
 import kotlin.math.roundToInt
 
-/**
- * 笔设置中央面板(2026-11 重设计):标准浮层头(笔图标 + 标题 + 关闭)+ 眉标分区
- * (笔迹预览 / 粗细 / 压感灵敏度 / 专属色板);橡皮分支 = 尺寸预设 + 擦除内容开关。
- */
+private val penWidthPresets = listOf(0.4f to "细", 0.7f to "中", 1.2f to "粗")
+
 @Composable
 internal fun PenSettingsDialog(
     tool: InkTool,
@@ -96,6 +97,8 @@ internal fun PenSettingsDialog(
     onWidth: (Float) -> Unit,
     onSelectColor: (Long) -> Unit,
     onColorDetail: (Int) -> Unit,
+    penScroll: ScrollState = rememberScrollState(),
+    onSelectEraserPreset: (String) -> Unit = {},
     onSaveEraserPreset: (String?, Float) -> Unit = { _, _ -> },
     onEquipEraserPreset: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteEraserPreset: (String) -> Unit = {},
@@ -122,27 +125,19 @@ internal fun PenSettingsDialog(
                 editingId = null
             }
         }
-        MilkCenterPanel(
+        val listScroll = rememberScrollState()
+        val editorScroll = key(editingId) { rememberScrollState() }
+        ToolSettingsPanel(
             title = when {
                 !editing -> "橡皮设置"
                 editingPreset == null -> "添加橡皮预设"
                 else -> "编辑橡皮预设"
             },
+            tool = tool,
+            color = 0L,
             onDismiss = close,
-            maxWidth = 460.dp,
-            icon = {
-                val cs = MaterialTheme.colorScheme
-                val dark = LocalMilkDark.current
-                Box(
-                    Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(MilkRadius.sm))
-                        .background(cs.primary.copy(alpha = if (dark) 0.18f else 0.10f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    RealPenIcon(InkTool.ERASER, 0L, modifier = Modifier.size(19.dp))
-                }
-            },
+            scroll = if (editing) editorScroll else listScroll,
+            animateBodySize = true,
             footer = {
                 if (editingPreset != null) {
                     MilkButton(
@@ -160,27 +155,20 @@ internal fun PenSettingsDialog(
                 }
             },
         ) {
-            val listScroll = rememberScrollState()
-            val editorScroll = rememberScrollState()
-            val scroll = if (editing) editorScroll else listScroll
-            Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(scroll).testTag("writer-panel-scroll")) {
-                Spacer(Modifier.height(6.dp))
-                if (editing) {
-                    EraserPresetEditor(diameterInput, diameter, editingPreset?.diameterMm ?: presets.selected.diameterMm,
-                        onInput = { diameterInput = it }, onSave = save)
-                } else {
-                    EraserPresetList(
-                        presets = presets,
-                        onEdit = { preset ->
-                            editingId = preset?.id.orEmpty()
-                            diameterInput = eraserDiameterText(preset?.diameterMm ?: presets.selected.diameterMm)
-                        },
-                        onEquip = onEquipEraserPreset,
-                    )
-                    Spacer(Modifier.height(24.dp))
-                    EraserBehaviorSettings(settings, onEraseTarget, onAutoRevert)
-                    Spacer(Modifier.height(MilkSpace.sm))
-                }
+            if (editing) {
+                EraserPresetEditor(diameterInput, diameter, editingPreset?.diameterMm ?: presets.selected.diameterMm,
+                    onInput = { diameterInput = it }, onSave = save)
+            } else {
+                EraserPresetList(
+                    presets = presets,
+                    onSelect = onSelectEraserPreset,
+                    onEdit = { preset ->
+                        editingId = preset?.id.orEmpty()
+                        diameterInput = eraserDiameterText(preset?.diameterMm ?: presets.selected.diameterMm)
+                    },
+                    onEquip = onEquipEraserPreset,
+                )
+                EraserBehaviorSettings(settings, onEraseTarget, onAutoRevert)
             }
         }
         return
@@ -194,198 +182,139 @@ internal fun PenSettingsDialog(
         InkTool.LASER -> "激光笔"
         else -> "笔"
     }
-    WriterFloatingPanel(onDismiss = onDismiss, width = 440.dp, maxHeight = 660.dp) {
-        Column(Modifier.fillMaxWidth()) {
-            MilkPanelHeader(
-                title = title,
-                icon = {
-                    val cs = MaterialTheme.colorScheme
-                    val dark = LocalMilkDark.current
-                    Box(
-                        Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(MilkRadius.sm))
-                            .background(cs.primary.copy(alpha = if (dark) 0.18f else 0.10f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        RealPenIcon(tool, current.color, modifier = Modifier.size(19.dp))
-                    }
-                },
-                onDismiss = onDismiss,
+    var confirmClear by rememberSaveable { mutableStateOf(false) }
+    val isSaved = presets.any { it.tool == current.tool && it.color == current.color && it.widthMm == current.baseWidthMm }
+    ToolSettingsPanel(title = "${title}设置", tool = tool, color = current.color, onDismiss = onDismiss, scroll = penScroll) {
+        ToolSettingsSection("笔触", trailing = {
+            Text("%.2f mm".format(current.baseWidthMm), style = MilkText.monoMeta, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }) {
+            StrokePreview(current)
+            MilkSlider(
+                value = current.baseWidthMm, onValueChange = onWidth, valueRange = 0.2f..3f,
+                modifier = Modifier.semantics { contentDescription = "笔触粗细" },
             )
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState())
-                    .testTag("writer-panel-scroll")
-                    .padding(horizontal = 20.dp),
-            ) {
-                // 笔迹预览:恒亮纸面小样(DESIGN-V2 pop-pen)
-                StrokePreview(current)
-                Spacer(Modifier.height(14.dp))
-
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("粗细", style = MilkText.caption, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                    Text("%.2f mm".format(current.baseWidthMm), style = MilkText.monoMeta, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Spacer(Modifier.height(4.dp))
-                MilkSlider(
-                    value = current.baseWidthMm,
-                    onValueChange = onWidth,
-                    valueRange = 0.2f..3f,
+            MilkSegmented(
+                options = penWidthPresets,
+                selected = penWidthPresets.firstOrNull { it.first == current.baseWidthMm },
+                label = { (mm, label) -> "$label · $mm mm" },
+                onSelect = { onWidth(it.first) },
+            )
+        }
+        if (tool in writingTools) {
+            ToolSettingsSection("压感灵敏度", "灵敏档轻按即可写粗，柔和档需要更大压力。") {
+                MilkSegmented(
+                    options = PressureGamma.entries,
+                    selected = current.pressureGamma,
+                    label = { it.label },
+                    onSelect = onGamma,
+                    modifier = Modifier.testTag("writer-pen-gamma"),
+                    testTagFor = { "writer-pen-gamma-${it.name.lowercase()}" },
                 )
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(0.4f to "细", 0.7f to "中", 1.2f to "粗").forEach { (mm, label) ->
-                        com.milknote.app.ui.common.MilkChip(
-                            label = "$label · ${mm} mm",
-                            selected = abs(current.baseWidthMm - mm) < 0.05f,
-                            onClick = { onWidth(mm) },
-                            small = true,
-                        )
-                    }
-                }
-                if (tool in writingTools) {
-                    Spacer(Modifier.height(20.dp))
-                    MilkSectionLabel("压感灵敏度", description = "灵敏 = 轻压即出粗线；柔和 = 重按才变粗")
-                    Spacer(Modifier.height(8.dp))
-                    MilkSegmented(
-                        options = PressureGamma.entries,
-                        selected = current.pressureGamma,
-                        label = { it.label },
-                        onSelect = onGamma,
-                        modifier = Modifier.testTag("writer-pen-gamma"),
-                        testTagFor = { "writer-pen-gamma-${it.name.lowercase()}" },
-                    )
-                }
-                Spacer(Modifier.height(20.dp))
-                MilkSectionLabel("专属色板", description = "点击选色；再次点击当前颜色可精细调色")
-                Spacer(Modifier.height(8.dp))
-                LazyRow(
-                    Modifier.fillMaxWidth().testTag("writer-pen-palette"),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    itemsIndexed(settings.palettes.getValue(tool), key = { index, _ -> "palette-$index" }) { index, color ->
-                        InkColorDot(
-                            color = color,
-                            label = "颜色 ${index + 1}",
-                            active = current.color == color,
-                            onClick = {
-                                if (current.color == color) onColorDetail(index) else onSelectColor(color)
-                            },
-                        )
-                    }
-                }
-                if (tool in writingTools) {
-                    Spacer(Modifier.height(20.dp))
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("笔盒", style = MilkText.caption, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                        if (presets.isNotEmpty()) {
-                            com.milknote.app.ui.common.MilkActionChip(label = "清空", onClick = onClearPresets, small = true)
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        com.milknote.app.ui.common.MilkActionChip(label = "+ 收藏", selected = true, onClick = onSavePreset, small = true)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    if (presets.isEmpty()) {
-                        Text(
-                            "把当前 工具 / 墨色 / 粗细 收藏起来，下次一键换笔",
-                            style = MilkText.caption,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                        )
-                    } else {
-                        androidx.compose.foundation.layout.FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            presets.forEach { preset ->
-                                com.milknote.app.ui.common.MilkChip(
-                                    label = preset.name,
-                                    selected = preset.tool == current.tool && preset.color == current.color &&
-                                        abs(preset.widthMm - current.baseWidthMm) < 0.05f,
-                                    onClick = { onApplyPreset(preset) },
-                                    small = true,
-                                    leading = {
-                                        Box(
-                                            Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(preset.color.toInt()))
-                                                .border(1.dp, Color.Black.copy(alpha = 0.15f), CircleShape),
-                                        )
-                                    },
+            }
+        }
+        ToolSettingsSection("专属色板", "点选颜色，再点一次可精细调色。") {
+            BoxWithConstraints(Modifier.fillMaxWidth().testTag("writer-pen-palette")) {
+                val palette = settings.palettes.getValue(tool)
+                val columns = if (maxWidth >= 44.dp * palette.size) palette.size else
+                    minOf(4, (maxWidth / 44.dp).toInt().coerceAtLeast(1))
+                Column {
+                    palette.chunked(columns.coerceAtLeast(1)).forEachIndexed { row, colors ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+                            colors.forEachIndexed { column, color ->
+                                val active = current.color == color
+                                val index = row * columns + column
+                                InkColorDot(
+                                    color = color, label = "颜色 ${index + 1}", active = active,
+                                    onClickLabel = if (active) "精细调色" else null,
+                                    onClick = { if (active) onColorDetail(index) else onSelectColor(color) },
                                 )
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(20.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    MilkButton(label = "完成", onClick = onDismiss)
+            }
+        }
+        if (tool in writingTools) {
+            ToolSettingsSection("笔盒", trailing = {
+                if (presets.isNotEmpty()) {
+                    MilkActionChip("清空", { confirmClear = true }, small = true)
                 }
-                Spacer(Modifier.height(MilkSpace.lg))
+                MilkActionChip(if (isSaved) "已收藏" else "收藏", onSavePreset, enabled = !isSaved, small = true)
+            }) {
+                if (presets.isEmpty()) {
+                    Text("收藏当前笔的工具、颜色和粗细，即可在这里切换。", style = MilkText.caption,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs)) {
+                        presets.forEach { preset ->
+                            MilkChip(
+                                label = preset.name,
+                                selected = preset.tool == current.tool && preset.color == current.color &&
+                                    preset.widthMm == current.baseWidthMm,
+                                onClick = { onApplyPreset(preset) },
+                                small = true,
+                                leading = {
+                                    Box(Modifier.size(10.dp).background(Color(preset.color.toInt()), CircleShape)
+                                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
+                                },
+                            )
+                        }
+                    }
+                }
             }
         }
     }
-}
-
-@Composable
-private fun PanelHairline() {
-    androidx.compose.material3.HorizontalDivider(
-        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
-        modifier = Modifier.padding(start = 0.dp),
-    )
+    if (confirmClear) {
+        MilkConfirmDialog("清空笔盒？", "将移除已收藏的 ${presets.size} 支笔。", "清空",
+            onDismiss = { confirmClear = false },
+            onConfirm = { onClearPresets(); confirmClear = false })
+    }
 }
 
 @Composable
 private fun EraserPresetList(
     presets: EraserPresets,
+    onSelect: (String) -> Unit,
     onEdit: (EraserPreset?) -> Unit,
     onEquip: (String, Boolean) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val equipped = presets.equipped.size
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("尺寸预设", style = MilkText.body, color = cs.onSurface, modifier = Modifier.weight(1f))
-        MilkButton(
-            label = "添加预设",
-            onClick = { onEdit(null) },
-            modifier = Modifier.testTag("writer-eraser-add"),
-            variant = MilkButtonVariant.SECONDARY,
-            size = MilkButtonSize.SMALL,
-            leading = { Icon(MilkIcons.Add, null, Modifier.size(14.dp)) },
-        )
+    val guidance = when (equipped) {
+        EraserPresets.toolbarLimit -> "工具栏 $equipped/${EraserPresets.toolbarLimit} 档，关闭一档可替换。"
+        1 -> "工具栏 1/${EraserPresets.toolbarLimit} 档，至少保留一档。"
+        else -> "工具栏 $equipped/${EraserPresets.toolbarLimit} 档。"
     }
-    Text(
-        if (equipped == EraserPresets.toolbarLimit) "工具栏 $equipped/3 · 关闭一项即可替换"
-        else "工具栏 $equipped/3",
-        style = MilkText.caption,
-        color = cs.onSurfaceVariant,
-        modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
-    )
-    presets.all.forEach { preset ->
-        PanelHairline()
-        val label = "${eraserDiameterText(preset.diameterMm)} mm"
-        val selected = preset.id == presets.selectedId
-        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
-            EraserSizePreview(preset.diameterMm, Modifier.size(34.dp))
-            Spacer(Modifier.width(8.dp))
-            Column(Modifier.weight(1f)) {
-                Text(label, style = MilkText.body, color = if (selected) cs.primary else cs.onSurface)
-                if (selected) Text("当前使用", style = MilkText.caption, color = cs.onSurfaceVariant)
+    ToolSettingsSection("尺寸预设", guidance, trailing = {
+        MilkButton(label = "添加预设", onClick = { onEdit(null) },
+            modifier = Modifier.testTag("writer-eraser-add"), variant = MilkButtonVariant.SECONDARY,
+            size = MilkButtonSize.SMALL, leading = { Icon(MilkIcons.Add, null, Modifier.size(14.dp)) })
+    }) {
+        presets.all.forEachIndexed { index, preset ->
+            if (index > 0) MilkHairlineDivider()
+            val label = "${eraserDiameterText(preset.diameterMm)} mm"
+            val active = preset.id == presets.selectedId
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.weight(1f).clip(RoundedCornerShape(MilkRadius.sm))
+                        .selectable(active, enabled = preset.equipped, role = Role.RadioButton) { onSelect(preset.id) }
+                        .heightIn(min = 52.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(MilkSpace.sm),
+                ) {
+                    EraserSizePreview(preset.diameterMm, Modifier.size(34.dp))
+                    Column {
+                        Text(label, style = MilkText.bodyMedium, color = if (active) cs.primary else cs.onSurface)
+                        if (active) Text("当前使用", style = MilkText.caption, color = cs.onSurfaceVariant)
+                    }
+                }
+                MilkIconButton(MilkIcons.Edit, "编辑 $label", { onEdit(preset) },
+                    modifier = Modifier.testTag("writer-eraser-edit-${preset.id}"), iconSize = 16.dp)
+                MilkSwitch(checked = preset.equipped, enabled = presets.canChangeEquipment(preset),
+                    onChange = { onEquip(preset.id, it) },
+                    modifier = Modifier.testTag("writer-eraser-equip-${preset.id}")
+                        .semantics { contentDescription = "$label 显示在工具栏" })
             }
-            MilkIconButton(
-                MilkIcons.Edit, "编辑 $label", { onEdit(preset) },
-                modifier = Modifier.testTag("writer-eraser-edit-${preset.id}"), iconSize = 16.dp,
-            )
-            MilkSwitch(
-                checked = preset.equipped,
-                enabled = presets.canChangeEquipment(preset),
-                onChange = { onEquip(preset.id, it) },
-                modifier = Modifier.testTag("writer-eraser-equip-${preset.id}")
-                    .semantics { contentDescription = "$label 显示在工具栏" },
-            )
         }
     }
 }
@@ -399,30 +328,26 @@ private fun EraserPresetEditor(
     onSave: () -> Unit,
 ) {
     val previewDiameter = diameter ?: initialDiameter
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    ToolSettingsSection("橡皮直径", trailing = {
+        EraserSizePreview(previewDiameter, Modifier.size(34.dp))
+    }) {
         MilkTextField(
-            value = input,
-            onValueChange = onInput,
-            modifier = Modifier.weight(1f).testTag("writer-eraser-diameter"),
-            label = "直径 (mm)",
-            keyboardType = KeyboardType.Decimal,
-            imeAction = ImeAction.Done,
-            onDone = onSave,
+            value = input, onValueChange = onInput,
+            modifier = Modifier.fillMaxWidth().testTag("writer-eraser-diameter"),
+            label = "直径 (mm)", keyboardType = KeyboardType.Decimal,
+            imeAction = ImeAction.Done, onDone = onSave,
         )
-        EraserSizePreview(previewDiameter, Modifier.padding(start = 12.dp).size(48.dp))
+        MilkSlider(
+            value = previewDiameter,
+            onValueChange = { onInput(eraserDiameterText((it * 10).roundToInt() / 10f)) },
+            valueRange = EraserPresets.sizeRange,
+            modifier = Modifier.testTag("writer-eraser-diameter-slider").semantics { contentDescription = "橡皮直径" },
+        )
+        val invalid = diameter == null && input.isNotBlank()
+        Text(if (invalid) "请输入 2–12 mm 之间的直径" else "2–12 mm，精确到 0.1 mm",
+            style = MilkText.caption,
+            color = if (invalid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    MilkSlider(
-        value = previewDiameter,
-        onValueChange = { onInput(eraserDiameterText((it * 10).roundToInt() / 10f)) },
-        valueRange = EraserPresets.sizeRange,
-        modifier = Modifier.testTag("writer-eraser-diameter-slider").semantics { contentDescription = "橡皮直径" },
-    )
-    Text(
-        if (diameter == null && input.isNotBlank()) "请输入 2–12 mm 之间的直径" else "2–12 mm",
-        style = MilkText.caption,
-        color = if (diameter == null && input.isNotBlank()) MaterialTheme.colorScheme.error
-        else MaterialTheme.colorScheme.onSurfaceVariant,
-    )
 }
 
 @Composable
@@ -441,8 +366,6 @@ private fun EraserBehaviorSettings(
     onEraseTarget: (InkTool, Boolean) -> Unit,
     onAutoRevert: (Boolean) -> Unit,
 ) {
-    MilkSectionLabel("擦除内容", description = "笔迹碰到橡皮范围时整笔擦除")
-    Spacer(Modifier.height(6.dp))
     val eraseGroups = listOf(
         Triple("擦除画笔", listOf(InkTool.PEN, InkTool.BALL), "writer-eraser-target-ink"),
         Triple("擦除荧光笔", listOf(InkTool.HIGHLIGHTER), "writer-eraser-target-highlighter"),
@@ -452,49 +375,33 @@ private fun EraserBehaviorSettings(
             InkTool.RECT, InkTool.OVAL, InkTool.TRIANGLE, InkTool.STAR, InkTool.POLYGON,
         ), "writer-eraser-target-shape"),
     )
-    eraseGroups.forEachIndexed { index, (label, tools, tag) ->
-        if (index > 0) PanelHairline()
-        PanelSwitchRow(
-            label = label,
-            checked = tools.any { it in settings.eraserTargets },
-            tag = tag,
-            onChange = { enabled -> tools.forEach { onEraseTarget(it, enabled) } },
-        )
+    ToolSettingsSection("擦除内容", "碰到笔迹时整笔擦除，至少保留一类。") {
+        eraseGroups.forEachIndexed { index, (label, tools, tag) ->
+            if (index > 0) MilkHairlineDivider()
+            val checked = tools.any { it in settings.eraserTargets }
+            PanelSwitchRow(
+                label = label, checked = checked, tag = tag,
+                enabled = !checked || settings.eraserTargets.any { it !in tools },
+                onChange = { enabled -> tools.forEach { onEraseTarget(it, enabled) } },
+            )
+        }
     }
-    PanelHairline()
-    PanelSwitchRow(
-        label = "自动切回画笔",
-        checked = settings.eraserAutoRevert,
-        tag = "writer-eraser-auto-revert",
-        onChange = onAutoRevert,
-    )
+    ToolSettingsSection("擦除后") {
+        PanelSwitchRow("自动切回画笔", settings.eraserAutoRevert, "writer-eraser-auto-revert", onAutoRevert)
+    }
 }
 
 @Composable
 private fun PanelSwitchRow(
-    label: String,
-    checked: Boolean,
-    tag: String,
-    onChange: (Boolean) -> Unit,
-    description: String? = null,
+    label: String, checked: Boolean, tag: String, onChange: (Boolean) -> Unit, enabled: Boolean = true,
 ) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(tag),
+        Modifier.fillMaxWidth().toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .heightIn(min = 48.dp).testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MilkText.body, color = MaterialTheme.colorScheme.onSurface)
-            if (description != null) {
-                Spacer(Modifier.height(2.dp))
-                Text(description, style = MilkText.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        Spacer(Modifier.width(16.dp))
-        MilkSwitch(
-            checked = checked,
-            onChange = onChange,
-            modifier = Modifier.semantics { contentDescription = label },
-        )
+        Text(label, style = MilkText.body, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+        MilkSwitch(checked = checked, enabled = enabled, onChange = null)
     }
 }
 
