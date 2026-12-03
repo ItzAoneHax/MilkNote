@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -464,7 +465,6 @@ internal fun BilibiliFloatingPlayer(
             shortLinkSeq++
             resolvingLink = false
             if (latestState.activePage == BilibiliNavPage.PLAYER) {
-                webViewRef?.evaluateJavascript(BilibiliCapture.PAUSE_ALL_MEDIA_JS, null)
                 exitFullscreen()
                 exitSnip(false)
                 partsOpen = false
@@ -515,7 +515,7 @@ internal fun BilibiliFloatingPlayer(
         exitSnip(false)
         onStateChange {
             it.copy(
-                activePage = BilibiliNavPage.PLAYER,
+                activePage = if (sourcePage == BilibiliNavPage.PLAYER) it.activePage else BilibiliNavPage.PLAYER,
                 returnPage = if (sourcePage == BilibiliNavPage.PLAYER) it.returnPage else sourcePage,
                 videoRef = normalizedRef,
                 videoDetail = null,
@@ -1137,147 +1137,150 @@ internal fun BilibiliFloatingPlayer(
                         }
                     }
 
-                    BilibiliNavPage.PLAYER -> {
-                        Column(Modifier.fillMaxSize().testTag("bilibili-player-page")) {
-                            val targetUrl = state.loadedUrl
-                            val currentVideo = state.libraryVideo()
-                            val saved = currentVideo != null && library?.favorites.orEmpty().any {
-                                it.ref.isSameVideo(currentVideo.ref)
+                    BilibiliNavPage.PLAYER -> Unit
+                }
+
+                val playerSelected = state.activePage == BilibiliNavPage.PLAYER
+                val targetUrl = state.loadedUrl
+                if (playerSelected || targetUrl != null) {
+                    BilibiliPlaybackLayer(playerSelected) {
+                        val currentVideo = state.libraryVideo()
+                        val saved = currentVideo != null && library?.favorites.orEmpty().any {
+                            it.ref.isSameVideo(currentVideo.ref)
+                        }
+                        if (targetUrl != null && capturedFrame == null) {
+                            PlayerControlSubBar(
+                                title = state.title,
+                                showEpisodeArrows = widthDp >= 440.dp,
+                                returnPage = state.returnPage,
+                                detail = state.videoDetail,
+                                currentBvid = state.videoRef?.bvid.orEmpty(),
+                                currentPage = state.currentPage,
+                                partsOpen = partsOpen,
+                                favorite = saved,
+                                canFavorite = currentVideo != null && library != null,
+                                onBack = { switchTab(state.returnPage) },
+                                onPrevPart = { stepPart(-1) },
+                                onNextPart = { stepPart(1) },
+                                onToggleParts = { partsOpen = !partsOpen },
+                                onToggleFavorite = {
+                                    currentVideo?.let { video ->
+                                        writeLibrary("更新应用内收藏失败，请重试") { setFavorite(video, !saved) }
+                                    }
+                                },
+                                onReload = reloadVideo,
+                            )
+                        }
+
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .background(if (targetUrl != null) Color.Black else cs.surface),
+                        ) {
+                            if (targetUrl == null) {
+                                BilibiliEmptyPlayerView(
+                                    onGoSearch = { switchTab(BilibiliNavPage.SEARCH) },
+                                    onGoFavorites = { switchTab(BilibiliNavPage.FAVORITES) },
+                                    onPastePlay = pasteAndRun,
+                                )
+                            } else if (!rendererTerminated) {
+                                key(reloadNonce) {
+                                    BilibiliDesktopWebView(
+                                        url = targetUrl,
+                                        visible = state.open && playerSelected,
+                                        libraryVideo = currentVideo,
+                                        onPlayback = { video -> writeLibrary { recordPlayback(video) } },
+                                        onVideoNavigation = { ref ->
+                                            val current = latestState.videoRef
+                                            if (current != null && current.isSameVideo(ref)) {
+                                                onStateChange {
+                                                    it.copy(
+                                                        videoRef = current.copy(page = ref.page, startSec = ref.startSec),
+                                                        currentPage = ref.page,
+                                                        loadedUrl = BilibiliUrlParser.desktopVideoUrl(ref),
+                                                    )
+                                                }
+                                            } else {
+                                                openVideo(ref, BilibiliNavPage.PLAYER, null)
+                                            }
+                                        },
+                                        onWebViewReady = { webViewRef = it },
+                                        onWebViewReleased = { if (webViewRef === it) webViewRef = null },
+                                        onProgress = { loadProgress = it },
+                                        onError = { webError = it },
+                                        onRendererTerminated = {
+                                            exitFullscreen()
+                                            webViewRef = null
+                                            rendererTerminated = true
+                                            webError = "播放器已中断，请重新加载"
+                                        },
+                                        onCustomViewShow = { view, callback ->
+                                            if (latestState.open && latestState.activePage == BilibiliNavPage.PLAYER) {
+                                                exitFullscreen()
+                                                customFullscreenView = view to callback
+                                            } else {
+                                                callback.onCustomViewHidden()
+                                            }
+                                        },
+                                        onCustomViewHide = { customFullscreenView = null },
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
                             }
-                            if (targetUrl != null && capturedFrame == null) {
-                                PlayerControlSubBar(
-                                    title = state.title,
-                                    showEpisodeArrows = widthDp >= 440.dp,
-                                    returnPage = state.returnPage,
-                                    detail = state.videoDetail,
-                                    currentBvid = state.videoRef?.bvid.orEmpty(),
-                                    currentPage = state.currentPage,
-                                    partsOpen = partsOpen,
-                                    favorite = saved,
-                                    canFavorite = currentVideo != null && library != null,
-                                    onBack = { switchTab(state.returnPage) },
-                                    onPrevPart = { stepPart(-1) },
-                                    onNextPart = { stepPart(1) },
-                                    onToggleParts = { partsOpen = !partsOpen },
-                                    onToggleFavorite = {
-                                        currentVideo?.let { video ->
-                                            writeLibrary("更新应用内收藏失败，请重试") { setFavorite(video, !saved) }
-                                        }
+
+                            customFullscreenView?.let { (fsView, _) ->
+                                AndroidView(
+                                    factory = {
+                                        (fsView.parent as? ViewGroup)?.removeView(fsView)
+                                        fsView
                                     },
-                                    onReload = reloadVideo,
+                                    modifier = Modifier.fillMaxSize().background(Color.Black),
                                 )
                             }
 
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                                    .background(if (targetUrl != null) Color.Black else cs.surface),
-                            ) {
-                                if (targetUrl == null) {
-                                    BilibiliEmptyPlayerView(
-                                        onGoSearch = { switchTab(BilibiliNavPage.SEARCH) },
-                                        onGoFavorites = { switchTab(BilibiliNavPage.FAVORITES) },
-                                        onPastePlay = pasteAndRun,
-                                    )
-                                } else if (!rendererTerminated) {
-                                    key(reloadNonce) {
-                                        BilibiliDesktopWebView(
-                                            url = targetUrl,
-                                            visible = state.open,
-                                            libraryVideo = currentVideo,
-                                            onPlayback = { video -> writeLibrary { recordPlayback(video) } },
-                                            onVideoNavigation = { ref ->
-                                                val current = latestState.videoRef
-                                                if (current != null && current.isSameVideo(ref)) {
-                                                    onStateChange {
-                                                        it.copy(
-                                                            videoRef = current.copy(page = ref.page, startSec = ref.startSec),
-                                                            currentPage = ref.page,
-                                                            loadedUrl = BilibiliUrlParser.desktopVideoUrl(ref),
-                                                        )
-                                                    }
-                                                } else {
-                                                    openVideo(ref, BilibiliNavPage.PLAYER, null)
-                                                }
-                                            },
-                                            onWebViewReady = { webViewRef = it },
-                                            onWebViewReleased = { if (webViewRef === it) webViewRef = null },
-                                            onProgress = { loadProgress = it },
-                                            onError = { webError = it },
-                                            onRendererTerminated = {
-                                                exitFullscreen()
-                                                webViewRef = null
-                                                rendererTerminated = true
-                                                webError = "播放器已中断，请重新加载"
-                                            },
-                                            onCustomViewShow = { view, callback ->
-                                                if (latestState.open) {
-                                                    exitFullscreen()
-                                                    customFullscreenView = view to callback
-                                                } else {
-                                                    callback.onCustomViewHidden()
-                                                }
-                                            },
-                                            onCustomViewHide = { customFullscreenView = null },
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                    }
-                                }
-
-                                customFullscreenView?.let { (fsView, _) ->
-                                    AndroidView(
-                                        factory = {
-                                            (fsView.parent as? ViewGroup)?.removeView(fsView)
-                                            fsView
-                                        },
-                                        modifier = Modifier.fillMaxSize().background(Color.Black),
+                            webError?.let { msg ->
+                                Column(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .background(cs.surface)
+                                        .padding(MilkSpace.lg),
+                                    verticalArrangement = Arrangement.Center,
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Icon(MilkIcons.WarningTriangle, contentDescription = null, tint = cs.error, modifier = Modifier.size(22.dp))
+                                    Spacer(Modifier.height(MilkSpace.sm))
+                                    Text(msg, style = MilkText.body, color = cs.onSurface)
+                                    Spacer(Modifier.height(MilkSpace.md))
+                                    MilkButton(
+                                        label = "重新加载",
+                                        size = MilkButtonSize.SMALL,
+                                        onClick = reloadVideo,
                                     )
                                 }
+                            }
 
-                                webError?.let { msg ->
-                                    Column(
-                                        Modifier
-                                            .fillMaxSize()
-                                            .background(cs.surface)
-                                            .padding(MilkSpace.lg),
-                                        verticalArrangement = Arrangement.Center,
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                    ) {
-                                        Icon(MilkIcons.WarningTriangle, contentDescription = null, tint = cs.error, modifier = Modifier.size(22.dp))
-                                        Spacer(Modifier.height(MilkSpace.sm))
-                                        Text(msg, style = MilkText.body, color = cs.onSurface)
-                                        Spacer(Modifier.height(MilkSpace.md))
-                                        MilkButton(
-                                            label = "重新加载",
-                                            size = MilkButtonSize.SMALL,
-                                            onClick = reloadVideo,
-                                        )
-                                    }
-                                }
+                            if (loadProgress in 1..99 && targetUrl != null && webError == null) {
+                                Box(
+                                    Modifier
+                                        .align(Alignment.TopStart)
+                                        .fillMaxWidth((loadProgress / 100f).coerceIn(0.05f, 1f))
+                                        .height(2.dp)
+                                        .background(cs.primary),
+                                )
+                            }
 
-                                if (loadProgress in 1..99 && targetUrl != null && webError == null) {
-                                    Box(
-                                        Modifier
-                                            .align(Alignment.TopStart)
-                                            .fillMaxWidth((loadProgress / 100f).coerceIn(0.05f, 1f))
-                                            .height(2.dp)
-                                            .background(cs.primary),
-                                    )
-                                }
-
-                                // 原生分P / 合集选集浮层（视频在底层不销毁）
-                                val detail = state.videoDetail
-                                if (partsOpen && detail != null && (detail.pages.size > 1 || detail.seasonEpisodes.size > 1)) {
-                                    BilibiliPartsOverlay(
-                                        detail = detail,
-                                        currentBvid = state.videoRef?.bvid.orEmpty(),
-                                        currentPage = state.currentPage,
-                                        onSelectPart = selectPart,
-                                        onSelectEpisode = selectSeasonEpisode,
-                                        onDismiss = { partsOpen = false },
-                                    )
-                                }
+                            // 原生分P / 合集选集浮层（视频在底层不销毁）
+                            val detail = state.videoDetail
+                            if (partsOpen && detail != null && (detail.pages.size > 1 || detail.seasonEpisodes.size > 1)) {
+                                BilibiliPartsOverlay(
+                                    detail = detail,
+                                    currentBvid = state.videoRef?.bvid.orEmpty(),
+                                    currentPage = state.currentPage,
+                                    onSelectPart = selectPart,
+                                    onSelectEpisode = selectSeasonEpisode,
+                                    onDismiss = { partsOpen = false },
+                                )
                             }
                         }
                     }
@@ -1409,6 +1412,23 @@ internal fun BilibiliFloatingPlayer(
             }
         }
     }
+}
+
+@Composable
+private fun BilibiliPlaybackLayer(selected: Boolean, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .layout { measurable, constraints ->
+                // Keep the WebView composed while the native pages are displayed.
+                val contentLayout = measurable.measure(constraints)
+                layout(contentLayout.width, contentLayout.height) {
+                    if (selected) contentLayout.place(0, 0)
+                }
+            }
+            .testTag("bilibili-player-page"),
+        content = content,
+    )
 }
 
 @Composable

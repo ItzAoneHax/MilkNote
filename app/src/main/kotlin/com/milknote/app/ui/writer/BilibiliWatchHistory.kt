@@ -4,6 +4,8 @@ import android.webkit.WebView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -82,12 +84,13 @@ internal fun BilibiliWatchHistory(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val latestVideo by rememberUpdatedState(video)
     val save by rememberUpdatedState(onPlayback)
+    // A retained page can report old playback after a tab switch.
+    val checkpoint = remember(view, url) { mutableStateOf<BilibiliSavedVideo?>(null) }
     LaunchedEffect(view, url, visible, lifecycle) {
         if (view == null || !visible) return@LaunchedEffect
         val expected = BilibiliUrlParser.desktopVideoRef(url) ?: return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var latest: BilibiliSavedVideo? = null
-            var saved: BilibiliSavedVideo? = null
             try {
                 while (true) {
                     val sample = view.readBilibiliPlayback()
@@ -104,18 +107,25 @@ internal fun BilibiliWatchHistory(
                             positionSec = sample.positionSec,
                             finished = sample.finished,
                         )
-                        latest = updated
-                        val lastSaved = saved
-                        val positionChanged = lastSaved != null && abs(updated.positionSec - lastSaved.positionSec) >= 5
-                        if (updated != lastSaved && (lastSaved == null || sample.paused || positionChanged)) {
-                            save(updated)
-                            saved = updated
+                        val lastSaved = checkpoint.value
+                        val unchangedWhilePaused = latest == null && sample.paused && lastSaved != null &&
+                            updated.positionSec == lastSaved.positionSec && updated.finished == lastSaved.finished
+                        if (!unchangedWhilePaused) {
+                            latest = updated
+                            val positionChanged = lastSaved != null && abs(updated.positionSec - lastSaved.positionSec) >= 5
+                            if (updated != lastSaved && (lastSaved == null || sample.paused || positionChanged)) {
+                                save(updated)
+                                checkpoint.value = updated
+                            }
                         }
                     }
                     delay(1_000)
                 }
             } finally {
-                latest?.takeIf { it != saved }?.let(save)
+                latest?.takeIf { it != checkpoint.value }?.let {
+                    save(it)
+                    checkpoint.value = it
+                }
             }
         }
     }

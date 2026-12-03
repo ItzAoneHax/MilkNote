@@ -252,7 +252,7 @@ class BilibiliFloatingPlayerTest {
     }
 
     @Test
-    fun writerScreen_reopeningTheFloatingPlayerReusesItsWebView() {
+    fun writerScreen_switchingTabsAndReopeningThePlayerReusesItsWebView() {
         val vm = WriterViewModel()
         val cardsVm = CardsViewModel()
         vm.updateBilibiliState {
@@ -286,6 +286,54 @@ class BilibiliFloatingPlayerTest {
         toggle.performClick()
         player.assertIsDisplayed()
         val original = currentWebView()
+        rule.runOnIdle {
+            original.stopLoading()
+            original.loadDataWithBaseURL(
+                "https://www.bilibili.com/video/BV1Eb411u7Fw/?p=2",
+                """
+                    <div id="bilibili-player"><video></video></div>
+                    <script>
+                      const media = document.querySelector("video");
+                      window.fixturePaused = false;
+                      Object.defineProperties(media, {
+                        currentTime: { value: 127 },
+                        paused: { get: () => window.fixturePaused },
+                        pause: { value: () => { window.fixturePaused = true; } },
+                        play: { value: () => { window.fixturePaused = false; return Promise.resolve(); } }
+                      });
+                    </script>
+                """.trimIndent(),
+                "text/html", "UTF-8", null,
+            )
+        }
+
+        fun waitForPlaybackState(paused: Boolean) {
+            val matches = AtomicBoolean()
+            val check = "window.fixturePaused === $paused && document.querySelector('video')?.currentTime === 127"
+            rule.waitUntil(5_000) {
+                rule.runOnIdle { original.evaluateJavascript(check) { matches.set(it == "true") } }
+                matches.get()
+            }
+        }
+
+        waitForPlaybackState(paused = false)
+        val playbackPage = rule.onNodeWithTag("bilibili-player-page")
+        for ((tab, content) in listOf("search" to "bilibili-search-page", "favorites" to "bilibili-library")) {
+            val manuallyPaused = tab == "favorites"
+            if (manuallyPaused) {
+                rule.runOnIdle { original.evaluateJavascript("document.querySelector('video').pause()", null) }
+                waitForPlaybackState(paused = true)
+            }
+            rule.onNodeWithTag("bilibili-tab-$tab").performClick()
+            rule.onNodeWithTag(content).assertIsDisplayed()
+            playbackPage.assertIsNotDisplayed()
+            rule.runOnIdle { assertTrue(!original.isShown) }
+            waitForPlaybackState(paused = true)
+            rule.onNodeWithTag("bilibili-tab-player").performClick()
+            playbackPage.assertIsDisplayed()
+            assertSame("Playback should reuse the WebView after visiting $tab", original, currentWebView())
+            waitForPlaybackState(paused = manuallyPaused)
+        }
 
         rule.onNodeWithTag("bilibili-close").performClick()
         player.assertIsNotDisplayed()
