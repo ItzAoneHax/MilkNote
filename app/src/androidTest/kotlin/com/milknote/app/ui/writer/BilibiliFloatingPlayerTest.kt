@@ -6,7 +6,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
@@ -16,9 +15,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
@@ -37,6 +43,140 @@ class BilibiliFloatingPlayerTest {
 
     @get:Rule
     val rule = createComposeRule()
+
+    private class FakeBilibiliDataPort(
+        private val account: BilibiliAccount? = BilibiliAccount(mid = 1001L, uname = "测试同学"),
+        private val searchTotalPages: Int = 1,
+    ) : BilibiliDataPort {
+        override suspend fun searchVideos(
+            keyword: String,
+            page: Int,
+            order: BilibiliSearchOrder,
+        ): Result<BilibiliSearchResult> = Result.success(
+            BilibiliSearchResult(
+                items = listOf(
+                    BilibiliVideoCard(
+                        bvid = "BV1Eb411u7Fw",
+                        aid = "48624233",
+                        title = "《高等数学》同济版 · $keyword ($page)",
+                        author = "宋浩老师官方",
+                        coverUrl = "",
+                        durationText = "6489:18",
+                        playCountText = "2.0亿",
+                    ),
+                ),
+                page = page,
+                totalPages = searchTotalPages,
+                totalResults = searchTotalPages,
+            ),
+        )
+
+        override suspend fun fetchVideoDetail(ref: BilibiliVideoRef): Result<BilibiliVideoDetail> = Result.success(
+            BilibiliVideoDetail(
+                bvid = ref.bvid ?: "BV1Eb411u7Fw",
+                aid = ref.aid ?: "48624233",
+                title = "《高等数学》同济版",
+                author = "宋浩老师官方",
+                coverUrl = "",
+                viewCountText = "2.0亿",
+                pages = listOf(
+                    BilibiliVideoPart(1, 2001L, "1.1 映射", 2835),
+                    BilibiliVideoPart(2, 2002L, "1.2 函数极限", 1920),
+                    BilibiliVideoPart(3, 2003L, "1.3 连续性", 2140),
+                ),
+            ),
+        )
+
+        override suspend fun fetchAccount(): BilibiliAccount? = account
+
+        override suspend fun fetchFavFolders(mid: Long): Result<List<BilibiliFavFolder>> = Result.success(
+            listOf(
+                BilibiliFavFolder(101L, "默认收藏夹", 1),
+                BilibiliFavFolder(102L, "考研数学", 1),
+            ),
+        )
+
+        override suspend fun fetchFavVideos(mediaId: Long, page: Int): Result<BilibiliFavPageResult> = Result.success(
+            if (mediaId == 101L) {
+                BilibiliFavPageResult(
+                    items = listOf(
+                        BilibiliVideoCard(
+                            bvid = "BV1GJ411x7h7",
+                            title = "默认收藏夹课程",
+                            author = "UP主A",
+                            coverUrl = "",
+                            durationText = "03:33",
+                            playCountText = "10.0万",
+                        ),
+                    ),
+                    page = 1,
+                    hasMore = false,
+                )
+            } else {
+                BilibiliFavPageResult(
+                    items = listOf(
+                        BilibiliVideoCard(
+                            bvid = "BV1Eb411u7Fw",
+                            title = "考研数学合集课程",
+                            author = "宋浩老师官方",
+                            coverUrl = "",
+                            durationText = "47:15",
+                            playCountText = "2.0亿",
+                            pageCount = 3,
+                        ),
+                    ),
+                    page = 1,
+                    hasMore = false,
+                )
+            },
+        )
+
+        override suspend fun generateQrLogin(): Result<BilibiliQrSession> =
+            Result.success(BilibiliQrSession("https://account.bilibili.com/h5/test", "key-1"))
+
+        override suspend fun pollQrLogin(qrcodeKey: String): BilibiliQrPollStatus =
+            BilibiliQrPollStatus.WaitingScan
+
+        override suspend fun resolveShortLink(shortUrl: String): String? = null
+        override fun logout() = Unit
+    }
+
+    @Test
+    fun compactSearch_loadsNextPageForSubmittedQueryWhileDraftChanges() {
+        var playerState by mutableStateOf(BilibiliPlayerUiState(open = true))
+        rule.setContent {
+            MilkTheme(darkTheme = true) {
+                BoxWithConstraints(Modifier.width(336.dp).height(520.dp)) {
+                    BilibiliFloatingPlayer(
+                        state = playerState,
+                        containerWidthPx = constraints.maxWidth.toFloat(),
+                        containerHeightPx = constraints.maxHeight.toFloat(),
+                        minTopPx = 0f,
+                        dark = true,
+                        onStateChange = { transform -> playerState = transform(playerState) },
+                        onClose = {},
+                        onInsertScreenshot = { _, done -> done(true) },
+                        onSaveScreenshotCard = { _, done -> done(true) },
+                        onSendScreenshotToAi = { _, done -> done(true) },
+                        onToast = {},
+                        dataPort = FakeBilibiliDataPort(searchTotalPages = 2),
+                    )
+                }
+            }
+        }
+
+        rule.onNodeWithTag("bilibili-close").assertIsDisplayed()
+        rule.onNodeWithTag("bilibili-snip").assertDoesNotExist()
+        rule.onNodeWithTag("bilibili-search-input").performTextInput("高等数学")
+        rule.onNodeWithTag("bilibili-search-submit").performClick()
+        rule.waitUntil(3_000) { playerState.searchItems.size == 1 }
+        rule.onNodeWithTag("bilibili-search-input").performTextReplacement("线性代数")
+        rule.onNodeWithTag("bilibili-search-more").performClick()
+        rule.waitUntil(3_000) { playerState.searchItems.size == 2 }
+
+        rule.onNodeWithTag("bilibili-search-item-1").assertTextContains("高等数学 (2)", substring = true)
+        assertEquals("线性代数", playerState.searchQuery)
+    }
 
     private fun readBounds(): List<Int> {
         val desc = rule.onNodeWithTag("bilibili-floating-player")
@@ -110,6 +250,7 @@ class BilibiliFloatingPlayerTest {
                         onSaveScreenshotCard = { _, done -> done(true) },
                         onSendScreenshotToAi = { _, done -> done(true) },
                         onToast = {},
+                        dataPort = FakeBilibiliDataPort(),
                     )
                 }
             }
@@ -118,7 +259,6 @@ class BilibiliFloatingPlayerTest {
         val initial = readBounds()
         assertEquals(4, initial.size)
 
-        // 向左下拖拽顶栏：位置变化，宽高不变
         rule.onNodeWithTag("bilibili-drag-bar").performTouchInput {
             swipe(
                 start = center,
@@ -133,7 +273,6 @@ class BilibiliFloatingPlayerTest {
         assertEquals(initial[2], afterDrag[2])
         assertEquals(initial[3], afterDrag[3])
 
-        // 拖拽右下角放大：宽高同时增大，左上角锚定不变
         rule.onNodeWithTag("bilibili-resize-br").performTouchInput {
             swipe(
                 start = center,
@@ -148,7 +287,6 @@ class BilibiliFloatingPlayerTest {
         assertTrue("Expected width to grow: $afterDrag -> $afterGrow", afterGrow[2] > afterDrag[2] + 40)
         assertTrue("Expected height to grow: $afterDrag -> $afterGrow", afterGrow[3] > afterDrag[3] + 40)
 
-        // 拖拽左下角右移缩小：右边缘保持锚定
         val rightEdge = afterGrow[0] + afterGrow[2]
         rule.onNodeWithTag("bilibili-resize-bl").performTouchInput {
             swipe(
@@ -165,7 +303,7 @@ class BilibiliFloatingPlayerTest {
 
     @Test
     fun floatingPlayer_marqueeScreenshotCropsSelectedQuadrantAndInserts() {
-        var playerState by mutableStateOf(BilibiliPlayerUiState(open = true))
+        var playerState by mutableStateOf(BilibiliPlayerUiState(open = true, activePage = BilibiliNavPage.PLAYER))
         var insertedBitmap: Bitmap? = null
         var savedCardBitmap: Bitmap? = null
         rule.setContent {
@@ -189,13 +327,13 @@ class BilibiliFloatingPlayerTest {
                         },
                         onSendScreenshotToAi = { _, done -> done(true) },
                         onToast = {},
+                        dataPort = FakeBilibiliDataPort(),
                         captureOverride = { makeQuadrantBitmap() },
                     )
                 }
             }
         }
 
-        // 进入框选截图，拖选右上绿色象限
         rule.onNodeWithTag("bilibili-snip").performClick()
         rule.onNodeWithTag("bilibili-snip-overlay").assertIsDisplayed()
         rule.onNodeWithTag("bilibili-snip-overlay").performTouchInput {
@@ -217,7 +355,6 @@ class BilibiliFloatingPlayerTest {
         rule.onNodeWithTag("bilibili-snip-overlay").assertDoesNotExist()
         cropped.recycle()
 
-        // 再验证一键「截取整帧」+「存卡片」
         rule.onNodeWithTag("bilibili-snip").performClick()
         rule.onNodeWithTag("bilibili-snip-full").assertIsDisplayed().performClick()
         rule.onNodeWithTag("bilibili-snip-card").assertIsDisplayed().performClick()
@@ -225,5 +362,112 @@ class BilibiliFloatingPlayerTest {
         assertEquals(400, savedCardBitmap!!.width)
         assertEquals(240, savedCardBitmap!!.height)
         savedCardBitmap!!.recycle()
+    }
+
+    @Test
+    fun nativeSearch_opensVideoWithMultiParts_switchesParts_andReturnsToSearch() {
+        var playerState by mutableStateOf(BilibiliPlayerUiState(open = true, activePage = BilibiliNavPage.SEARCH))
+        rule.setContent {
+            MilkTheme {
+                BoxWithConstraints(Modifier.width(960.dp).height(640.dp)) {
+                    BilibiliFloatingPlayer(
+                        state = playerState,
+                        containerWidthPx = constraints.maxWidth.toFloat(),
+                        containerHeightPx = constraints.maxHeight.toFloat(),
+                        minTopPx = 48f,
+                        dark = false,
+                        onStateChange = { transform -> playerState = transform(playerState) },
+                        onClose = {},
+                        onInsertScreenshot = { _, done -> done(true) },
+                        onSaveScreenshotCard = { _, done -> done(true) },
+                        onSendScreenshotToAi = { _, done -> done(true) },
+                        onToast = {},
+                        dataPort = FakeBilibiliDataPort(),
+                    )
+                }
+            }
+        }
+
+        // 原生搜索
+        rule.onNodeWithTag("bilibili-search-input").performTextInput("高等数学")
+        rule.onNodeWithTag("bilibili-search-submit").performClick()
+        rule.waitUntil(3_000) { playerState.searchItems.isNotEmpty() }
+        rule.onNodeWithTag("bilibili-search-item-0").assertIsDisplayed().performClick()
+
+        // 进入原生播放页并加载 3P 选集
+        rule.waitUntil(3_000) { playerState.videoDetail?.pages?.size == 3 }
+        rule.onNodeWithTag("bilibili-player-page").assertIsDisplayed()
+        rule.onNodeWithTag("bilibili-parts-toggle").assertIsDisplayed().assertTextContains("P1/3", substring = true)
+
+        // 打开分P列表并切到 P2
+        rule.onNodeWithTag("bilibili-parts-toggle").performClick()
+        rule.onNodeWithTag("bilibili-parts-overlay").assertIsDisplayed()
+        rule.onNodeWithTag("bilibili-part-2").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        assertEquals(2, playerState.currentPage)
+        assertEquals("https://www.bilibili.com/video/BV1Eb411u7Fw/?p=2", playerState.loadedUrl)
+        rule.onNodeWithTag("bilibili-parts-toggle").assertTextContains("P2/3", substring = true)
+
+        // 窄窗用选集切换，宽窗也可从播放工具栏直接前进。
+        if (rule.onAllNodesWithTag("bilibili-next-part").fetchSemanticsNodes().isNotEmpty()) {
+            rule.onNodeWithTag("bilibili-next-part").performClick()
+        } else {
+            rule.onNodeWithTag("bilibili-parts-toggle").performClick()
+            rule.onNodeWithTag("bilibili-parts-list").performScrollToNode(hasTestTag("bilibili-part-3"))
+            rule.onNodeWithTag("bilibili-part-3").performClick()
+        }
+        rule.waitForIdle()
+        assertEquals(3, playerState.currentPage)
+        assertEquals("https://www.bilibili.com/video/BV1Eb411u7Fw/?p=3", playerState.loadedUrl)
+
+        // 返回搜索页：仍停留在原生搜索页且保留搜索结果
+        rule.onNodeWithTag("bilibili-player-back").performClick()
+        rule.onNodeWithTag("bilibili-search-page").assertIsDisplayed()
+        rule.onNodeWithTag("bilibili-search-item-0").assertIsDisplayed()
+    }
+
+    @Test
+    fun nativeFavorites_loadsFolders_switchesFolder_andPlaysVideo() {
+        var playerState by mutableStateOf(BilibiliPlayerUiState(open = true, activePage = BilibiliNavPage.SEARCH))
+        rule.setContent {
+            MilkTheme {
+                BoxWithConstraints(Modifier.width(960.dp).height(640.dp)) {
+                    BilibiliFloatingPlayer(
+                        state = playerState,
+                        containerWidthPx = constraints.maxWidth.toFloat(),
+                        containerHeightPx = constraints.maxHeight.toFloat(),
+                        minTopPx = 48f,
+                        dark = false,
+                        onStateChange = { transform -> playerState = transform(playerState) },
+                        onClose = {},
+                        onInsertScreenshot = { _, done -> done(true) },
+                        onSaveScreenshotCard = { _, done -> done(true) },
+                        onSendScreenshotToAi = { _, done -> done(true) },
+                        onToast = {},
+                        dataPort = FakeBilibiliDataPort(),
+                    )
+                }
+            }
+        }
+
+        rule.onNodeWithTag("bilibili-tab-favorites").performClick()
+        rule.waitUntil(3_000) { playerState.favItems.isNotEmpty() }
+        rule.onNodeWithTag("bilibili-favorites-page").assertIsDisplayed()
+        rule.onNodeWithText("默认收藏夹课程").assertIsDisplayed()
+
+        // 切换至第二个收藏夹并播放
+        rule.onNodeWithTag("bilibili-fav-folder-102").performClick()
+        rule.waitUntil(3_000) { playerState.favItems.any { it.bvid == "BV1Eb411u7Fw" } }
+        rule.onNodeWithText("考研数学合集课程").assertIsDisplayed()
+        rule.onNodeWithTag("bilibili-fav-item-0").performClick()
+
+        rule.waitUntil(3_000) { playerState.activePage == BilibiliNavPage.PLAYER && playerState.videoDetail != null }
+        rule.onNodeWithTag("bilibili-player-page").assertIsDisplayed()
+        rule.onNodeWithTag("bilibili-parts-toggle").assertIsDisplayed()
+
+        // 返回仍回到原生收藏页
+        rule.onNodeWithTag("bilibili-player-back").performClick()
+        rule.onNodeWithTag("bilibili-favorites-page").assertIsDisplayed()
+        rule.onNodeWithText("考研数学合集课程").assertIsDisplayed()
     }
 }

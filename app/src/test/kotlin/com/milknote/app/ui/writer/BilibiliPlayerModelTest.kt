@@ -67,19 +67,33 @@ class BilibiliPlayerModelTest {
     }
 
     @Test
-    fun embedAndWebUrlBuildersIncludePageAndTimestamp() {
+    fun desktopUrlPreservesPageAndTimestampWithoutTheExternalPlayer() {
         val ref = BilibiliVideoRef(bvid = "BV1GJ411x7h7", page = 2, startSec = 65)
-        val embed = BilibiliUrlParser.embedPlayerUrl(ref)
-        assertTrue(embed.startsWith("https://player.bilibili.com/player.html?"))
-        assertTrue(embed.contains("bvid=BV1GJ411x7h7"))
-        assertTrue(embed.contains("p=2"))
-        assertTrue(embed.contains("t=65"))
-        assertTrue(embed.contains("autoplay=0"))
-
         assertEquals(
-            "https://m.bilibili.com/video/BV1GJ411x7h7?p=2&t=65",
-            BilibiliUrlParser.webVideoUrl(ref),
+            "https://www.bilibili.com/video/BV1GJ411x7h7/?p=2&t=65",
+            BilibiliUrlParser.desktopVideoUrl(ref),
         )
+        assertEquals(
+            ref,
+            BilibiliUrlParser.desktopVideoRef("https://www.bilibili.com/video/BV1GJ411x7h7/?p=2&t=65"),
+        )
+        assertEquals(
+            "https://www.bilibili.com/video/av170001/",
+            BilibiliUrlParser.desktopVideoUrl(BilibiliVideoRef(aid = "170001")),
+        )
+        assertNull(BilibiliUrlParser.desktopVideoUrl(BilibiliVideoRef(bvid = "BV1invalid#")))
+    }
+
+    @Test
+    fun desktopPlayerAllowsOnlyOfficialVideoPagesAsMainFrames() {
+        val urls = listOf(
+            "https://player.bilibili.com/player.html?bvid=BV1GJ411x7h7",
+            "https://m.bilibili.com/video/BV1GJ411x7h7/",
+            "https://www.bilibili.com.invalid/video/BV1GJ411x7h7/",
+            "https://www.bilibili.com@invalid/video/BV1GJ411x7h7/",
+            "https://www.bilibili.com/read/BV1GJ411x7h7/",
+        )
+        urls.forEach { assertNull(it, BilibiliUrlParser.desktopVideoRef(it)) }
     }
 
     @Test

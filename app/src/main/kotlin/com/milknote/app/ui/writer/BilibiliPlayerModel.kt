@@ -1,5 +1,6 @@
 package com.milknote.app.ui.writer
 
+import java.net.URI
 import java.net.URLEncoder
 import kotlin.math.abs
 import kotlin.math.max
@@ -19,10 +20,11 @@ data class BilibiliVideoRef(
         get() = bvid ?: aid?.let { "av$it" }.orEmpty()
 }
 
-/** 播放视图模式：纯净嵌入播放器 vs B站原网页浏览。 */
-enum class BilibiliPlaybackMode {
-    EMBED,
-    WEB,
+/** 内置 Bilibili 悬浮播放器原生接管的三大页面。 */
+enum class BilibiliNavPage {
+    PLAYER,
+    SEARCH,
+    FAVORITES,
 }
 
 /** 用户输入解析结果。 */
@@ -43,7 +45,7 @@ object BilibiliUrlParser {
     const val HOME_URL = "https://m.bilibili.com"
     const val REFERER_URL = "https://www.bilibili.com/"
 
-    /** 桌面 Chrome UA：用于 player.bilibili.com 纯净播放器，避免弹出「打开 App」拦截层。 */
+    /** B 站主站和视频页使用桌面 Chrome 布局。 */
     const val DESKTOP_USER_AGENT =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
@@ -53,6 +55,7 @@ object BilibiliUrlParser {
 
     private val BVID_REGEX = Regex("""(?i)(?<![0-9A-Za-z])(bv1[0-9A-Za-z]{9,10})(?![0-9A-Za-z])""")
     private val AID_REGEX = Regex("""(?i)(?<![0-9A-Za-z])av(\d{1,12})(?![0-9A-Za-z])""")
+    private val DESKTOP_VIDEO_PATH = Regex("""/video/(bv1[0-9A-Za-z]{9,10}|av\d{1,12})/?""", RegexOption.IGNORE_CASE)
     private val SHORT_LINK_REGEX =
         Regex("""https?://(?:b23\.tv|bili2233\.cn)/[0-9A-Za-z._~:/?#\[\]@!$&'()*+,;=%-]+""", RegexOption.IGNORE_CASE)
     private val BILI_URL_REGEX =
@@ -121,28 +124,15 @@ object BilibiliUrlParser {
         )
     }
 
-    fun embedPlayerUrl(ref: BilibiliVideoRef, danmaku: Boolean = false): String {
-        val parts = ArrayList<String>(6)
-        parts += "isOutside=true"
-        ref.bvid?.let { parts += "bvid=$it" }
-        if (ref.bvid == null && ref.aid != null) {
-            parts += "aid=${ref.aid}"
-        }
-        parts += "p=${ref.page.coerceAtLeast(1)}"
-        parts += "high_quality=1"
-        parts += "danmaku=${if (danmaku) 1 else 0}"
-        parts += "autoplay=0"
-        ref.startSec?.takeIf { it > 0 }?.let { parts += "t=$it" }
-        return "https://player.bilibili.com/player.html?${parts.joinToString("&")}"
-    }
-
-    fun webVideoUrl(ref: BilibiliVideoRef): String {
-        val id = ref.bvid ?: ref.aid?.let { "av$it" } ?: return HOME_URL
+    fun desktopVideoUrl(ref: BilibiliVideoRef): String? {
+        val id = normalizeBvid(ref.bvid.orEmpty())
+            ?: ref.aid?.takeIf { it.length in 1..12 && it.all { ch -> ch in '0'..'9' } }?.let { "av$it" }
+            ?: return null
         val query = ArrayList<String>(2)
         if (ref.page > 1) query += "p=${ref.page}"
         ref.startSec?.takeIf { it > 0 }?.let { query += "t=$it" }
         val suffix = if (query.isEmpty()) "" else "?${query.joinToString("&")}"
-        return "https://m.bilibili.com/video/$id$suffix"
+        return "https://www.bilibili.com/video/$id/$suffix"
     }
 
     fun searchUrl(keyword: String): String {
@@ -157,8 +147,22 @@ object BilibiliUrlParser {
         return lower.startsWith("https://") || lower.startsWith("http://")
     }
 
-    fun isEmbedPlayerUrl(url: String?): Boolean =
-        url?.contains("player.bilibili.com", ignoreCase = true) == true
+    /** 只识别实际的 B 站桌面视频页，视频 ID 以路径为准。 */
+    fun desktopVideoRef(url: String?): BilibiliVideoRef? {
+        val uri = url?.let { runCatching { URI(it) }.getOrNull() } ?: return null
+        if (!uri.scheme.equals("https", ignoreCase = true) ||
+            !uri.host.equals("www.bilibili.com", ignoreCase = true) ||
+            uri.userInfo != null || (uri.port != -1 && uri.port != 443)
+        ) return null
+        val id = DESKTOP_VIDEO_PATH.matchEntire(uri.rawPath.orEmpty())?.groupValues?.get(1) ?: return null
+        val params = parseQueryParams(url)
+        return BilibiliVideoRef(
+            bvid = normalizeBvid(id),
+            aid = if (id.startsWith("av", ignoreCase = true)) id.drop(2) else null,
+            page = params["p"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1,
+            startSec = parseStartSeconds(params["t"]),
+        )
+    }
 
     fun cleanTitle(rawTitle: String?, fallbackRef: BilibiliVideoRef? = null): String {
         val cleaned = rawTitle.orEmpty()
@@ -213,7 +217,7 @@ object BilibiliUrlParser {
     private fun parseStartSeconds(raw: String?): Int? {
         if (raw.isNullOrBlank()) return null
         val clean = raw.trim().lowercase()
-        clean.toDoubleOrNull()?.let { return it.roundToInt().takeIf { sec -> sec > 0 } }
+        clean.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { return it.roundToInt().takeIf { sec -> sec > 0 } }
         val hms = Regex("""(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?""").matchEntire(clean) ?: return null
         val h = hms.groupValues[1].toIntOrNull() ?: 0
         val m = hms.groupValues[2].toIntOrNull() ?: 0

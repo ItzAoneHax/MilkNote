@@ -10,9 +10,11 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -39,6 +41,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -48,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +60,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -81,7 +86,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -94,9 +98,7 @@ import com.milknote.app.ui.common.MilkButton
 import com.milknote.app.ui.common.MilkButtonSize
 import com.milknote.app.ui.common.MilkButtonVariant
 import com.milknote.app.ui.common.MilkIcons
-import com.milknote.app.ui.common.MilkInlineAction
-import com.milknote.app.ui.common.MilkInlineTone
-import com.milknote.app.ui.common.MilkTextField
+import com.milknote.app.ui.common.MilkSegmented
 import com.milknote.app.ui.common.softShadow
 import com.milknote.app.ui.theme.AccentBlue
 import com.milknote.app.ui.theme.AccentBlueDark
@@ -114,65 +116,135 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-/** 书写页内置 Bilibili 悬浮播放器状态（在 ViewModel 中持有，切页/开关保留链接与窗口几何）。 */
+/**
+ * 书写页内置 Bilibili 悬浮播放器状态（在 ViewModel 中持有，切页/开关完整保留三页状态与窗口几何）。
+ */
 data class BilibiliPlayerUiState(
     val open: Boolean = false,
-    val inputText: String = "",
-    val loadedUrl: String? = null,
+    val activePage: BilibiliNavPage = BilibiliNavPage.SEARCH,
+    val returnPage: BilibiliNavPage = BilibiliNavPage.SEARCH,
+    // 播放页（支持分P与合集）
     val videoRef: BilibiliVideoRef? = null,
-    val playbackMode: BilibiliPlaybackMode = BilibiliPlaybackMode.EMBED,
+    val videoDetail: BilibiliVideoDetail? = null,
+    val currentPage: Int = 1,
+    val loadedUrl: String? = null,
     val title: String = "Bilibili",
+    // 原生搜索页
+    val searchQuery: String = "",
+    val submittedSearchQuery: String = "",
+    val searchOrder: BilibiliSearchOrder = BilibiliSearchOrder.DEFAULT,
+    val searchItems: List<BilibiliVideoCard> = emptyList(),
+    val searchPage: Int = 1,
+    val searchTotalPages: Int = 1,
+    val searchHasSearched: Boolean = false,
+    // 原生收藏页
+    val account: BilibiliAccount? = null,
+    val browseUid: Long? = null,
+    val favFolders: List<BilibiliFavFolder> = emptyList(),
+    val selectedFolderId: Long? = null,
+    val favItems: List<BilibiliVideoCard> = emptyList(),
+    val favPage: Int = 1,
+    val favHasMore: Boolean = false,
+    // 窗口位置与尺寸
     val bounds: BilibiliWindowBounds? = null,
 )
 
-private val BilibiliHeaderHeight = 38.dp
+private val BilibiliHeaderHeight = 48.dp
+private val BilibiliSubBarHeight = 48.dp
 private val BilibiliResizeBarHeight = 20.dp
-private val BilibiliMinWidth = 300.dp
-private val BilibiliMinHeight = 220.dp
-private val BilibiliDefaultWidth = 480.dp
+private val BilibiliMinWidth = 320.dp
+private val BilibiliMinHeight = 240.dp
+private val BilibiliDefaultWidth = 500.dp
 private val BilibiliEdgeMargin = 8.dp
+private val BilibiliTabs = listOf(BilibiliNavPage.SEARCH, BilibiliNavPage.FAVORITES, BilibiliNavPage.PLAYER)
 
-private val EMBED_VIEWPORT_FIX_JS = """
+private val DESKTOP_PLAYER_LAYOUT_JS = """
     (function() {
-      try {
-        if (!document.querySelector('meta[name="viewport"]')) {
-          var m = document.createElement('meta');
-          m.name = 'viewport';
-          m.content = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no';
-          if (document.head) document.head.appendChild(m);
+      if (!document.head || document.getElementById('milknote-player-layout')) return;
+      const style = document.createElement('style');
+      style.id = 'milknote-player-layout';
+      style.textContent = `
+        html:has(#bilibili-player .bpx-player-container),
+        body:has(#bilibili-player .bpx-player-container) {
+          overflow: hidden !important;
+          background: black !important;
         }
-        document.documentElement.style.width = '100%';
-        document.documentElement.style.height = '100%';
-        document.body.style.width = '100%';
-        document.body.style.height = '100%';
-        var root = document.getElementById('shinonome');
-        if (root) {
-          root.style.width = '100vw';
-          root.style.height = '100vh';
+        #bilibili-player:has(.bpx-player-container) {
+          position: fixed !important;
+          inset: 0 !important;
+          width: 100% !important;
+          height: 100% !important;
+          background: black;
+          z-index: 20;
+          visibility: visible !important;
         }
-      } catch (e) {}
-    })();
-""".trimIndent()
-
-private val EMBED_TITLE_EXTRACT_JS = """
-    (function() {
-      try {
-        var sels = ['.bpx-player-top-issue-title', '.bpx-player-video-title', '.bpx-player-top-title'];
-        for (var i = 0; i < sels.length; i++) {
-          var el = document.querySelector(sels[i]);
-          if (el && el.textContent && el.textContent.trim()) return el.textContent.trim();
+        #bilibili-player .bpx-player-container {
+          width: 100% !important;
+          height: 100% !important;
         }
-        return '';
-      } catch (e) { return ''; }
+        body:has(#bilibili-player .bpx-player-container) :is(#app, .bili-header, #bilibili-player-placeholder) {
+          visibility: hidden !important;
+        }
+        @media (max-width: 520px), (max-height: 280px) {
+          #bilibili-player :is(.bpx-player-control-entity, .bpx-player-ctrl-quality) {
+            display: block !important;
+          }
+          #bilibili-player :is(.bpx-player-ctrl-prev, .bpx-player-ctrl-next,
+              .bpx-player-ctrl-wide, .bpx-player-ctrl-web, .bpx-player-ctrl-pip) {
+            display: none !important;
+          }
+          #bilibili-player .bpx-player-ctrl-quality-menu {
+            max-height: max(56px, calc(100dvh - 70px));
+            overflow-y: auto;
+          }
+        }
+        @media (max-height: 280px) {
+          #bilibili-player .bpx-player-sending-area {
+            display: none !important;
+          }
+        }
+        @media (max-width: 836px), (max-height: 476px) {
+          .bili-mini-mask .bili-mini-content-wp {
+            box-sizing: border-box;
+            width: min(820px, calc(100% - 16px)) !important;
+            height: auto !important;
+            min-height: 0 !important;
+            max-height: calc(100% - 16px) !important;
+            overflow: auto;
+            flex-direction: column;
+            justify-content: flex-start;
+            align-items: center;
+            gap: 12px;
+            padding: 48px 12px 16px;
+          }
+          .bili-mini-content-wp > :is(.login-scan-wp, .bili-mini-login-right-wp) {
+            box-sizing: border-box;
+            flex: none;
+            min-width: 0;
+            max-width: 100%;
+            margin: 0 !important;
+          }
+          .bili-mini-content-wp > .bili-mini-line {
+            display: none;
+          }
+          .bili-mini-content-wp > .login-agreement-wp {
+            position: static;
+            transform: none;
+            width: auto;
+            max-width: 100%;
+          }
+        }
+      `;
+      document.head.appendChild(style);
     })();
 """.trimIndent()
 
 /**
  * 书写页内置 Bilibili 悬浮播放器：
+ * - 原生搜索、收藏和分集入口，播放区加载 B 站官方桌面视频页；
  * - 非模态浮于纸面之上，窗外仍可直接手写、缩放与翻页；
- * - 顶栏拖拽移动，底角/底边/左右边拖拽调整尺寸，自动边界钳制；
- * - 支持 BV/AV/分享文本/短链纯净播放与 B站网页浏览一键切换；
- * - 内置框选截图：冻结当前视频帧 → 拖框微调 → 插入当前笔记页 / 存卡片 / 发给 AI。
+ * - 顶栏根坐标 1:1 拖拽移动，底部独立缩放条与左右边调整尺寸；
+ * - 播放页内置框选截图（优先无水印原始 <video> 帧，PixelCopy 兜底），一键插入笔记 / 存卡片 / 问 AI。
  */
 @Composable
 internal fun BilibiliFloatingPlayer(
@@ -188,6 +260,7 @@ internal fun BilibiliFloatingPlayer(
     onSendScreenshotToAi: (Bitmap, (Boolean) -> Unit) -> Unit,
     onToast: (String) -> Unit,
     defaultTopOffsetPx: Float = 0f,
+    dataPort: BilibiliDataPort = DefaultBilibiliDataPort,
     captureOverride: (suspend () -> Bitmap?)? = null,
 ) {
     if (containerWidthPx <= 0f || containerHeightPx <= 0f) return
@@ -203,7 +276,7 @@ internal fun BilibiliFloatingPlayer(
     val minWidthPx = with(density) { BilibiliMinWidth.toPx() }
     val minHeightPx = with(density) { BilibiliMinHeight.toPx() }
     val defaultWidthPx = with(density) { BilibiliDefaultWidth.toPx() }
-    val chromePx = with(density) { (BilibiliHeaderHeight + BilibiliResizeBarHeight).toPx() }
+    val chromePx = with(density) { (BilibiliHeaderHeight + BilibiliSubBarHeight + BilibiliResizeBarHeight).toPx() }
 
     val resolvedBounds = remember(
         state.bounds, containerWidthPx, containerHeightPx, minTopPx, defaultTopOffsetPx, marginPx, minWidthPx, minHeightPx,
@@ -237,25 +310,35 @@ internal fun BilibiliFloatingPlayer(
     }
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    val loadedKeyRef = remember { arrayOfNulls<Pair<String, BilibiliPlaybackMode>>(1) }
     var reloadNonce by remember { mutableIntStateOf(0) }
     var loadProgress by remember { mutableIntStateOf(0) }
-    var canGoBack by remember { mutableStateOf(false) }
-    var resolvingLink by remember { mutableStateOf(false) }
     var webError by remember { mutableStateOf<String?>(null) }
+    var rendererTerminated by remember { mutableStateOf(false) }
     var customFullscreenView by remember { mutableStateOf<Pair<View, WebChromeClient.CustomViewCallback>?>(null) }
+    var partsOpen by remember { mutableStateOf(false) }
 
-    var addressExpanded by remember { mutableStateOf(state.loadedUrl == null) }
-    var draftInput by remember { mutableStateOf(state.inputText) }
-    LaunchedEffect(state.inputText) {
-        if (state.inputText != draftInput && state.inputText.isNotEmpty()) {
-            draftInput = state.inputText
-        }
-    }
+    // 搜索页瞬态加载/错误
+    var searchLoading by remember { mutableStateOf(false) }
+    var searchLoadingMore by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+    var searchSeq by remember { mutableIntStateOf(0) }
+    var shortLinkSeq by remember { mutableIntStateOf(0) }
+    var resolvingLink by remember { mutableStateOf(false) }
+
+    // 收藏页瞬态加载/错误
+    var favLoadingFolders by remember { mutableStateOf(false) }
+    var favLoadingItems by remember { mutableStateOf(false) }
+    var favLoadingMore by remember { mutableStateOf(false) }
+    var favError by remember { mutableStateOf<String?>(null) }
+    var favCheckedAccount by remember { mutableStateOf(false) }
+    var favFoldersSeq by remember { mutableIntStateOf(0) }
+    var favVideosSeq by remember { mutableIntStateOf(0) }
+    var videoDetailSeq by remember { mutableIntStateOf(0) }
 
     var isDragging by remember { mutableStateOf(false) }
     var isResizing by remember { mutableStateOf(false) }
     var capturingFrame by remember { mutableStateOf(false) }
+    var captureSeq by remember { mutableIntStateOf(0) }
     var capturedFrame by remember { mutableStateOf<Bitmap?>(null) }
     var snipCrop by remember { mutableStateOf<NormalizedCropRect?>(null) }
     var snipConfirmed by remember { mutableStateOf(false) }
@@ -293,143 +376,9 @@ internal fun BilibiliFloatingPlayer(
         }
     }
 
-    fun applyInput(raw: String) {
-        val trimmed = raw.trim()
-        draftInput = trimmed
-        webError = null
-        val parsed = BilibiliUrlParser.parse(trimmed)
-        when (parsed) {
-            is BilibiliInput.Home -> {
-                addressExpanded = false
-                onStateChange {
-                    it.copy(
-                        inputText = "",
-                        loadedUrl = BilibiliUrlParser.HOME_URL,
-                        videoRef = null,
-                        playbackMode = BilibiliPlaybackMode.WEB,
-                        title = "Bilibili",
-                    )
-                }
-            }
-            is BilibiliInput.Video -> {
-                addressExpanded = false
-                val url = BilibiliUrlParser.embedPlayerUrl(parsed.ref)
-                onStateChange {
-                    it.copy(
-                        inputText = trimmed,
-                        loadedUrl = url,
-                        videoRef = parsed.ref,
-                        playbackMode = BilibiliPlaybackMode.EMBED,
-                        title = parsed.ref.displayId.ifEmpty { "Bilibili" },
-                    )
-                }
-            }
-            is BilibiliInput.WebPage -> {
-                addressExpanded = false
-                val mode = if (BilibiliUrlParser.isEmbedPlayerUrl(parsed.url)) {
-                    BilibiliPlaybackMode.EMBED
-                } else {
-                    BilibiliPlaybackMode.WEB
-                }
-                onStateChange {
-                    it.copy(
-                        inputText = trimmed,
-                        loadedUrl = parsed.url,
-                        videoRef = parsed.videoRef,
-                        playbackMode = mode,
-                        title = parsed.videoRef?.displayId?.ifEmpty { "Bilibili" } ?: "Bilibili",
-                    )
-                }
-            }
-            is BilibiliInput.Search -> {
-                addressExpanded = false
-                val url = BilibiliUrlParser.searchUrl(parsed.keyword)
-                onStateChange {
-                    it.copy(
-                        inputText = trimmed,
-                        loadedUrl = url,
-                        videoRef = null,
-                        playbackMode = BilibiliPlaybackMode.WEB,
-                        title = "搜索 · ${parsed.keyword}",
-                    )
-                }
-            }
-            is BilibiliInput.ShortLink -> {
-                resolvingLink = true
-                scope.launch {
-                    val resolved = BilibiliCapture.resolveShortLink(parsed.url)
-                    resolvingLink = false
-                    val next = resolved?.let { BilibiliUrlParser.parse(it) }
-                    when (next) {
-                        is BilibiliInput.Video -> {
-                            addressExpanded = false
-                            onStateChange {
-                                it.copy(
-                                    inputText = trimmed,
-                                    loadedUrl = BilibiliUrlParser.embedPlayerUrl(next.ref),
-                                    videoRef = next.ref,
-                                    playbackMode = BilibiliPlaybackMode.EMBED,
-                                    title = next.ref.displayId.ifEmpty { "Bilibili" },
-                                )
-                            }
-                        }
-                        is BilibiliInput.WebPage -> {
-                            addressExpanded = false
-                            onStateChange {
-                                it.copy(
-                                    inputText = trimmed,
-                                    loadedUrl = next.url,
-                                    videoRef = next.videoRef,
-                                    playbackMode = BilibiliPlaybackMode.WEB,
-                                    title = next.videoRef?.displayId?.ifEmpty { "Bilibili" } ?: "Bilibili",
-                                )
-                            }
-                        }
-                        else -> {
-                            addressExpanded = false
-                            onStateChange {
-                                it.copy(
-                                    inputText = trimmed,
-                                    loadedUrl = parsed.url,
-                                    videoRef = null,
-                                    playbackMode = BilibiliPlaybackMode.WEB,
-                                    title = "Bilibili",
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    fun pasteAndOpen() {
-        val text = clipboard.getText()?.text?.trim().orEmpty()
-        if (text.isEmpty()) {
-            onToast("剪贴板为空")
-            return
-        }
-        applyInput(text)
-    }
-
-    fun togglePlaybackMode() {
-        val ref = latestState.videoRef ?: return
-        if (!ref.hasVideo) return
-        val nextMode = if (latestState.playbackMode == BilibiliPlaybackMode.EMBED) {
-            BilibiliPlaybackMode.WEB
-        } else {
-            BilibiliPlaybackMode.EMBED
-        }
-        val nextUrl = if (nextMode == BilibiliPlaybackMode.EMBED) {
-            BilibiliUrlParser.embedPlayerUrl(ref)
-        } else {
-            BilibiliUrlParser.webVideoUrl(ref)
-        }
-        webError = null
-        onStateChange { it.copy(playbackMode = nextMode, loadedUrl = nextUrl) }
-    }
-
-    fun exitSnip(resumeVideo: Boolean) {
+    val exitSnip: (Boolean) -> Unit = { resumeVideo ->
+        captureSeq++
+        capturingFrame = false
         capturedFrame = null
         snipCrop = null
         snipConfirmed = false
@@ -439,55 +388,394 @@ internal fun BilibiliFloatingPlayer(
         }
     }
 
-    fun enterSnip() {
-        if (capturedFrame != null) {
-            exitSnip(resumeVideo = true)
-            return
-        }
-        if (capturingFrame) return
-        val wv = webViewRef
-        if (captureOverride == null && (latestState.loadedUrl == null || wv == null)) {
-            onToast("请先打开视频后再框选截图")
-            return
-        }
-        capturingFrame = true
-        scope.launch {
-            wv?.evaluateJavascript(BilibiliCapture.PAUSE_FOR_SNIP_JS, null)
-            val frame = if (captureOverride != null) {
-                captureOverride()
-            } else {
-                wv?.let { BilibiliCapture.captureWebViewFrame(it, hostWindow) }
+    val exitFullscreen: () -> Unit = {
+        val customView = customFullscreenView
+        customFullscreenView = null
+        customView?.second?.onCustomViewHidden()
+    }
+
+    val dismissWindow: () -> Unit = {
+        webViewRef?.evaluateJavascript(BilibiliCapture.PAUSE_ALL_MEDIA_JS, null)
+        exitFullscreen()
+        exitSnip(false)
+        onClose()
+    }
+
+    val switchTab: (BilibiliNavPage) -> Unit = { target ->
+        if (latestState.activePage != target) {
+            shortLinkSeq++
+            resolvingLink = false
+            if (latestState.activePage == BilibiliNavPage.PLAYER) {
+                webViewRef?.evaluateJavascript(BilibiliCapture.PAUSE_ALL_MEDIA_JS, null)
+                exitFullscreen()
+                exitSnip(false)
+                partsOpen = false
             }
-            capturingFrame = false
-            if (frame == null) {
-                wv?.evaluateJavascript(BilibiliCapture.RESUME_AFTER_SNIP_JS, null)
-                onToast("截图失败，请稍后重试")
-            } else {
-                capturedFrame = frame
-                snipCrop = null
-                snipConfirmed = false
+            onStateChange { it.copy(activePage = target) }
+        }
+    }
+
+    BackHandler(enabled = state.open) {
+        when {
+            capturedFrame != null || capturingFrame -> exitSnip(true)
+            partsOpen -> partsOpen = false
+            customFullscreenView != null -> exitFullscreen()
+            state.activePage == BilibiliNavPage.PLAYER -> switchTab(state.returnPage)
+            else -> dismissWindow()
+        }
+    }
+
+    val reloadVideo: () -> Unit = {
+        exitFullscreen()
+        webError = null
+        rendererTerminated = false
+        loadProgress = 0
+        reloadNonce++
+    }
+
+    val openVideo: (BilibiliVideoRef, BilibiliNavPage, String?) -> Unit =
+        open@{ ref, sourcePage, initialTitle ->
+            shortLinkSeq++
+            resolvingLink = false
+            val targetPage = ref.page.coerceAtLeast(1)
+            val normalizedRef = ref.copy(page = targetPage)
+            val desktopUrl = BilibiliUrlParser.desktopVideoUrl(normalizedRef)
+            if (desktopUrl == null) {
+                onToast("无法识别此视频编号")
+                return@open
+            }
+            val reqSeq = ++videoDetailSeq
+            exitFullscreen()
+            webError = null
+            rendererTerminated = false
+            loadProgress = 0
+            partsOpen = false
+            exitSnip(false)
+            onStateChange {
+                it.copy(
+                    activePage = BilibiliNavPage.PLAYER,
+                    returnPage = if (sourcePage == BilibiliNavPage.PLAYER) it.returnPage else sourcePage,
+                    videoRef = normalizedRef,
+                    videoDetail = null,
+                    currentPage = targetPage,
+                    loadedUrl = desktopUrl,
+                    title = initialTitle?.takeIf(String::isNotBlank) ?: normalizedRef.displayId.ifEmpty { "Bilibili" },
+                )
+            }
+            scope.launch {
+                val detail = dataPort.fetchVideoDetail(normalizedRef).getOrNull() ?: return@launch
+                if (reqSeq != videoDetailSeq) return@launch
+                val matchedPart = detail.pages.firstOrNull { it.page == targetPage } ?: detail.pages.firstOrNull()
+                val resolvedPage = matchedPart?.page ?: targetPage
+                onStateChange {
+                    val updatedRef = (it.videoRef ?: normalizedRef).copy(
+                        bvid = detail.bvid.ifBlank { normalizedRef.bvid },
+                        aid = detail.aid.ifBlank { normalizedRef.aid },
+                        page = resolvedPage,
+                    )
+                    it.copy(
+                        videoRef = updatedRef,
+                        videoDetail = detail,
+                        currentPage = resolvedPage,
+                        title = detail.title,
+                    )
+                }
+            }
+        }
+
+    val selectPart: (BilibiliVideoPart) -> Unit = { part ->
+        val curRef = latestState.videoRef
+        if (curRef != null) {
+            val nextRef = curRef.copy(page = part.page, startSec = null)
+            val url = BilibiliUrlParser.desktopVideoUrl(nextRef)
+            exitFullscreen()
+            webError = null
+            rendererTerminated = false
+            loadProgress = 0
+            partsOpen = false
+            exitSnip(false)
+            onStateChange {
+                it.copy(
+                    videoRef = nextRef,
+                    currentPage = part.page,
+                    loadedUrl = url,
+                )
             }
         }
     }
 
-    fun commitCrop(action: (Bitmap, (Boolean) -> Unit) -> Unit) {
-        val frame = capturedFrame ?: return
-        val crop = snipCrop ?: NormalizedCropRect.fullFrame()
-        if (snipBusy) return
-        snipBusy = true
+    val selectSeasonEpisode: (BilibiliSeasonEpisode) -> Unit = { ep ->
+        val ref = BilibiliVideoRef(
+            bvid = ep.bvid.takeIf { it.isNotBlank() },
+            aid = ep.aid.takeIf { it.isNotBlank() },
+            page = 1,
+        )
+        openVideo(ref, latestState.returnPage, ep.title)
+    }
+
+    val stepPart: (Int) -> Unit = { delta ->
+        val detail = latestState.videoDetail
+        if (detail != null) {
+            if (detail.pages.size > 1) {
+                val idx = detail.pages.indexOfFirst { it.page == latestState.currentPage }
+                detail.pages.getOrNull(idx + delta)?.let(selectPart)
+            } else if (detail.seasonEpisodes.size > 1) {
+                val curBvid = latestState.videoRef?.bvid.orEmpty()
+                val idx = detail.seasonEpisodes.indexOfFirst { it.bvid == curBvid }
+                detail.seasonEpisodes.getOrNull(idx + delta)?.let(selectSeasonEpisode)
+            }
+        }
+    }
+
+    val runSearch: (String, Int, BilibiliSearchOrder) -> Unit = { keyword, page, order ->
+        val trimmed = keyword.trim()
+        if (trimmed.isEmpty()) {
+            onToast("请输入搜索关键词或 BV 号")
+        } else {
+            val reqSeq = ++searchSeq
+            searchError = null
+            if (page == 1) {
+                searchLoading = true
+                searchLoadingMore = false
+                onStateChange {
+                    it.copy(
+                        activePage = BilibiliNavPage.SEARCH,
+                        submittedSearchQuery = trimmed,
+                        searchOrder = order,
+                        searchItems = emptyList(),
+                        searchPage = 1,
+                        searchTotalPages = 1,
+                        searchHasSearched = true,
+                    )
+                }
+            } else {
+                searchLoadingMore = true
+            }
+            scope.launch {
+                val result = dataPort.searchVideos(trimmed, page, order)
+                if (reqSeq != searchSeq) return@launch
+                searchLoading = false
+                searchLoadingMore = false
+                result.onSuccess { res ->
+                    onStateChange { st ->
+                        val merged = if (page == 1) res.items else st.searchItems + res.items
+                        st.copy(
+                            searchItems = merged,
+                            searchPage = res.page,
+                            searchTotalPages = res.totalPages,
+                            searchHasSearched = true,
+                        )
+                    }
+                }.onFailure { err ->
+                    searchError = err.message ?: "搜索失败，请检查网络连接"
+                }
+            }
+        }
+    }
+
+    val submitSearchOrLink: (String) -> Unit = { raw ->
+        val linkRequest = ++shortLinkSeq
+        resolvingLink = false
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) {
+            onToast("请输入搜索词或 B站链接")
+        } else {
+            when (val parsed = BilibiliUrlParser.parse(trimmed)) {
+                is BilibiliInput.Video -> openVideo(parsed.ref, BilibiliNavPage.SEARCH, null)
+                is BilibiliInput.WebPage -> {
+                    val ref = parsed.videoRef
+                    if (ref != null && ref.hasVideo) {
+                        openVideo(ref, BilibiliNavPage.SEARCH, null)
+                    } else {
+                        onToast("请粘贴具体的 B站视频链接或 BV 号")
+                    }
+                }
+                is BilibiliInput.ShortLink -> {
+                    resolvingLink = true
+                    scope.launch {
+                        val resolved = dataPort.resolveShortLink(parsed.url)
+                        if (linkRequest != shortLinkSeq) return@launch
+                        resolvingLink = false
+                        val next = resolved?.let { BilibiliUrlParser.parse(it) }
+                        val ref = when (next) {
+                            is BilibiliInput.Video -> next.ref
+                            is BilibiliInput.WebPage -> next.videoRef
+                            else -> null
+                        }
+                        if (ref != null && ref.hasVideo) {
+                            openVideo(ref, BilibiliNavPage.SEARCH, null)
+                        } else {
+                            onToast("短链解析失败，请检查链接或改用关键词搜索")
+                        }
+                    }
+                }
+                is BilibiliInput.Search -> runSearch(parsed.keyword, 1, latestState.searchOrder)
+                is BilibiliInput.Home -> onToast("请输入关键词搜索")
+            }
+        }
+    }
+
+    val pasteAndRun: () -> Unit = {
+        val text = clipboard.getText()?.text?.trim().orEmpty()
+        if (text.isEmpty()) {
+            onToast("剪贴板为空")
+        } else {
+            onStateChange { it.copy(searchQuery = text) }
+            submitSearchOrLink(text)
+        }
+    }
+
+    val loadFavFolderVideos: (Long, Int) -> Unit = { folderId, page ->
+        val request = ++favVideosSeq
+        favError = null
+        if (page == 1) {
+            favLoadingItems = true
+            favLoadingMore = false
+            onStateChange { it.copy(selectedFolderId = folderId, favItems = emptyList(), favPage = 1, favHasMore = false) }
+        } else {
+            favLoadingMore = true
+        }
         scope.launch {
-            val cropped = withContext(Dispatchers.Default) {
-                runCatching { BilibiliCapture.cropBitmap(frame, crop) }.getOrNull()
+            val res = dataPort.fetchFavVideos(folderId, page)
+            if (request != favVideosSeq) return@launch
+            favLoadingItems = false
+            favLoadingMore = false
+            res.onSuccess { data ->
+                onStateChange { st ->
+                    if (st.selectedFolderId != folderId) return@onStateChange st
+                    val merged = if (page == 1) data.items else st.favItems + data.items
+                    st.copy(favItems = merged, favPage = data.page, favHasMore = data.hasMore)
+                }
+            }.onFailure { err ->
+                favError = err.message ?: "加载收藏视频失败"
             }
-            if (cropped == null) {
-                snipBusy = false
-                onToast("裁剪截图失败")
-                return@launch
+        }
+    }
+
+    fun loadFavFoldersForMid(mid: Long) {
+        val request = ++favFoldersSeq
+        favVideosSeq++
+        favLoadingFolders = true
+        favLoadingItems = false
+        favLoadingMore = false
+        favError = null
+        scope.launch {
+            val res = dataPort.fetchFavFolders(mid)
+            if (request != favFoldersSeq) return@launch
+            favLoadingFolders = false
+            res.onSuccess { folders ->
+                val targetId = latestState.selectedFolderId
+                    ?.takeIf { id -> folders.any { it.id == id } } ?: folders.firstOrNull()?.id
+                onStateChange { st ->
+                    st.copy(
+                        favFolders = folders,
+                        selectedFolderId = targetId,
+                        favItems = emptyList(),
+                        favPage = 1,
+                        favHasMore = false,
+                    )
+                }
+                if (targetId != null) loadFavFolderVideos(targetId, 1)
+            }.onFailure { err ->
+                favError = err.message ?: "获取收藏夹失败"
             }
-            action(cropped) { ok ->
-                snipBusy = false
-                if (ok) {
-                    exitSnip(resumeVideo = false)
+        }
+    }
+
+    val refreshAccountAndFavorites: () -> Unit = {
+        val request = ++favFoldersSeq
+        favLoadingFolders = true
+        favError = null
+        scope.launch {
+            val acc = dataPort.fetchAccount()
+            if (request != favFoldersSeq) return@launch
+            favCheckedAccount = true
+            if (acc != null) {
+                onStateChange { it.copy(account = acc, browseUid = null) }
+                loadFavFoldersForMid(acc.mid)
+            } else {
+                val uid = latestState.browseUid
+                onStateChange { it.copy(account = null) }
+                if (uid != null) {
+                    loadFavFoldersForMid(uid)
+                } else {
+                    favLoadingFolders = false
+                    onStateChange {
+                        it.copy(account = null, favFolders = emptyList(), selectedFolderId = null, favItems = emptyList())
+                    }
+                }
+            }
+        }
+    }
+
+    // 切到收藏页时自动探测已有登录态并加载收藏夹
+    LaunchedEffect(state.activePage) {
+        if (state.activePage == BilibiliNavPage.FAVORITES && !favCheckedAccount) {
+            refreshAccountAndFavorites()
+        }
+    }
+
+    val enterSnip: () -> Unit = {
+        if (capturedFrame != null) {
+            exitSnip(true)
+        } else if (!capturingFrame) {
+            val wv = webViewRef
+            if (captureOverride == null &&
+                (latestState.activePage != BilibiliNavPage.PLAYER || latestState.loadedUrl == null || wv == null)
+            ) {
+                onToast("请先打开视频后再框选截图")
+            } else {
+                partsOpen = false
+                val request = ++captureSeq
+                capturingFrame = true
+                scope.launch {
+                    wv?.evaluateJavascript(BilibiliCapture.PAUSE_FOR_SNIP_JS, null)
+                    val frame = if (captureOverride != null) {
+                        captureOverride()
+                    } else {
+                        wv?.let { BilibiliCapture.captureWebViewFrame(it, hostWindow) }
+                    }
+                    if (request != captureSeq) {
+                        frame?.recycle()
+                        return@launch
+                    }
+                    capturingFrame = false
+                    if (frame == null) {
+                        wv?.evaluateJavascript(BilibiliCapture.RESUME_AFTER_SNIP_JS, null)
+                        onToast("截图失败，请稍后重试")
+                    } else {
+                        capturedFrame = frame
+                        snipCrop = null
+                        snipConfirmed = false
+                    }
+                }
+            }
+        }
+    }
+
+    val commitCrop: ((Bitmap, (Boolean) -> Unit) -> Unit) -> Unit = { action ->
+        val frame = capturedFrame
+        val crop = snipCrop ?: NormalizedCropRect.fullFrame()
+        if (frame != null && !snipBusy) {
+            snipBusy = true
+            scope.launch {
+                val cropped = withContext(Dispatchers.Default) {
+                    runCatching { BilibiliCapture.cropBitmap(frame, crop) }.getOrNull()
+                }
+                if (capturedFrame !== frame) {
+                    cropped?.takeIf { it !== frame }?.recycle()
+                    return@launch
+                }
+                if (cropped == null) {
+                    snipBusy = false
+                    onToast("裁剪截图失败")
+                } else {
+                    action(cropped) { ok ->
+                        if (capturedFrame === frame) {
+                            snipBusy = false
+                            if (ok) exitSnip(false)
+                        }
+                    }
                 }
             }
         }
@@ -517,20 +805,21 @@ internal fun BilibiliFloatingPlayer(
     val shape = RoundedCornerShape(MilkRadius.lg)
     val frameBorder = if (isResizing || isDragging) {
         cs.primary.copy(alpha = 0.65f)
-    } else if (dark) {
-        Color.White.copy(alpha = 0.14f)
     } else {
         cs.outline
     }
-    val chromeBg = cs.surfaceVariant.copy(alpha = if (dark) 0.58f else 0.48f)
+    val chromeBg = cs.surfaceVariant.copy(alpha = if (dark) 0.48f else 0.35f)
     val widthDp = with(density) { resolvedBounds.width.toDp() }
     val heightDp = with(density) { resolvedBounds.height.toDp() }
+    val compactWindow = widthDp < 366.dp
+    val showCapture = state.activePage == BilibiliNavPage.PLAYER &&
+        (state.loadedUrl != null || captureOverride != null)
 
     Box(
         Modifier
             .offset { IntOffset(resolvedBounds.x.roundToInt(), resolvedBounds.y.roundToInt()) }
             .size(width = widthDp, height = heightDp)
-            .softShadow(if (isDragging || isResizing) 18.dp else 12.dp, shape)
+            .softShadow(if (isDragging || isResizing) 12.dp else 8.dp, shape)
             .clip(shape)
             .background(cs.surface)
             .border(if (isResizing || isDragging) 1.5.dp else 1.dp, frameBorder, shape)
@@ -551,15 +840,16 @@ internal fun BilibiliFloatingPlayer(
             },
     ) {
         Column(Modifier.fillMaxSize()) {
-            // 顶部拖拽栏 + 精简动作
+            // 顶部拖拽栏 + 原生三页导航（播放 / 搜索 / 收藏）+ 框选截图 + 关闭
             Row(
                 Modifier
                     .fillMaxWidth()
                     .height(BilibiliHeaderHeight)
                     .background(chromeBg)
                     .edgeHairline(cs.outline.copy(alpha = 0.65f), bottom = true)
-                    .padding(start = 6.dp, end = 4.dp),
+                    .padding(horizontal = MilkSpace.xxs),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MilkSpace.xxs),
             ) {
                 Row(
                     Modifier
@@ -584,7 +874,7 @@ internal fun BilibiliFloatingPlayer(
                                 latestOnStateChange { it.copy(bounds = next) }
                             },
                         )
-                        .padding(horizontal = 4.dp)
+                        .padding(horizontal = MilkSpace.xxs)
                         .testTag("bilibili-drag-bar")
                         .semantics { contentDescription = "拖动播放器窗口" },
                     verticalAlignment = Alignment.CenterVertically,
@@ -593,231 +883,293 @@ internal fun BilibiliFloatingPlayer(
                         MilkIcons.GripDots,
                         contentDescription = null,
                         tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(15.dp),
+                        modifier = Modifier.size(14.dp),
                     )
-                    Spacer(Modifier.width(5.dp))
+                    if (!compactWindow) {
+                        Spacer(Modifier.width(MilkSpace.xs))
+                        Icon(
+                            MilkIcons.BilibiliTv,
+                            contentDescription = null,
+                            tint = cs.primary,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(MilkSpace.xs))
                     Text(
-                        text = state.title,
-                        style = MilkText.label,
+                        text = if (compactWindow) "B 站" else "Bilibili",
+                        style = MilkText.rowTitle.copy(fontWeight = FontWeight.SemiBold),
                         color = cs.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
 
-                if (state.videoRef?.hasVideo == true) {
-                    val isEmbed = state.playbackMode == BilibiliPlaybackMode.EMBED
-                    Box(
-                        Modifier
-                            .padding(end = 2.dp)
-                            .height(26.dp)
-                            .clip(RoundedCornerShape(MilkRadius.xs))
-                            .background(cs.surface.copy(alpha = 0.8f))
-                            .border(1.dp, cs.outline.copy(alpha = 0.8f), RoundedCornerShape(MilkRadius.xs))
-                            .clickable(role = Role.Button, onClick = ::togglePlaybackMode)
-                            .padding(horizontal = 7.dp)
-                            .testTag("bilibili-mode-toggle")
-                            .semantics {
-                                contentDescription = if (isEmbed) "切换到 B站网页" else "切换到纯净播放"
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = if (isEmbed) "网页" else "纯净",
-                            style = MilkText.micro,
-                            color = cs.onSurfaceVariant,
-                        )
-                    }
-                }
+                MilkSegmented(
+                    options = BilibiliTabs,
+                    selected = state.activePage,
+                    label = {
+                        when (it) {
+                            BilibiliNavPage.SEARCH -> "搜索"
+                            BilibiliNavPage.FAVORITES -> "收藏"
+                            BilibiliNavPage.PLAYER -> "播放"
+                        }
+                    },
+                    onSelect = switchTab,
+                    modifier = Modifier.width(if (compactWindow) 144.dp else 174.dp),
+                    testTagFor = { "bilibili-tab-${it.name.lowercase()}" },
+                )
 
-                HeaderIconButton(
-                    icon = MilkIcons.Search,
-                    label = if (addressExpanded) "收起链接栏" else "输入链接或搜索",
-                    active = addressExpanded,
-                    tag = "bilibili-toggle-address",
-                    onClick = { addressExpanded = !addressExpanded },
-                )
-                HeaderIconButton(
-                    icon = MilkIcons.SnipExtract,
-                    label = if (capturedFrame != null) "退出框选截图" else "框选截图",
-                    active = capturedFrame != null || capturingFrame,
-                    tag = "bilibili-snip",
-                    onClick = ::enterSnip,
-                )
-                HeaderIconButton(
+                if (showCapture) {
+                    BilibiliIconButton(
+                        icon = MilkIcons.SnipExtract,
+                        label = if (capturedFrame != null) "退出框选截图" else "框选截图",
+                        active = capturedFrame != null || capturingFrame,
+                        tag = "bilibili-snip",
+                        enabled = !capturingFrame && webError == null,
+                        onClick = enterSnip,
+                    )
+                }
+                BilibiliIconButton(
                     icon = MilkIcons.Close,
                     label = "关闭播放器",
                     active = false,
                     tag = "bilibili-close",
-                    onClick = {
-                        webViewRef?.evaluateJavascript(BilibiliCapture.PAUSE_ALL_MEDIA_JS, null)
-                        exitSnip(resumeVideo = false)
-                        onClose()
-                    },
+                    onClick = dismissWindow,
                 )
             }
 
-            // 紧凑地址 / 搜索输入条（框选截图态自动隐藏以最大化取景面积）
-            if (addressExpanded && capturedFrame == null) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(cs.surface)
-                        .edgeHairline(cs.outline.copy(alpha = 0.6f), bottom = true)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (canGoBack) {
-                        HeaderIconButton(
-                            icon = MilkIcons.ChevronLeft,
-                            label = "后退",
-                            active = false,
-                            tag = "bilibili-nav-back",
-                            onClick = { webViewRef?.goBack() },
-                        )
-                    }
-                    MilkTextField(
-                        value = draftInput,
-                        onValueChange = { draftInput = it },
-                        placeholder = "B站链接 / BV号 / 搜索词",
-                        singleLine = true,
-                        imeAction = ImeAction.Search,
-                        onDone = { applyInput(draftInput) },
-                        onClear = { draftInput = "" },
-                        modifier = Modifier.weight(1f),
-                        inputModifier = Modifier.testTag("bilibili-url-input"),
-                    )
-                    MilkInlineAction(
-                        label = "粘贴",
-                        onClick = ::pasteAndOpen,
-                        modifier = Modifier.testTag("bilibili-paste"),
-                    )
-                    MilkInlineAction(
-                        label = "前往",
-                        tone = MilkInlineTone.ACCENT,
-                        onClick = { applyInput(draftInput) },
-                        modifier = Modifier.testTag("bilibili-go"),
-                    )
-                    if (state.loadedUrl != null) {
-                        HeaderIconButton(
-                            icon = MilkIcons.Refresh,
-                            label = "刷新",
-                            active = false,
-                            tag = "bilibili-reload",
-                            onClick = {
-                                webError = null
-                                reloadNonce++
-                                webViewRef?.reload()
+            // 内容主体区：根据当前原生页切换，且在截图态覆盖冻结帧框选层
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                when (state.activePage) {
+                    BilibiliNavPage.SEARCH -> {
+                        BilibiliSearchPage(
+                            compact = compactWindow,
+                            query = state.searchQuery,
+                            order = state.searchOrder,
+                            items = state.searchItems,
+                            loading = searchLoading || resolvingLink,
+                            loadingMore = searchLoadingMore,
+                            error = searchError,
+                            hasSearched = state.searchHasSearched,
+                            hasMore = state.searchPage < state.searchTotalPages,
+                            onQueryChange = { q -> onStateChange { it.copy(searchQuery = q) } },
+                            onSubmit = submitSearchOrLink,
+                            onPaste = pasteAndRun,
+                            onOrderChange = { nextOrder ->
+                                if (nextOrder != state.searchOrder && state.submittedSearchQuery.isNotBlank()) {
+                                    runSearch(state.submittedSearchQuery, 1, nextOrder)
+                                }
+                            },
+                            onLoadMore = {
+                                if (!searchLoading && !searchLoadingMore && state.searchPage < state.searchTotalPages) {
+                                    runSearch(state.submittedSearchQuery, state.searchPage + 1, state.searchOrder)
+                                }
+                            },
+                            onSelectVideo = { card ->
+                                val ref = BilibiliVideoRef(
+                                    bvid = card.bvid.takeIf { it.isNotBlank() },
+                                    aid = card.aid.takeIf { it.isNotBlank() },
+                                    page = 1,
+                                )
+                                openVideo(ref, BilibiliNavPage.SEARCH, card.title)
                             },
                         )
                     }
-                }
-            }
 
-            // 视频播放内容区 + 框选截图遮罩
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .background(if (state.loadedUrl != null) Color.Black else cs.surface),
-            ) {
-                val targetUrl = state.loadedUrl
-                if (targetUrl == null) {
-                    BilibiliLandingView(
-                        onBrowseHome = { applyInput("") },
-                        onPasteAndPlay = ::pasteAndOpen,
-                    )
-                } else {
-                    BilibiliWebViewHost(
-                        url = targetUrl,
-                        mode = state.playbackMode,
-                        reloadNonce = reloadNonce,
-                        loadedKeyRef = loadedKeyRef,
-                        onWebViewReady = { webViewRef = it },
-                        onProgress = { loadProgress = it },
-                        onCanGoBackChange = { canGoBack = it },
-                        onTitleReceived = { raw ->
-                            val clean = BilibiliUrlParser.cleanTitle(raw, latestState.videoRef)
-                            latestOnStateChange { it.copy(title = clean) }
-                        },
-                        onVisitedUrl = { visited ->
-                            if (!BilibiliUrlParser.isEmbedPlayerUrl(visited)) {
-                                val detected = BilibiliUrlParser.extractVideoRef(visited)
-                                if (detected != null && detected != latestState.videoRef) {
-                                    latestOnStateChange { it.copy(videoRef = detected) }
+                    BilibiliNavPage.FAVORITES -> {
+                        BilibiliFavoritesPage(
+                            account = state.account,
+                            browseUid = state.browseUid,
+                            folders = state.favFolders,
+                            selectedFolderId = state.selectedFolderId,
+                            items = state.favItems,
+                            loadingFolders = favLoadingFolders,
+                            loadingItems = favLoadingItems,
+                            loadingMore = favLoadingMore,
+                            error = favError,
+                            hasMore = state.favHasMore,
+                            dataPort = dataPort,
+                            onRefresh = refreshAccountAndFavorites,
+                            onSelectFolder = { fid -> loadFavFolderVideos(fid, 1) },
+                            onLoadMore = {
+                                val fid = state.selectedFolderId
+                                if (fid != null && !favLoadingMore && state.favHasMore) {
+                                    loadFavFolderVideos(fid, state.favPage + 1)
+                                }
+                            },
+                            onBrowseUid = { uid ->
+                                onStateChange {
+                                    it.copy(
+                                        browseUid = uid,
+                                        favFolders = emptyList(),
+                                        selectedFolderId = null,
+                                        favItems = emptyList(),
+                                    )
+                                }
+                                loadFavFoldersForMid(uid)
+                            },
+                            onLoginSuccess = {
+                                favCheckedAccount = false
+                                refreshAccountAndFavorites()
+                                onToast("Bilibili 账号已登录")
+                            },
+                            onLogout = {
+                                favFoldersSeq++
+                                favVideosSeq++
+                                favLoadingFolders = false
+                                favLoadingItems = false
+                                favLoadingMore = false
+                                favError = null
+                                dataPort.logout()
+                                favCheckedAccount = true
+                                onStateChange {
+                                    it.copy(
+                                        account = null,
+                                        browseUid = null,
+                                        favFolders = emptyList(),
+                                        selectedFolderId = null,
+                                        favItems = emptyList(),
+                                        favHasMore = false,
+                                    )
+                                }
+                                onToast("已退出 Bilibili 登录")
+                            },
+                            onSelectVideo = { card ->
+                                val ref = BilibiliVideoRef(
+                                    bvid = card.bvid.takeIf { it.isNotBlank() },
+                                    aid = card.aid.takeIf { it.isNotBlank() },
+                                    page = 1,
+                                )
+                                openVideo(ref, BilibiliNavPage.FAVORITES, card.title)
+                            },
+                        )
+                    }
+
+                    BilibiliNavPage.PLAYER -> {
+                        Column(Modifier.fillMaxSize().testTag("bilibili-player-page")) {
+                            val targetUrl = state.loadedUrl
+                            if (targetUrl != null && capturedFrame == null) {
+                                PlayerControlSubBar(
+                                    title = state.title,
+                                    compact = compactWindow,
+                                    returnPage = state.returnPage,
+                                    detail = state.videoDetail,
+                                    currentBvid = state.videoRef?.bvid.orEmpty(),
+                                    currentPage = state.currentPage,
+                                    partsOpen = partsOpen,
+                                    onBack = { switchTab(state.returnPage) },
+                                    onPrevPart = { stepPart(-1) },
+                                    onNextPart = { stepPart(1) },
+                                    onToggleParts = { partsOpen = !partsOpen },
+                                    onReload = reloadVideo,
+                                )
+                            }
+
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .background(if (targetUrl != null) Color.Black else cs.surface),
+                            ) {
+                                if (targetUrl == null) {
+                                    BilibiliEmptyPlayerView(
+                                        onGoSearch = { switchTab(BilibiliNavPage.SEARCH) },
+                                        onGoFavorites = { switchTab(BilibiliNavPage.FAVORITES) },
+                                        onPastePlay = pasteAndRun,
+                                    )
+                                } else if (!rendererTerminated) {
+                                    key(reloadNonce) {
+                                        BilibiliDesktopWebView(
+                                            url = targetUrl,
+                                            onVideoNavigation = { ref ->
+                                                if (latestState.videoRef?.displayId == ref.displayId) {
+                                                    onStateChange {
+                                                        it.copy(
+                                                            videoRef = ref,
+                                                            currentPage = ref.page,
+                                                            loadedUrl = BilibiliUrlParser.desktopVideoUrl(ref),
+                                                        )
+                                                    }
+                                                } else {
+                                                    openVideo(ref, BilibiliNavPage.PLAYER, null)
+                                                }
+                                            },
+                                            onWebViewReady = { webViewRef = it },
+                                            onWebViewReleased = { if (webViewRef === it) webViewRef = null },
+                                            onProgress = { loadProgress = it },
+                                            onError = { webError = it },
+                                            onRendererTerminated = {
+                                                exitFullscreen()
+                                                webViewRef = null
+                                                rendererTerminated = true
+                                                webError = "播放器已中断，请重新加载"
+                                            },
+                                            onCustomViewShow = { view, callback ->
+                                                exitFullscreen()
+                                                customFullscreenView = view to callback
+                                            },
+                                            onCustomViewHide = { customFullscreenView = null },
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                }
+
+                                customFullscreenView?.let { (fsView, _) ->
+                                    AndroidView(
+                                        factory = {
+                                            (fsView.parent as? ViewGroup)?.removeView(fsView)
+                                            fsView
+                                        },
+                                        modifier = Modifier.fillMaxSize().background(Color.Black),
+                                    )
+                                }
+
+                                webError?.let { msg ->
+                                    Column(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .background(cs.surface)
+                                            .padding(MilkSpace.lg),
+                                        verticalArrangement = Arrangement.Center,
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Icon(MilkIcons.WarningTriangle, contentDescription = null, tint = cs.error, modifier = Modifier.size(22.dp))
+                                        Spacer(Modifier.height(MilkSpace.sm))
+                                        Text(msg, style = MilkText.body, color = cs.onSurface)
+                                        Spacer(Modifier.height(MilkSpace.md))
+                                        MilkButton(
+                                            label = "重新加载",
+                                            size = MilkButtonSize.SMALL,
+                                            onClick = reloadVideo,
+                                        )
+                                    }
+                                }
+
+                                if (loadProgress in 1..99 && targetUrl != null && webError == null) {
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.TopStart)
+                                            .fillMaxWidth((loadProgress / 100f).coerceIn(0.05f, 1f))
+                                            .height(2.dp)
+                                            .background(cs.primary),
+                                    )
+                                }
+
+                                // 原生分P / 合集选集浮层（视频在底层不销毁）
+                                val detail = state.videoDetail
+                                if (partsOpen && detail != null && (detail.pages.size > 1 || detail.seasonEpisodes.size > 1)) {
+                                    BilibiliPartsOverlay(
+                                        detail = detail,
+                                        currentBvid = state.videoRef?.bvid.orEmpty(),
+                                        currentPage = state.currentPage,
+                                        onSelectPart = selectPart,
+                                        onSelectEpisode = selectSeasonEpisode,
+                                        onDismiss = { partsOpen = false },
+                                    )
                                 }
                             }
-                        },
-                        onError = { webError = it },
-                        onCustomViewShow = { view, callback ->
-                            customFullscreenView?.second?.onCustomViewHidden()
-                            customFullscreenView = view to callback
-                        },
-                        onCustomViewHide = {
-                            customFullscreenView = null
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-
-                // HTML5 播放器内部全屏视图承接在浮窗内，避免点击全屏黑屏或卡死
-                customFullscreenView?.let { (fsView, _) ->
-                    AndroidView(
-                        factory = {
-                            (fsView.parent as? ViewGroup)?.removeView(fsView)
-                            fsView
-                        },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black),
-                    )
-                }
-
-                // 页面错误兜底提示
-                webError?.let { msg ->
-                    Column(
-                        Modifier
-                            .fillMaxSize()
-                            .background(cs.surface.copy(alpha = 0.94f))
-                            .padding(MilkSpace.lg),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Icon(
-                            MilkIcons.WarningTriangle,
-                            contentDescription = null,
-                            tint = cs.error,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        Spacer(Modifier.height(MilkSpace.sm))
-                        Text(
-                            msg,
-                            style = MilkText.body,
-                            color = cs.onSurface,
-                        )
-                        Spacer(Modifier.height(MilkSpace.md))
-                        MilkButton(
-                            label = "重新加载",
-                            size = MilkButtonSize.SMALL,
-                            onClick = {
-                                webError = null
-                                webViewRef?.reload()
-                            },
-                        )
+                        }
                     }
-                }
-
-                // 顶部细进度条
-                if (resolvingLink || loadProgress in 1..99) {
-                    val fraction = if (resolvingLink) 0.35f else (loadProgress / 100f).coerceIn(0.05f, 1f)
-                    Box(
-                        Modifier
-                            .align(Alignment.TopStart)
-                            .fillMaxWidth(fraction)
-                            .height(2.dp)
-                            .background(cs.primary),
-                    )
                 }
 
                 // 拖拽/缩放窗体期间屏蔽 WebView 抢手势
@@ -826,26 +1178,17 @@ internal fun BilibiliFloatingPlayer(
                         Modifier
                             .fillMaxSize()
                             .pointerInput(Unit) {
-                                awaitEachGesture {
-                                    awaitFirstDown(requireUnconsumed = false)
-                                }
+                                awaitEachGesture { awaitFirstDown(requireUnconsumed = false) }
                             },
                     )
                 }
 
-                // 截取帧加载指示
                 if (capturingFrame) {
                     Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.35f)),
+                        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
-                            color = Color.White,
-                            strokeWidth = 2.dp,
-                        )
+                        CircularProgressIndicator(modifier = Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp)
                     }
                 }
 
@@ -866,7 +1209,7 @@ internal fun BilibiliFloatingPlayer(
                             snipCrop = NormalizedCropRect.fullFrame()
                             snipConfirmed = true
                         },
-                        onCancel = { exitSnip(resumeVideo = true) },
+                        onCancel = { exitSnip(true) },
                         onInsert = { commitCrop(onInsertScreenshot) },
                         onSaveCard = { commitCrop(onSaveScreenshotCard) },
                         onSendAi = { commitCrop(onSendScreenshotToAi) },
@@ -882,10 +1225,7 @@ internal fun BilibiliFloatingPlayer(
                         currentBounds = { latestBounds },
                         onActiveChange = { isResizing = it },
                         onTotalDelta = { start, dx, dy -> handleResize(start, BilibiliResizeHandle.LEFT, dx, dy) },
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .fillMaxHeight()
-                            .width(8.dp),
+                        modifier = Modifier.align(Alignment.CenterStart).fillMaxHeight().width(8.dp),
                     )
                     EdgeResizeStrip(
                         handle = BilibiliResizeHandle.RIGHT,
@@ -894,10 +1234,7 @@ internal fun BilibiliFloatingPlayer(
                         currentBounds = { latestBounds },
                         onActiveChange = { isResizing = it },
                         onTotalDelta = { start, dx, dy -> handleResize(start, BilibiliResizeHandle.RIGHT, dx, dy) },
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .fillMaxHeight()
-                            .width(8.dp),
+                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(8.dp),
                     )
                 }
             }
@@ -963,6 +1300,176 @@ internal fun BilibiliFloatingPlayer(
     }
 }
 
+@Composable
+private fun PlayerControlSubBar(
+    title: String,
+    compact: Boolean,
+    returnPage: BilibiliNavPage,
+    detail: BilibiliVideoDetail?,
+    currentBvid: String,
+    currentPage: Int,
+    partsOpen: Boolean,
+    onBack: () -> Unit,
+    onPrevPart: () -> Unit,
+    onNextPart: () -> Unit,
+    onToggleParts: () -> Unit,
+    onReload: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val hasMultiParts = (detail?.pages?.size ?: 0) > 1
+    val hasSeason = (detail?.seasonEpisodes?.size ?: 0) > 1
+    val showEpisodeControls = hasMultiParts || hasSeason
+
+    val currentIndex = when {
+        hasMultiParts -> detail!!.pages.indexOfFirst { it.page == currentPage }
+        hasSeason -> detail!!.seasonEpisodes.indexOfFirst { it.bvid == currentBvid }
+        else -> -1
+    }
+    val totalCount = when {
+        hasMultiParts -> detail!!.pages.size
+        hasSeason -> detail!!.seasonEpisodes.size
+        else -> 0
+    }
+    val canPrev = currentIndex > 0
+    val canNext = currentIndex in 0 until (totalCount - 1)
+
+    val subtitle = when {
+        hasMultiParts -> {
+            val part = detail!!.pages.getOrNull(currentIndex)
+            if (part != null) "P${part.page} · ${part.title}" else detail.author
+        }
+        detail != null -> listOfNotNull(
+            detail.author.takeIf { it.isNotBlank() },
+            detail.viewCountText.takeIf { it.isNotBlank() }?.let { "${it}播放" },
+        ).joinToString(" · ")
+        else -> ""
+    }
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(BilibiliSubBarHeight)
+            .background(cs.surface)
+            .padding(horizontal = MilkSpace.xxs)
+            .testTag("bilibili-player-subbar"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(MilkSpace.xxs),
+    ) {
+        BilibiliIconButton(
+            icon = MilkIcons.ArrowLeft,
+            label = if (returnPage == BilibiliNavPage.FAVORITES) "返回收藏" else "返回搜索",
+            active = false,
+            tag = "bilibili-player-back",
+            onClick = onBack,
+        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MilkText.rowTitle,
+                color = cs.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MilkText.caption,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("bilibili-player-subtitle"),
+                )
+            }
+        }
+        if (showEpisodeControls) {
+            if (!compact) {
+                BilibiliIconButton(
+                    icon = MilkIcons.ChevronLeft,
+                    label = "上一集",
+                    active = false,
+                    enabled = canPrev,
+                    tag = "bilibili-prev-part",
+                    onClick = onPrevPart,
+                )
+            }
+            val label = if (hasMultiParts) {
+                "P$currentPage/$totalCount"
+            } else {
+                "合集 ${(currentIndex + 1).coerceAtLeast(1)}/$totalCount"
+            }
+            SmallTextChip(
+                label = label,
+                description = "选集，$label",
+                icon = MilkIcons.ChevronDown,
+                selected = partsOpen,
+                tag = "bilibili-parts-toggle",
+                onClick = onToggleParts,
+            )
+            if (!compact) {
+                BilibiliIconButton(
+                    icon = MilkIcons.ChevronRight,
+                    label = "下一集",
+                    active = false,
+                    enabled = canNext,
+                    tag = "bilibili-next-part",
+                    onClick = onNextPart,
+                )
+            }
+        }
+        BilibiliIconButton(
+            icon = MilkIcons.Refresh,
+            label = "重新加载视频",
+            active = false,
+            tag = "bilibili-reload",
+            onClick = onReload,
+        )
+    }
+}
+
+@Composable
+private fun BilibiliEmptyPlayerView(
+    onGoSearch: () -> Unit,
+    onGoFavorites: () -> Unit,
+    onPastePlay: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(MilkSpace.md),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        BilibiliPageSymbol(MilkIcons.Play)
+        Spacer(Modifier.height(MilkSpace.sm))
+        Text("尚未选择视频", style = MilkText.panelTitle, color = cs.onSurface)
+        Spacer(Modifier.height(MilkSpace.md))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(MilkSpace.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MilkButton(
+                label = "搜索视频",
+                size = MilkButtonSize.SMALL,
+                onClick = onGoSearch,
+                modifier = Modifier.testTag("bilibili-goto-search"),
+            )
+            MilkButton(
+                label = "收藏夹",
+                variant = MilkButtonVariant.SECONDARY,
+                size = MilkButtonSize.SMALL,
+                onClick = onGoFavorites,
+                modifier = Modifier.testTag("bilibili-goto-favorites"),
+            )
+            MilkButton(
+                label = "粘贴链接",
+                variant = MilkButtonVariant.SECONDARY,
+                size = MilkButtonSize.SMALL,
+                onClick = onPastePlay,
+                modifier = Modifier.testTag("bilibili-paste-play"),
+            )
+        }
+    }
+}
+
 /**
  * 基于根坐标（root space）的 1:1 拖拽手势：
  * 在窗体自身平移或缩放导致局部坐标系逐帧变化时，仍以手势起点根坐标与初始矩形计算总位移，
@@ -1010,30 +1517,38 @@ private fun Modifier.rootBoundsDrag(
 }
 
 @Composable
-private fun HeaderIconButton(
+internal fun BilibiliIconButton(
     icon: ImageVector,
     label: String,
     active: Boolean,
     tag: String,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     Box(
         Modifier
-            .size(32.dp)
-            .clip(RoundedCornerShape(MilkRadius.xs))
-            .background(if (active) cs.primary.copy(alpha = 0.14f) else Color.Transparent)
-            .clickable(role = Role.Button, onClick = onClick)
+            .size(48.dp)
+            .clip(RoundedCornerShape(MilkRadius.sm))
+            .alpha(if (enabled) 1f else 0.36f)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .testTag(tag)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (active) cs.primary else cs.onSurfaceVariant,
-            modifier = Modifier.size(16.dp),
-        )
+        Box(
+            Modifier
+                .size(32.dp)
+                .background(if (active) cs.primary.copy(alpha = 0.12f) else Color.Transparent, MaterialTheme.shapes.small),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (active) cs.primary else cs.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 
@@ -1085,138 +1600,49 @@ private fun CornerResizeHandle(
             .semantics { contentDescription = label },
         contentAlignment = if (isRight) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
-        Canvas(
-            Modifier
-                .padding(horizontal = 8.dp)
-                .size(10.dp),
-        ) {
+        Canvas(Modifier.padding(horizontal = 8.dp).size(10.dp)) {
             val stroke = 1.4.dp.toPx()
             if (isRight) {
-                drawLine(
-                    color = gripColor,
-                    start = Offset(size.width * 0.25f, size.height),
-                    end = Offset(size.width, size.height * 0.25f),
-                    strokeWidth = stroke,
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    color = gripColor,
-                    start = Offset(size.width * 0.65f, size.height),
-                    end = Offset(size.width, size.height * 0.65f),
-                    strokeWidth = stroke,
-                    cap = StrokeCap.Round,
-                )
+                drawLine(gripColor, Offset(size.width * 0.25f, size.height), Offset(size.width, size.height * 0.25f), stroke, StrokeCap.Round)
+                drawLine(gripColor, Offset(size.width * 0.65f, size.height), Offset(size.width, size.height * 0.65f), stroke, StrokeCap.Round)
             } else {
-                drawLine(
-                    color = gripColor,
-                    start = Offset(size.width * 0.75f, size.height),
-                    end = Offset(0f, size.height * 0.25f),
-                    strokeWidth = stroke,
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    color = gripColor,
-                    start = Offset(size.width * 0.35f, size.height),
-                    end = Offset(0f, size.height * 0.65f),
-                    strokeWidth = stroke,
-                    cap = StrokeCap.Round,
-                )
+                drawLine(gripColor, Offset(size.width * 0.75f, size.height), Offset(0f, size.height * 0.25f), stroke, StrokeCap.Round)
+                drawLine(gripColor, Offset(size.width * 0.35f, size.height), Offset(0f, size.height * 0.65f), stroke, StrokeCap.Round)
             }
         }
     }
 }
 
-@Composable
-private fun BilibiliLandingView(
-    onBrowseHome: () -> Unit,
-    onPasteAndPlay: () -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(MilkSpace.lg),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(
-            MilkIcons.BilibiliTv,
-            contentDescription = null,
-            tint = cs.onSurfaceVariant.copy(alpha = 0.72f),
-            modifier = Modifier.size(28.dp),
-        )
-        Spacer(Modifier.height(MilkSpace.sm))
-        Text(
-            "Bilibili 视频播放器",
-            style = MilkText.rowTitle,
-            color = cs.onSurface,
-        )
-        Spacer(Modifier.height(MilkSpace.md))
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(MilkSpace.sm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            MilkButton(
-                label = "浏览 B站",
-                size = MilkButtonSize.SMALL,
-                onClick = onBrowseHome,
-                modifier = Modifier.testTag("bilibili-browse-home"),
-            )
-            MilkButton(
-                label = "粘贴链接",
-                variant = MilkButtonVariant.SECONDARY,
-                size = MilkButtonSize.SMALL,
-                onClick = onPasteAndPlay,
-                modifier = Modifier.testTag("bilibili-paste-play"),
-            )
-        }
-    }
-}
-
+/**
+ * 纯净嵌入式视频播放器容器：
+ * 仅允许加载 player.bilibili.com，主动拦截跳往 m.bilibili.com / www.bilibili.com / bilibili:// 的外链，
+ * 杜绝观看过程中误触弹出「下载 App」或逃逸到 B站原生网页。
+ */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun BilibiliWebViewHost(
+private fun BilibiliDesktopWebView(
     url: String,
-    mode: BilibiliPlaybackMode,
-    reloadNonce: Int,
-    loadedKeyRef: Array<Pair<String, BilibiliPlaybackMode>?>,
+    onVideoNavigation: (BilibiliVideoRef) -> Unit,
     onWebViewReady: (WebView) -> Unit,
+    onWebViewReleased: (WebView) -> Unit,
     onProgress: (Int) -> Unit,
-    onCanGoBackChange: (Boolean) -> Unit,
-    onTitleReceived: (String?) -> Unit,
-    onVisitedUrl: (String) -> Unit,
     onError: (String?) -> Unit,
+    onRendererTerminated: () -> Unit,
     onCustomViewShow: (View, WebChromeClient.CustomViewCallback) -> Unit,
     onCustomViewHide: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val latestOnProgress by rememberUpdatedState(onProgress)
-    val latestOnCanGoBack by rememberUpdatedState(onCanGoBackChange)
-    val latestOnTitle by rememberUpdatedState(onTitleReceived)
-    val latestOnVisited by rememberUpdatedState(onVisitedUrl)
+    val latestOnVideoNavigation by rememberUpdatedState(onVideoNavigation)
     val latestOnError by rememberUpdatedState(onError)
+    val latestOnRendererTerminated by rememberUpdatedState(onRendererTerminated)
     val latestOnCustomShow by rememberUpdatedState(onCustomViewShow)
     val latestOnCustomHide by rememberUpdatedState(onCustomViewHide)
+    val loadedUrlRef = remember { arrayOfNulls<String>(1) }
 
-    fun loadTarget(view: WebView, targetUrl: String, targetMode: BilibiliPlaybackMode) {
-        val isEmbed = targetMode == BilibiliPlaybackMode.EMBED || BilibiliUrlParser.isEmbedPlayerUrl(targetUrl)
-        val ua = if (isEmbed) {
-            BilibiliUrlParser.DESKTOP_USER_AGENT
-        } else {
-            BilibiliUrlParser.MOBILE_USER_AGENT
-        }
-        view.settings.apply {
-            if (userAgentString != ua) userAgentString = ua
-            // player.bilibili.com 无 <meta viewport>，开 wideViewPort 会让 height:100% 塌缩为 0px
-            useWideViewPort = !isEmbed
-            loadWithOverviewMode = !isEmbed
-        }
-        if (isEmbed) {
-            view.loadUrl(targetUrl, mapOf("Referer" to BilibiliUrlParser.REFERER_URL))
-        } else {
-            view.loadUrl(targetUrl)
-        }
-        loadedKeyRef[0] = targetUrl to targetMode
+    fun loadTarget(view: WebView, targetUrl: String) {
+        loadedUrlRef[0] = targetUrl
+        view.loadUrl(targetUrl)
     }
 
     AndroidView(
@@ -1233,6 +1659,10 @@ private fun BilibiliWebViewHost(
                     domStorageEnabled = true
                     mediaPlaybackRequiresUserGesture = false
                     mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    val chromeVersion = Regex("Chrome/[0-9.]+")
+                    val engine = chromeVersion.find(userAgentString)?.value
+                    userAgentString = engine?.let { chromeVersion.replace(BilibiliUrlParser.DESKTOP_USER_AGENT, it) }
+                        ?: BilibiliUrlParser.DESKTOP_USER_AGENT
                     useWideViewPort = false
                     loadWithOverviewMode = false
                     setSupportZoom(false)
@@ -1254,32 +1684,33 @@ private fun BilibiliWebViewHost(
                         request: WebResourceRequest,
                     ): Boolean {
                         val nextUrl = request.url?.toString()
-                        // 拦截 bilibili://、intent:// 等外部唤起，只允许常规 HTTP(S) 在内嵌页打开
-                        return !BilibiliUrlParser.isAllowedNavigationUrl(nextUrl)
+                        return if (request.isForMainFrame) {
+                            BilibiliUrlParser.desktopVideoRef(nextUrl) == null
+                        } else {
+                            !BilibiliUrlParser.isAllowedNavigationUrl(nextUrl)
+                        }
                     }
 
-                    override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-                        super.doUpdateVisitedHistory(view, url, isReload)
-                        latestOnCanGoBack(view.canGoBack())
-                        if (!url.isNullOrBlank()) latestOnVisited(url)
+                    override fun onPageCommitVisible(view: WebView, url: String?) {
+                        applyDesktopLayout(view, url)
                     }
 
                     override fun onPageFinished(view: WebView, url: String?) {
-                        super.onPageFinished(view, url)
-                        latestOnCanGoBack(view.canGoBack())
-                        if (!url.isNullOrBlank()) {
-                            latestOnVisited(url)
-                            if (BilibiliUrlParser.isEmbedPlayerUrl(url)) {
-                                view.evaluateJavascript(EMBED_VIEWPORT_FIX_JS, null)
-                                view.postDelayed({
-                                    view.evaluateJavascript(EMBED_TITLE_EXTRACT_JS) { raw ->
-                                        val extracted = runCatching {
-                                            org.json.JSONTokener(raw ?: "").nextValue() as? String
-                                        }.getOrNull()?.trim().orEmpty()
-                                        if (extracted.isNotEmpty()) latestOnTitle(extracted)
-                                    }
-                                }, 900L)
-                            }
+                        applyDesktopLayout(view, url)
+                    }
+
+                    override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                        val actual = BilibiliUrlParser.desktopVideoRef(url) ?: return
+                        val expected = BilibiliUrlParser.desktopVideoRef(loadedUrlRef[0])
+                        if (expected == null || actual.displayId != expected.displayId || actual.page != expected.page) {
+                            loadedUrlRef[0] = BilibiliUrlParser.desktopVideoUrl(actual)
+                            latestOnVideoNavigation(actual)
+                        }
+                    }
+
+                    private fun applyDesktopLayout(view: WebView, url: String?) {
+                        if (BilibiliUrlParser.desktopVideoRef(url) != null) {
+                            view.evaluateJavascript(DESKTOP_PLAYER_LAYOUT_JS, null)
                         }
                     }
 
@@ -1289,7 +1720,17 @@ private fun BilibiliWebViewHost(
                         error: WebResourceError,
                     ) {
                         if (request.isForMainFrame) {
-                            latestOnError("页面加载失败，请检查网络连接")
+                            latestOnError("视频加载失败，请检查网络连接")
+                        }
+                    }
+
+                    override fun onReceivedHttpError(
+                        view: WebView,
+                        request: WebResourceRequest,
+                        errorResponse: WebResourceResponse,
+                    ) {
+                        if (request.isForMainFrame) {
+                            latestOnError("B 站暂时无法加载此视频（${errorResponse.statusCode}）")
                         }
                     }
 
@@ -1297,7 +1738,7 @@ private fun BilibiliWebViewHost(
                         view: WebView,
                         detail: RenderProcessGoneDetail,
                     ): Boolean {
-                        latestOnError("播放器渲染进程异常，请重新加载")
+                        latestOnRendererTerminated()
                         return true
                     }
                 }
@@ -1309,14 +1750,8 @@ private fun BilibiliWebViewHost(
                         latestOnProgress(newProgress)
                     }
 
-                    override fun onReceivedTitle(view: WebView, title: String?) {
-                        latestOnTitle(title)
-                    }
-
                     override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                        if (view != null && callback != null) {
-                            latestOnCustomShow(view, callback)
-                        }
+                        if (view != null && callback != null) latestOnCustomShow(view, callback)
                     }
 
                     override fun onHideCustomView() {
@@ -1324,35 +1759,31 @@ private fun BilibiliWebViewHost(
                     }
                 }
                 onWebViewReady(this)
-                loadTarget(this, url, mode)
+                loadTarget(this, url)
             }
         },
         update = { view ->
-            onWebViewReady(view)
-            val desired = url to mode
-            if (loadedKeyRef[0] != desired) {
-                loadTarget(view, url, mode)
+            if (loadedUrlRef[0] != url) {
+                loadTarget(view, url)
             }
-            @Suppress("UNUSED_EXPRESSION")
-            reloadNonce
         },
         onRelease = { view ->
-            loadedKeyRef[0] = null
+            onWebViewReleased(view)
             runCatching {
                 view.evaluateJavascript(BilibiliCapture.PAUSE_ALL_MEDIA_JS, null)
                 view.onPause()
                 view.stopLoading()
                 view.loadUrl("about:blank")
                 view.removeAllViews()
-                view.destroy()
             }
+            view.destroy()
         },
     )
 }
 
 /**
  * 播放器内框选截图遮罩：
- * 展示冻结视频帧，支持拖出选框、拖四角精调、拖框内平移，以及一键整帧/插入笔记/存卡片/问 AI。
+ * 按原始宽高比居中展示冻结视频帧，支持拖出选框、拖四角精调、拖框内平移，以及一键整帧/插入笔记/存卡片/问 AI。
  */
 @Composable
 private fun BilibiliSnipOverlay(
@@ -1436,7 +1867,6 @@ private fun BilibiliSnipOverlay(
                                     return@awaitEachGesture
                                 }
                                 else -> {
-                                    // 在选区外拖动直接重画新选框，更符合直觉
                                     val start = down.position
                                     var currentRect: NormalizedCropRect? = null
                                     val ok = drag(down.id) { change ->
@@ -1460,7 +1890,6 @@ private fun BilibiliSnipOverlay(
                             }
                         }
 
-                        // 初始拖框阶段
                         val start = down.position
                         var currentRect: NormalizedCropRect? = NormalizedCropRect.fromDrag(
                             start.x, start.y, start.x, start.y, vw, vh,
@@ -1523,7 +1952,6 @@ private fun BilibiliSnipOverlay(
             }
         }
 
-        // 右上角始终可点「取消」
         Box(
             Modifier
                 .align(Alignment.TopEnd)
@@ -1540,7 +1968,6 @@ private fun BilibiliSnipOverlay(
             Text("取消", style = MilkText.caption, color = OverlayText)
         }
 
-        // 左上角显示裁剪后的真实像素尺寸
         if (crop != null && crop.width > 0f && crop.height > 0f) {
             val pxRect = crop.toPixelRect(frame.width, frame.height)
             Text(
@@ -1580,12 +2007,7 @@ private fun BilibiliSnipOverlay(
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                SnipPillButton(
-                    label = "截取整帧",
-                    tag = "bilibili-snip-full",
-                    enabled = !busy,
-                    onClick = onFullFrame,
-                )
+                SnipPillButton(label = "截取整帧", tag = "bilibili-snip-full", enabled = !busy, onClick = onFullFrame)
             }
         } else {
             Row(
@@ -1601,30 +2023,10 @@ private fun BilibiliSnipOverlay(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SnipPillButton(
-                    label = "重选",
-                    tag = "bilibili-snip-reset",
-                    enabled = !busy,
-                    onClick = onReset,
-                )
-                SnipPillButton(
-                    label = "整帧",
-                    tag = "bilibili-snip-full",
-                    enabled = !busy,
-                    onClick = onFullFrame,
-                )
-                SnipPillButton(
-                    label = "存卡片",
-                    tag = "bilibili-snip-card",
-                    enabled = !busy,
-                    onClick = onSaveCard,
-                )
-                SnipPillButton(
-                    label = "问 AI",
-                    tag = "bilibili-snip-ai",
-                    enabled = !busy,
-                    onClick = onSendAi,
-                )
+                SnipPillButton(label = "重选", tag = "bilibili-snip-reset", enabled = !busy, onClick = onReset)
+                SnipPillButton(label = "整帧", tag = "bilibili-snip-full", enabled = !busy, onClick = onFullFrame)
+                SnipPillButton(label = "存卡片", tag = "bilibili-snip-card", enabled = !busy, onClick = onSaveCard)
+                SnipPillButton(label = "问 AI", tag = "bilibili-snip-ai", enabled = !busy, onClick = onSendAi)
                 Box(
                     Modifier
                         .clip(PillShape)
@@ -1636,7 +2038,7 @@ private fun BilibiliSnipOverlay(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        if (busy) "插入中…" else "插入笔记",
+                        if (busy) "处理中…" else "插入笔记",
                         style = MilkText.caption.copy(fontWeight = FontWeight.Medium),
                         color = Color.White,
                     )
