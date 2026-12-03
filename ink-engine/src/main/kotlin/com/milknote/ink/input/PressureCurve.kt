@@ -61,8 +61,6 @@ object PressureCurve {
  * 「压感是数据,笔宽是样式」——存储始终用原始 pressure。
  */
 class DisplayWidthFilter(private var last: Float = Float.NaN) {
-    internal fun fork() = DisplayWidthFilter(last)
-
     fun next(rawWidth: Float, dtMs: Float): Float {
         if (last.isNaN()) { last = rawWidth; return rawWidth }
         val a = PressureCurve.emaAlpha(dtMs.coerceIn(0.1f, 50f))

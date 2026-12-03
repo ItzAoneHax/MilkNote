@@ -18,6 +18,7 @@ import com.milknote.ink.model.PageInkState
 import com.milknote.ink.model.Stroke
 import com.milknote.ink.model.StrokeGeom
 import com.milknote.ink.model.ToolConfig
+import com.milknote.ink.model.isPen
 import com.milknote.ink.model.isShape
 import com.milknote.ink.model.nextZIndex
 import com.milknote.ink.model.orderedElements
@@ -94,6 +95,8 @@ class InkController {
     private var activeStartedAtMillis = 0L
     /** 本笔工具覆盖(倒置笔 TOOL_TYPE_ERASER → 橡皮;副键按住书写 = 临时橡皮) */
     private var activeToolOverride: com.milknote.ink.model.ToolConfig? = null
+    internal var contactTaper = false
+        private set
     internal val confirmedPoints: List<InkPoint>? get() = activePoints
     internal val activeTool: com.milknote.ink.model.ToolConfig
         get() = activeToolOverride ?: tool
@@ -799,7 +802,6 @@ class InkController {
     fun activeSnapshot(): Stroke? {
         val pts = activePoints ?: return null
         if (pts.isEmpty()) return null
-        val display = pts + predictedTail
         val t = activeTool
         return Stroke(
             id = "active",
@@ -807,8 +809,9 @@ class InkController {
             color = t.color,
             baseWidthMm = t.baseWidthMm,
             pressureGamma = t.pressureGamma,
-            points = display,
+            points = if (t.tool.isPen) pts.toList() else pts + predictedTail,
             createdAt = activeStartedAtMillis,
+            contactTaper = contactTaper,
         )
     }
 
@@ -816,9 +819,10 @@ class InkController {
         beginStroke(first, toolOverride, null)
     }
 
-    internal fun beginStroke(first: InkPoint, toolOverride: ToolConfig?, hitTester: EraserHitTester?) {
+    internal fun beginStroke(first: InkPoint, toolOverride: ToolConfig?, hitTester: EraserHitTester?, stylus: Boolean = false) {
         if (activePoints != null) endStroke()
         activeToolOverride = toolOverride ?: tool
+        contactTaper = stylus && activeTool.tool.isPen
         activeStartedAtMillis = System.currentTimeMillis()
         activePoints = mutableListOf(first)
         predictedTail = emptyList()
@@ -852,9 +856,7 @@ class InkController {
         notifyInvalidate()
     }
 
-    fun endStroke(): Stroke? = endStroke(0f)
-
-    internal fun endStroke(endTaper: Float): Stroke? {
+    fun endStroke(): Stroke? {
         val pts = activePoints ?: return null
         val t = activeTool
         val startedAt = activeStartedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
@@ -871,8 +873,9 @@ class InkController {
             points = pts.toList(),
             zIndex = page.nextZIndex(),
             createdAt = startedAt,
-            endTaper = endTaper,
+            contactTaper = contactTaper,
         )
+        contactTaper = false
         when (t.tool) {
             InkTool.LASER -> notifyInvalidate() // 仅活动轨迹；不进入 InkOp、文件或撤销栈
             InkTool.ERASER -> {
@@ -894,6 +897,7 @@ class InkController {
     }
 
     fun cancelStroke() {
+        contactTaper = false
         activeToolOverride = null
         activePoints = null
         activeStartedAtMillis = 0L
@@ -1316,6 +1320,7 @@ class InkController {
         page.images.clear()
         page.media.clear()
         activePoints = null
+        contactTaper = false
         activeStartedAtMillis = 0L
         activeToolOverride = null
         predictedTail = emptyList()
@@ -1365,6 +1370,7 @@ class InkController {
      */
     fun loadDrawing(drawing: PageInkState) {
         activePoints = null
+        contactTaper = false
         activeStartedAtMillis = 0L
         activeToolOverride = null
         predictedTail = emptyList()

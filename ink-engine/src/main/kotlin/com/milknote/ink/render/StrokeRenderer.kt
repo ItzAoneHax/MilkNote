@@ -2,12 +2,11 @@ package com.milknote.ink.render
 
 import android.graphics.Path
 import android.graphics.RectF
-import com.milknote.ink.input.DisplayWidthFilter
-import com.milknote.ink.input.PressureCurve
 import com.milknote.ink.model.InkPoint
 import com.milknote.ink.model.InkTool
 import com.milknote.ink.model.PressureGamma
 import com.milknote.ink.model.Stroke
+import com.milknote.ink.model.isPen
 import com.milknote.ink.model.isShape
 import kotlin.math.hypot
 
@@ -35,25 +34,19 @@ object StrokeRenderer {
             java.util.Arrays.fill(out, stroke.baseWidthMm * mmToPx / 2f)
             return out
         }
-        val filter = DisplayWidthFilter()
+        val widths = StrokeWidth(stroke.tool, stroke.baseWidthMm, mmToPx, gamma, stroke.contactTaper)
         val taper = PenTaper.forStroke(stroke, stroke.baseWidthMm * mmToPx)
-        var lastT = pts[0].timeMs
         for (i in pts.indices) {
-            val p = pts[i]
-            val ratio = PressureCurve.widthRatio(stroke.tool, p.pressure, gamma)
-            val wPx = stroke.baseWidthMm * ratio * mmToPx
-            val dt = (p.timeMs - lastT).toFloat().coerceIn(0.1f, 50f)
-            lastT = p.timeMs
-            out[i] = filter.next(wPx, dt) / 2f * (taper?.scaleAt(i) ?: 1f)
+            out[i] = widths.radius(pts[i]) * (taper?.scaleAt(i) ?: 1f)
         }
         return out
     }
 
     /** 构建填充路径。空/单点退化为圆点;形状工具走 [buildShapePath]。 */
     fun buildPath(stroke: Stroke, mmToPx: Float, gamma: PressureGamma = stroke.pressureGamma): Path {
-        if (stroke.tool == InkTool.PEN || stroke.tool == InkTool.BALL) {
+        if (stroke.tool.isPen) {
             val baseWidth = stroke.baseWidthMm * mmToPx
-            val trace = PenTrace(stroke.tool, baseWidth, gamma)
+            val trace = PenTrace(stroke.tool, stroke.baseWidthMm, mmToPx, gamma, stroke.contactTaper)
             val taper = PenTaper.forStroke(stroke, baseWidth)
             return Path().also { path ->
                 stroke.points.forEachIndexed { index, point ->

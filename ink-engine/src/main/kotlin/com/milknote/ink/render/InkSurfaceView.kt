@@ -29,6 +29,7 @@ import com.milknote.ink.input.SelectionHandle
 import com.milknote.ink.model.ElementGeom
 import com.milknote.ink.model.InkPoint
 import com.milknote.ink.model.InkTool
+import com.milknote.ink.model.isPen
 import com.milknote.ink.model.PageElement
 import com.milknote.ink.model.Stroke
 import com.milknote.ink.model.StrokeGeom
@@ -383,18 +384,17 @@ class InkSurfaceView @JvmOverloads constructor(
         fbr?.renderFrontBufferedLayer(FrontSegment(path, frontColor, zoom, panX, panY, pageWidthPx, pageHeightPx))
     }
 
-    private fun beginFrontStroke(batch: List<InkPoint>, tool: ToolConfig) {
+    private fun beginFrontStroke(batch: List<InkPoint>, c: InkController) {
         if (fbr == null) return
         flushPendingCommit()
         // Incremental compositing is exact for opaque ink. Translucent ink and shapes
         // use the replaceable Canvas preview so overlapping batches never darken.
+        val tool = c.activeTool
         frontColor = displayColor(tool.color).toInt()
-        if (!tool.isPen || android.graphics.Color.alpha(frontColor) != 255) return
-        frontTrace = PenTrace(tool.tool, tool.baseWidthMm * mmToPx, tool.pressureGamma)
+        if (!tool.tool.isPen || android.graphics.Color.alpha(frontColor) != 255) return
+        frontTrace = PenTrace(tool.tool, tool.baseWidthMm, mmToPx, tool.pressureGamma, c.contactTaper)
         pushFrontBatch(batch)
     }
-
-    private val ToolConfig.isPen: Boolean get() = tool == InkTool.PEN || tool == InkTool.BALL
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -603,7 +603,8 @@ class InkSurfaceView @JvmOverloads constructor(
                     }
                     c?.drawing == true && inkIndex >= 0 -> {
                         val batch = writingPoints(event, inkIndex)
-                        val tail = if (fingerDrawing || event.pointerCount > 1 || frontTrace != null || c.activeTool.tool == InkTool.ERASER) {
+                        val tool = c.activeTool.tool
+                        val tail = if (fingerDrawing || event.pointerCount > 1 || tool.isPen || tool == InkTool.ERASER) {
                             emptyList()
                         } else {
                             predictTail(event)
@@ -793,9 +794,9 @@ class InkSurfaceView @JvmOverloads constructor(
         }
         val batch = if (fixed) raw.map { fixedPressure(toPage(it)) } else raw.map(::toPage)
         val erasing = (override ?: c.tool).tool == InkTool.ERASER
-        c.beginStroke(batch.first(), override, if (erasing) RenderedEraserHitTester(mmToPx) else null)
+        c.beginStroke(batch.first(), override, if (erasing) RenderedEraserHitTester(mmToPx) else null, stylus = !fixed)
         if (batch.size > 1) c.extendStroke(batch.subList(1, batch.size))
-        beginFrontStroke(batch, c.activeTool)
+        beginFrontStroke(batch, c)
         postInvalidateOnAnimation()
     }
 
@@ -806,15 +807,12 @@ class InkSurfaceView @JvmOverloads constructor(
         }
         val batch = writingPoints(event, index)
         val confirmed = c.confirmedPoints ?: return
-        val lift = if (!fingerDrawing && c.activeTool.isPen) {
-            StylusLift.resolve(confirmed, batch.subList(0, batch.lastIndex), batch.last())
-        } else null
-        val accepted = if (lift?.keepRelease == false) batch.subList(0, batch.lastIndex) else batch
-        val taper = lift?.taper ?: 0f
-        // The committed outline may refine the already visible cap. Present the new tail there.
-        if (taper == 0f && accepted.isNotEmpty()) pushFrontBatch(accepted)
+        val history = batch.subList(0, batch.lastIndex)
+        val keepRelease = !c.contactTaper || StylusLift.keepRelease(confirmed, history, batch.last())
+        val accepted = if (keepRelease) batch else history
+        if (accepted.isNotEmpty()) pushFrontBatch(accepted)
         c.extendStroke(accepted)
-        c.endStroke(taper)
+        c.endStroke()
         inkPointerId = MotionEvent.INVALID_POINTER_ID
         fingerDrawing = false
         if (frontTrace != null) {
@@ -1079,11 +1077,9 @@ class InkSurfaceView @JvmOverloads constructor(
     private var liveCount = 0
     private var liveTrace: PenTrace? = null
     private val livePath = Path()
-    private val predictionPath = Path()
-
     private fun drawActiveInk(canvas: Canvas, c: InkController) {
         val points = c.confirmedPoints
-        if (points == null || !c.activeTool.isPen) {
+        if (points == null || !c.activeTool.tool.isPen) {
             livePoints = null
             liveTrace = null
             livePath.rewind()
@@ -1097,25 +1093,11 @@ class InkSurfaceView @JvmOverloads constructor(
             livePoints = points
             liveCount = 0
             livePath.rewind()
-            liveTrace = PenTrace(tool.tool, tool.baseWidthMm * mmToPx, tool.pressureGamma)
+            liveTrace = PenTrace(tool.tool, tool.baseWidthMm, mmToPx, tool.pressureGamma, c.contactTaper)
         }
         val trace = checkNotNull(liveTrace)
         while (liveCount < points.size) trace.append(livePath, points[liveCount++])
-        val paint = paintFor(tool.color, tool.tool)
-        if (c.predictedTail.isEmpty()) {
-            canvas.drawPath(livePath, paint)
-        } else {
-            // Keep prediction out of the confirmed outline and its pressure filter.
-            predictionPath.rewind()
-            val prediction = trace.fork()
-            c.predictedTail.forEach { prediction.append(predictionPath, it) }
-            if (paint.alpha == 255) {
-                canvas.drawPath(livePath, paint)
-            } else {
-                predictionPath.addPath(livePath)
-            }
-            canvas.drawPath(predictionPath, paint)
-        }
+        canvas.drawPath(livePath, paintFor(tool.color, tool.tool))
     }
 
     /** 选中元素统一应用组变换；控制柄在相同坐标系绘制，半径按视口和缩放补偿。 */

@@ -37,6 +37,8 @@ val InkTool.isShape: Boolean
         InkTool.ARROW, InkTool.TRIANGLE, InkTool.STAR, InkTool.POLYGON,
     )
 
+internal val InkTool.isPen: Boolean get() = this == InkTool.PEN || this == InkTool.BALL
+
 /** 单采样点。压感为归一化原始值 [0,1](压感是数据,笔宽是样式 —— PEN-ADAPTATION §3.3) */
 data class InkPoint(
     val x: Float,
@@ -58,6 +60,7 @@ data class Stroke(
     val createdAt: Long = 0L, // 生成 Unix 毫秒;0 = 旧笔记缺省,不伪造
     val pressureGamma: PressureGamma = PressureGamma.STANDARD,
     val endTaper: Float = 0f, // 收笔渐细强度 [0,1]，0 兼容旧笔迹
+    val contactTaper: Boolean = false, // 由已确认的压感采样逐点塑形
 )
 
 /**

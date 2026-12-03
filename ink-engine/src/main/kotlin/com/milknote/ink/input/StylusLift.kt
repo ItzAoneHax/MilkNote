@@ -8,16 +8,12 @@ import kotlin.math.hypot
 internal object StylusLift {
     private const val RECENT_MS = 32L
     private const val JITTER = StrokeGeom.MM_TO_PX * 0.08f
-    private const val FULL_TAPER_SPEED = StrokeGeom.MM_TO_PX * 0.16f // page px/ms
-
-    data class Result(val keepRelease: Boolean, val taper: Float)
-
-    fun resolve(confirmed: List<InkPoint>, history: List<InkPoint>, release: InkPoint): Result {
+    fun keepRelease(confirmed: List<InkPoint>, history: List<InkPoint>, release: InkPoint): Boolean {
         val count = confirmed.size + history.size
         fun sample(index: Int) = if (index < confirmed.size) confirmed[index] else history[index - confirmed.size]
         val last = sample(count - 1)
         val elapsed = release.timeMs - last.timeMs
-        if (elapsed !in 0L..RECENT_MS) return Result(false, 0f)
+        if (elapsed !in 0L..RECENT_MS) return false
 
         var previous: InkPoint? = null
         var travel = 0f
@@ -33,20 +29,17 @@ internal object StylusLift {
         val dx = release.x - last.x
         val dy = release.y - last.y
         val distance = hypot(dx, dy)
-        val lifting = release.pressure <= PressureCurve.DEAD_ZONE
+        val liftPressure = (last.pressure * 0.5f).coerceIn(PressureCurve.DEAD_ZONE, 0.06f)
+        val lifting = release.pressure <= liftPressure
         val speed = if (previous == null) 0f else travel / (last.timeMs - previous.timeMs).coerceAtLeast(1L)
-        val reverses = previous != null && dx * (last.x - previous.x) + dy * (last.y - previous.y) < 0f
         val allowance = StrokeGeom.MM_TO_PX * if (lifting) 1.4f else 3.5f
-        // Zero pressure is common on UP. Use the last movement to reject rebound and large jumps.
+        // An almost unloaded release can move off-axis as the tip leaves the surface.
+        if (lifting && previous != null) {
+            val along = dx * (last.x - previous.x) + dy * (last.y - previous.y)
+            if (along < distance * travel * 0.5f) return false
+        }
         val maxDistance = (allowance + speed * elapsed * 1.6f).coerceAtMost(StrokeGeom.MM_TO_PX * 12f)
         val minDistance = if (previous == null && lifting) StrokeGeom.MM_TO_PX * 0.25f else JITTER
-        val keep = distance > minDistance && distance <= maxDistance && !(lifting && reverses)
-
-        val motionSpeed = if (keep) maxOf(speed, distance / elapsed.coerceAtLeast(1L)) else speed
-        val unloading = ((maxOf(last.pressure, previous?.pressure ?: 0f) - release.pressure) * 2f)
-            .coerceIn(0f, 1f)
-        val movement = (motionSpeed / FULL_TAPER_SPEED).coerceIn(0f, 1f)
-        val taper = movement * (if (lifting) 1f else 0.35f + 0.65f * unloading) * (1f - elapsed.toFloat() / RECENT_MS)
-        return Result(keep, taper)
+        return distance > minDistance && distance <= maxDistance
     }
 }

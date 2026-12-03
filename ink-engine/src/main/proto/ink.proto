@@ -27,6 +27,7 @@ message Stroke {
   string pressure_gamma = 8; // Empty for standard and legacy strokes.
   optional int64 created_at = 7; // 生成 Unix 毫秒;缺省 = 旧数据,不伪造
   float end_taper = 9; // Release taper strength [0,1]; absent keeps the original round end.
+  bool contact_taper = 10; // Shape the stroke as confirmed pressure drops during movement.
 }
 
 // 追加流里的一条记录:普通笔迹 or 删除墓碑(指向被删 stroke id)

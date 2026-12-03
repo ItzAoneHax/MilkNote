@@ -292,6 +292,37 @@ class WriterInputInterruptionTest {
     }
 
     @Test
+    fun measuredPenTailIsTheSameBeforeAndAfterReleaseAtTheSamePosition() = withSurface { surface, controller ->
+        val start = SystemClock.uptimeMillis()
+        controller.tool = ToolConfig(tool = InkTool.PEN, baseWidthMm = 1.4f)
+        surface.paperStyle = "blank"
+        fun frame() = Bitmap.createBitmap(surface.width, surface.height, Bitmap.Config.ARGB_8888).also {
+            surface.draw(Canvas(it))
+        }
+        fun send(action: Int, x: Float, pressure: Float, offset: Long) {
+            val (vx, vy) = surface.pageToView(x, 200f)
+            surface.send(action, vx, vy, MotionEvent.TOOL_TYPE_STYLUS, pressure, start + offset)
+        }
+        send(MotionEvent.ACTION_DOWN, 100f, 0.6f, 0)
+        send(MotionEvent.ACTION_MOVE, 130f, 0.6f, 8)
+        send(MotionEvent.ACTION_MOVE, 160f, 0.15f, 16)
+        val measured = frame()
+        controller.predict(listOf(InkPoint(175f, 217f, 0.15f, 0f, 0f, start + 25)))
+        val preview = frame()
+        send(MotionEvent.ACTION_UP, 160f, 0f, 20)
+        val saved = frame()
+        try {
+            assertTrue("An unconfirmed turn must not appear in pen ink", measured.sameAs(preview))
+            assertTrue("Releasing without a new position must preserve the visible outline", preview.sameAs(saved))
+            assertEquals(3, controller.page.strokes.single().points.size)
+        } finally {
+            measured.recycle()
+            preview.recycle()
+            saved.recycle()
+        }
+    }
+
+    @Test
     fun quickPenLiftNarrowsTheVisibleTailAndKeepsTheMeasuredEnd() = withSurface { surface, controller ->
         val start = SystemClock.uptimeMillis()
         controller.tool = ToolConfig(tool = InkTool.PEN, baseWidthMm = 1.4f)
@@ -301,7 +332,7 @@ class WriterInputInterruptionTest {
         }
         send(MotionEvent.ACTION_DOWN, 100f, 0.6f, 0)
         send(MotionEvent.ACTION_MOVE, 130f, 0.6f, 8)
-        send(MotionEvent.ACTION_MOVE, 160f, 0.6f, 16)
+        send(MotionEvent.ACTION_MOVE, 160f, 0.15f, 16)
         send(MotionEvent.ACTION_UP, 160f, 0f, 20)
 
         val image = surface.snapshotBitmap(1800, withPaper = false)
@@ -327,7 +358,7 @@ class WriterInputInterruptionTest {
         send(MotionEvent.ACTION_UP, 129f, 203f, 0f, 12)
         send(MotionEvent.ACTION_DOWN, 140f, 205f, 0.5f, 16)
         send(MotionEvent.ACTION_MOVE, 160f, 205f, 0.45f, 24)
-        send(MotionEvent.ACTION_UP, 145f, 220f, 0f, 28)
+        send(MotionEvent.ACTION_UP, 163f, 220f, 0.04f, 28)
 
         val (first, second) = controller.page.strokes
         assertEquals(2, controller.page.strokes.size)

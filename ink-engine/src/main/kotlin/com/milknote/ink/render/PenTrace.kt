@@ -1,38 +1,29 @@
 package com.milknote.ink.render
 
 import android.graphics.Path
-import com.milknote.ink.input.DisplayWidthFilter
-import com.milknote.ink.input.PressureCurve
 import com.milknote.ink.model.InkPoint
 import com.milknote.ink.model.InkTool
 import com.milknote.ink.model.PressureGamma
 import kotlin.math.hypot
 
-/** Append-only pen outline in page coordinates. A prediction forks just the last sample's state. */
+/** Append-only pen outline in page coordinates. */
 internal class PenTrace(
-    private val tool: InkTool,
-    private val baseWidth: Float,
-    private val gamma: PressureGamma,
-    private val filter: DisplayWidthFilter = DisplayWidthFilter(),
+    tool: InkTool,
+    baseWidthMm: Float,
+    mmToPx: Float,
+    gamma: PressureGamma,
+    contactTaper: Boolean,
 ) {
+    private val widths = StrokeWidth(tool, baseWidthMm, mmToPx, gamma, contactTaper)
     private var previous: InkPoint? = null
     private var unscaledRadius = 0f
     private var radius = 0f
     private var tangentX = 0f
     private var tangentY = 0f
 
-    fun fork() = PenTrace(tool, baseWidth, gamma, filter.fork()).also {
-        it.previous = previous
-        it.unscaledRadius = unscaledRadius
-        it.radius = radius
-        it.tangentX = tangentX
-        it.tangentY = tangentY
-    }
-
     fun append(path: Path, point: InkPoint, radiusScale: Float = 1f, taperStart: Float = 0f) {
         val last = previous
-        val width = baseWidth * PressureCurve.widthRatio(tool, point.pressure, gamma)
-        val nextUnscaled = filter.next(width, (point.timeMs - (last?.timeMs ?: point.timeMs)).toFloat()) / 2f
+        val nextUnscaled = widths.radius(point)
         val nextRadius = nextUnscaled * radiusScale
         // Matching winding keeps overlaps filled, including stationary taps and 180° turns.
         path.addCircle(point.x, point.y, nextRadius, Path.Direction.CCW)
