@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.view.View
+import android.webkit.WebView
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.height
@@ -13,8 +15,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -28,11 +32,13 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
+import androidx.core.view.allViews
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.milknote.app.ui.cards.CardsViewModel
 import com.milknote.app.ui.theme.MilkTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -230,6 +236,56 @@ class BilibiliFloatingPlayerTest {
         rule.onNodeWithTag("bilibili-floating-player").assertIsDisplayed()
         rule.onNodeWithTag("writer-bilibili").performClick()
         rule.onNodeWithTag("bilibili-floating-player").assertDoesNotExist()
+    }
+
+    @Test
+    fun writerScreen_reopeningTheFloatingPlayerReusesItsWebView() {
+        val vm = WriterViewModel()
+        val cardsVm = CardsViewModel()
+        vm.updateBilibiliState {
+            it.copy(
+                activePage = BilibiliNavPage.PLAYER,
+                loadedUrl = "https://www.bilibili.com/video/BV1Eb411u7Fw/?p=2",
+            )
+        }
+        lateinit var hostView: View
+        rule.setContent {
+            hostView = LocalView.current
+            MilkTheme {
+                Box(Modifier.width(1100.dp).height(700.dp)) {
+                    WriterScreen(
+                        vm = vm,
+                        cardsVm = cardsVm,
+                        dark = false,
+                        onBack = {},
+                        onOpenDiagnostics = {},
+                    )
+                }
+            }
+        }
+
+        val toggle = rule.onNodeWithTag("writer-bilibili")
+        val player = rule.onNodeWithTag("bilibili-floating-player")
+        fun currentWebView(): WebView = rule.runOnIdle {
+            hostView.allViews.filterIsInstance<WebView>().single { it.isShown }
+        }
+
+        toggle.performClick()
+        player.assertIsDisplayed()
+        val original = currentWebView()
+
+        rule.onNodeWithTag("bilibili-close").performClick()
+        player.assertIsNotDisplayed()
+        rule.runOnIdle { assertTrue(!original.isShown) }
+        toggle.performClick()
+        player.assertIsDisplayed()
+        assertSame(original, currentWebView())
+
+        toggle.performClick()
+        player.assertIsNotDisplayed()
+        toggle.performClick()
+        player.assertIsDisplayed()
+        assertSame(original, currentWebView())
     }
 
     @Test

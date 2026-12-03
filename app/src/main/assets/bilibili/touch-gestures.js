@@ -209,6 +209,7 @@
     }
     window.addEventListener("blur", cancel);
     window.addEventListener("pagehide", cancel);
+    window.addEventListener("milknote-player-hidden", cancel);
     document.addEventListener("visibilitychange", () => {
         if (document.hidden) cancel();
     });

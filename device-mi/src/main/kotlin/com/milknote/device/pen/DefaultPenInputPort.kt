@@ -171,7 +171,7 @@ class DefaultPenInputPort(
         }
         if (primary && !dedupe("PRIMARY", pressed)) gesture.onKey(PenGestureDetector.Btn.PRIMARY, pressed)
         if (secondary && !dedupe("SECONDARY", pressed)) gesture.onKey(PenGestureDetector.Btn.SECONDARY, pressed)
-        return false // 不吞:悬停流继续给视图画光标
+        return false // 保留事件的后续视图分发
     }
 
     override fun onDispatchKeyEvent(event: KeyEvent): Boolean {

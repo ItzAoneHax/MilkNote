@@ -159,11 +159,6 @@ class InkSurfaceView @JvmOverloads constructor(
     private var committed: Picture = Picture()
     private var committedKey: Long = Long.MIN_VALUE
 
-    // 悬停光标
-    private var hoverX = -1f
-    private var hoverY = -1f
-    private var hoverTool = MotionEvent.TOOL_TYPE_UNKNOWN
-
     /** 本会话是否见过笔(DESIGN-V0 §3.4:TYPE_STYLUS 存在时手指只导航;无笔时单指=合法书写,双指=缩放) */
     private var stylusSeen = false
     private var fingerDrawing = false
@@ -461,18 +456,11 @@ class InkSurfaceView @JvmOverloads constructor(
     override fun onHoverEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_ENTER -> {
-                hoverTool = event.getToolType(0)
-                if (hoverTool == MotionEvent.TOOL_TYPE_STYLUS || hoverTool == MotionEvent.TOOL_TYPE_ERASER) {
+                val tool = event.getToolType(0)
+                if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) {
                     stylusSeen = true
+                    return true
                 }
-                hoverX = event.x; hoverY = event.y
-                invalidate()
-                return true
-            }
-            MotionEvent.ACTION_HOVER_EXIT -> {
-                hoverX = -1f; hoverY = -1f
-                invalidate()
-                return true
             }
         }
         return super.onHoverEvent(event)
@@ -490,7 +478,6 @@ class InkSurfaceView @JvmOverloads constructor(
         }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                hoverX = -1f; hoverY = -1f
                 zoomEndDebounce.reset()
                 clearEdgeSwipe()
                 val tool = pointerTool
@@ -878,12 +865,9 @@ class InkSurfaceView @JvmOverloads constructor(
     private val paperPaint = Paint()
     private val paperShadowPaint = Paint().apply { color = 0x0D000000; style = Paint.Style.FILL }
     private val framePaint = Paint().apply { color = paperFrameColor; style = Paint.Style.STROKE; strokeWidth = 1f }
-    private val cursorPaint = Paint().apply {
-        color = 0x6618191B.toInt(); style = Paint.Style.STROKE; strokeWidth = 1.5f; isAntiAlias = true
-    }
     private val eraserRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
-    /** 主题应用到纸面层(亮=纯白纸,暗=石墨纸 + 浅墨光标 + 亮蓝套索) */
+    /** 主题应用到纸面与选区。 */
     private fun applyPaperTheme() {
         if (darkTheme) {
             paperColor = 0xFF16171A.toInt()
@@ -891,7 +875,6 @@ class InkSurfaceView @JvmOverloads constructor(
             backdropColor = 0xFF0D0E10.toInt()
             paperFrameColor = 0x2EECEEF0
             framePaint.color = paperFrameColor
-            cursorPaint.color = 0x66ECEEF0.toInt()
             lassoPaint.color = 0xFF5B92FF.toInt()
             selectionBoxPaint.color = 0xA65B92FF.toInt()
             selectionHaloPaint.color = 0x245B92FF
@@ -907,7 +890,6 @@ class InkSurfaceView @JvmOverloads constructor(
             backdropColor = 0xFFEFEFF2.toInt()
             paperFrameColor = 0x1A18191B
             framePaint.color = paperFrameColor
-            cursorPaint.color = 0x6618191B.toInt()
             lassoPaint.color = 0xFF2563EB.toInt()
             selectionBoxPaint.color = 0xA62563EB.toInt()
             selectionHaloPaint.color = 0x242563EB
@@ -1047,34 +1029,25 @@ class InkSurfaceView @JvmOverloads constructor(
         // 纸面细边(纸感优先:纸不可动)
         canvas.drawRect(panX, panY, panX + pageWidthPx * zoom, panY + pageHeightPx * zoom, framePaint)
 
-        if (c != null && !readingMode) drawCursor(canvas, c)
+        if (c != null && !readingMode) drawEraserContactRing(canvas, c)
         canvas.restore()
         canvas.restore() // 整体 bounds 裁剪(见 onDraw 开头)
     }
 
-    private fun drawCursor(canvas: Canvas, c: InkController) {
-        val contact = if (c.activeTool.tool == InkTool.ERASER) c.confirmedPoints?.lastOrNull() else null
-        val eraserWidth = when {
-            contact != null -> c.activeTool.baseWidthMm
-            hoverX >= 0f && !c.drawing && isEraserInput(c, hoverTool) -> c.eraserWidthMm
-            else -> null
-        }
-        if (eraserWidth != null) {
-            canvas.clipRect(panX, panY, panX + pageWidthPx * zoom, panY + pageHeightPx * zoom)
-            val x = contact?.let { it.x * zoom + panX } ?: hoverX
-            val y = contact?.let { it.y * zoom + panY } ?: hoverY
-            val radius = eraserWidth * mmToPx * zoom / 2f
-            val density = resources.displayMetrics.density
-            eraserRingPaint.color = 0xD9545862.toInt()
-            eraserRingPaint.strokeWidth = minOf(2.2f * density, 1.25f * radius)
-            canvas.drawCircle(x, y, radius, eraserRingPaint)
-            eraserRingPaint.color = android.graphics.Color.WHITE
-            eraserRingPaint.strokeWidth = minOf(1.3f * density, 0.75f * radius)
-            canvas.drawCircle(x, y, radius, eraserRingPaint)
-        } else if (hoverX >= 0f && !c.drawing) {
-            val radius = c.cursorRadiusPx(mmToPx) * zoom
-            canvas.drawCircle(hoverX, hoverY, maxOf(radius, 3f), cursorPaint)
-        }
+    private fun drawEraserContactRing(canvas: Canvas, c: InkController) {
+        if (c.activeTool.tool != InkTool.ERASER) return
+        val contact = c.confirmedPoints?.lastOrNull() ?: return
+        canvas.clipRect(panX, panY, panX + pageWidthPx * zoom, panY + pageHeightPx * zoom)
+        val x = contact.x * zoom + panX
+        val y = contact.y * zoom + panY
+        val radius = c.activeTool.baseWidthMm * mmToPx * zoom / 2f
+        val density = resources.displayMetrics.density
+        eraserRingPaint.color = 0xD9545862.toInt()
+        eraserRingPaint.strokeWidth = minOf(2.2f * density, 1.25f * radius)
+        canvas.drawCircle(x, y, radius, eraserRingPaint)
+        eraserRingPaint.color = android.graphics.Color.WHITE
+        eraserRingPaint.strokeWidth = minOf(1.3f * density, 0.75f * radius)
+        canvas.drawCircle(x, y, radius, eraserRingPaint)
     }
 
     /** 已确认的页坐标轨迹，只为新到的采样构建轮廓。 */

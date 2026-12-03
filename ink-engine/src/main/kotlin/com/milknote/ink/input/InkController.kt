@@ -812,13 +812,6 @@ class InkController {
         )
     }
 
-    /** 悬停光标预览宽度(px) */
-    fun cursorRadiusPx(mmToPx: Float): Float =
-        StrokeRenderer_cursorRadius(tool.tool, tool.baseWidthMm, mmToPx)
-
-    private fun StrokeRenderer_cursorRadius(tool: InkTool, base: Float, mmToPx: Float): Float =
-        (if (tool == InkTool.HIGHLIGHTER) base * 4f else base) * mmToPx / 2f
-
     fun beginStroke(first: InkPoint, toolOverride: com.milknote.ink.model.ToolConfig? = null) {
         beginStroke(first, toolOverride, null)
     }

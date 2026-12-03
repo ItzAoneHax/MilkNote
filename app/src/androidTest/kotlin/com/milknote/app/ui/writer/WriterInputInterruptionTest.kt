@@ -245,6 +245,35 @@ class WriterInputInterruptionTest {
     }
 
     @Test
+    fun penAndEraserHoverLeaveTheCanvasUnchanged() = withSurface { surface, controller ->
+        fun frame() = Bitmap.createBitmap(surface.width, surface.height, Bitmap.Config.ARGB_8888).also {
+            surface.draw(Canvas(it))
+        }
+
+        surface.paperStyle = "blank"
+        val (x, y) = surface.pageToView(300f, 300f)
+        val hoverInputs = listOf(
+            InkTool.PEN to MotionEvent.TOOL_TYPE_STYLUS,
+            InkTool.ERASER to MotionEvent.TOOL_TYPE_STYLUS,
+            InkTool.PEN to MotionEvent.TOOL_TYPE_ERASER,
+        )
+        for ((tool, pointerType) in hoverInputs) {
+            controller.tool = ToolConfig(tool = tool, baseWidthMm = 4f)
+            val before = frame()
+            surface.send(MotionEvent.ACTION_HOVER_ENTER, x, y, pointerType)
+            surface.send(MotionEvent.ACTION_HOVER_MOVE, x + 15f, y, pointerType)
+            val duringHover = frame()
+            try {
+                assertTrue("$tool with pointer $pointerType must leave no hover mark", before.sameAs(duringHover))
+            } finally {
+                before.recycle()
+                duringHover.recycle()
+                surface.send(MotionEvent.ACTION_HOVER_EXIT, x + 15f, y, pointerType)
+            }
+        }
+    }
+
+    @Test
     fun stylusHover_preventsAccidentalFingerInk() = withSurface { surface, controller ->
         surface.send(MotionEvent.ACTION_HOVER_MOVE, 200f, 200f, MotionEvent.TOOL_TYPE_STYLUS)
         surface.send(MotionEvent.ACTION_DOWN, 200f, 200f, MotionEvent.TOOL_TYPE_FINGER)

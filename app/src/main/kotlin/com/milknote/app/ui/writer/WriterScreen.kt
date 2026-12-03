@@ -53,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -147,6 +148,8 @@ fun WriterScreen(
     }.collectAsState(false)
     // 专注模式(F-07):chrome 以「同尺寸背景占位」退出,纸张 bounds/坐标严格不变
     var focusMode by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var hasOpenedBilibili by remember { mutableStateOf(false) }
+    if (state.bilibili.open && !hasOpenedBilibili) SideEffect { hasOpenedBilibili = true }
     var toast by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
@@ -941,7 +944,9 @@ fun WriterScreen(
             androidx.activity.compose.BackHandler(enabled = true) { focusMode = false }
         }
 
-        if (state.bilibili.open) {
+        val retainBilibiliVideo = hasOpenedBilibili &&
+            state.bilibili.activePage == BilibiliNavPage.PLAYER && state.bilibili.loadedUrl != null
+        if (state.bilibili.open || retainBilibiliVideo) {
             val density = LocalDensity.current
             val minTopPx = with(density) { (chromeHeight + 8.dp).toPx() }
             // 顶部悬浮笔匣可见时，首次打开默认落在笔匣下方避免遮挡（仍可自由拖至顶栏下方）

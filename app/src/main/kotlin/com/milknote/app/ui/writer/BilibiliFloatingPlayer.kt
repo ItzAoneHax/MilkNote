@@ -74,6 +74,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -240,6 +241,34 @@ private val DESKTOP_PLAYER_LAYOUT_JS = """
     })();
 """.trimIndent()
 
+private val DESKTOP_PLAYER_VISIBILITY_JS = """
+    (function(visible) {
+      const mediaSelector = '#bilibili-player video, #bilibili-player audio';
+      let state = window.__milknotePlayerVisibility;
+      if (!state) {
+        state = window.__milknotePlayerVisibility = { hidden: false, resume: [] };
+        document.addEventListener('play', event => {
+          if (state.hidden && event.target.matches?.(mediaSelector)) event.target.pause();
+        }, true);
+      }
+      const hidden = !visible;
+      if (state.hidden === hidden) return;
+      state.hidden = hidden;
+      if (hidden) {
+        window.dispatchEvent(new Event('milknote-player-hidden'));
+        state.resume = Array.from(document.querySelectorAll(mediaSelector))
+            .filter(media => !media.paused && !media.ended);
+        state.resume.forEach(media => media.pause());
+      } else {
+        const resume = state.resume;
+        state.resume = [];
+        resume.forEach(media => {
+          if (media.isConnected && media.paused && !media.ended) media.play().catch(() => {});
+        });
+      }
+    })
+""".trimIndent()
+
 /**
  * 书写页内置 Bilibili 悬浮播放器：
  * - 原生搜索、收藏和分集入口，播放区加载 B 站官方桌面视频页；
@@ -396,10 +425,18 @@ internal fun BilibiliFloatingPlayer(
     }
 
     val dismissWindow: () -> Unit = {
-        webViewRef?.evaluateJavascript(BilibiliCapture.PAUSE_ALL_MEDIA_JS, null)
         exitFullscreen()
-        exitSnip(false)
         onClose()
+    }
+
+    LaunchedEffect(state.open) {
+        if (!state.open) {
+            shortLinkSeq++
+            resolvingLink = false
+            exitFullscreen()
+            exitSnip(false)
+            partsOpen = false
+        }
     }
 
     val switchTab: (BilibiliNavPage) -> Unit = { target ->
@@ -818,6 +855,15 @@ internal fun BilibiliFloatingPlayer(
 
     Box(
         Modifier
+            .layout { measurable, constraints ->
+                // Keep the browser's layout and composition alive without placing a hit target.
+                val content = measurable.measure(constraints)
+                if (state.open) {
+                    layout(content.width, content.height) { content.place(0, 0) }
+                } else {
+                    layout(0, 0) {}
+                }
+            }
             .offset { IntOffset(resolvedBounds.x.roundToInt(), resolvedBounds.y.roundToInt()) }
             .size(width = widthDp, height = heightDp)
             .softShadow(if (isDragging || isResizing) 12.dp else 8.dp, shape)
@@ -1082,6 +1128,7 @@ internal fun BilibiliFloatingPlayer(
                                     key(reloadNonce) {
                                         BilibiliDesktopWebView(
                                             url = targetUrl,
+                                            visible = state.open,
                                             onVideoNavigation = { ref ->
                                                 if (latestState.videoRef?.displayId == ref.displayId) {
                                                     onStateChange {
@@ -1106,8 +1153,12 @@ internal fun BilibiliFloatingPlayer(
                                                 webError = "播放器已中断，请重新加载"
                                             },
                                             onCustomViewShow = { view, callback ->
-                                                exitFullscreen()
-                                                customFullscreenView = view to callback
+                                                if (latestState.open) {
+                                                    exitFullscreen()
+                                                    customFullscreenView = view to callback
+                                                } else {
+                                                    callback.onCustomViewHidden()
+                                                }
                                             },
                                             onCustomViewHide = { customFullscreenView = null },
                                             modifier = Modifier.fillMaxSize(),
@@ -1623,6 +1674,7 @@ private fun CornerResizeHandle(
 @Composable
 private fun BilibiliDesktopWebView(
     url: String,
+    visible: Boolean,
     onVideoNavigation: (BilibiliVideoRef) -> Unit,
     onWebViewReady: (WebView) -> Unit,
     onWebViewReleased: (WebView) -> Unit,
@@ -1639,6 +1691,7 @@ private fun BilibiliDesktopWebView(
     val latestOnRendererTerminated by rememberUpdatedState(onRendererTerminated)
     val latestOnCustomShow by rememberUpdatedState(onCustomViewShow)
     val latestOnCustomHide by rememberUpdatedState(onCustomViewHide)
+    val latestVisible by rememberUpdatedState(visible)
     val loadedUrlRef = remember { arrayOfNulls<String>(1) }
 
     fun loadTarget(view: WebView, targetUrl: String) {
@@ -1714,7 +1767,10 @@ private fun BilibiliDesktopWebView(
 
                     private fun applyDesktopLayout(view: WebView, url: String?) {
                         if (BilibiliUrlParser.desktopVideoRef(url) != null) {
-                            view.evaluateJavascript(desktopScripts, null)
+                            view.evaluateJavascript(
+                                "$desktopScripts\n$DESKTOP_PLAYER_VISIBILITY_JS($latestVisible);",
+                                null,
+                            )
                         }
                     }
 
@@ -1767,6 +1823,11 @@ private fun BilibiliDesktopWebView(
             }
         },
         update = { view ->
+            val targetVisibility = if (visible) View.VISIBLE else View.INVISIBLE
+            if (view.visibility != targetVisibility) {
+                view.evaluateJavascript("$DESKTOP_PLAYER_VISIBILITY_JS($visible);", null)
+                view.visibility = targetVisibility
+            }
             if (loadedUrlRef[0] != url) {
                 loadTarget(view, url)
             }
