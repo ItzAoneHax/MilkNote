@@ -33,6 +33,7 @@ class MilkIconsTest {
             MilkIcons.Sticker,
             MilkIcons.MediaPlay,
             MilkIcons.ShapeLine,
+            MilkIcons.ShapeArc,
             MilkIcons.ShapeDashedLine,
             MilkIcons.ShapeArrow,
             MilkIcons.ShapeRect,

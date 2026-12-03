@@ -87,15 +87,17 @@ class SettingsSearchInteractionTest {
         val store = ServiceLocator.appSettings
         val previous = runBlocking { store.flow.first().penHoldActions }
         val line = PenHoldAction.LINE
+        val searchTitle = "拟合${line.settingsTitle}"
         try {
             runBlocking { store.setPenHoldAction(line, true) }
             showSearch()
-            rule.onNodeWithTag("settings-search").performTextInput(line.settingsTitle)
-            rule.onNodeWithContentDescription(line.settingsTitle).assertIsOn().performClick()
+            rule.onNodeWithTag("settings-search").performTextInput(searchTitle)
+            rule.onNodeWithContentDescription(searchTitle).assertIsOn().performClick()
             val saved = runBlocking { withTimeout(5_000) { store.flow.first { line !in it.penHoldActions } } }
             org.junit.Assert.assertEquals(previous - line, saved.penHoldActions)
-            rule.onNodeWithContentDescription(line.settingsTitle).assertIsOff()
-            rule.onNodeWithContentDescription("前往书写：${line.settingsTitle}").performClick()
+            rule.onNodeWithContentDescription(searchTitle).assertIsOff()
+            rule.onNodeWithText("已关闭").assertDoesNotExist()
+            rule.onNodeWithContentDescription("前往书写：$searchTitle").performClick()
             PenHoldAction.entries.forEach { action ->
                 val toggle = rule.onNode(isToggleable() and hasText(action.settingsTitle))
                 toggle.performScrollTo().assertIsDisplayed()

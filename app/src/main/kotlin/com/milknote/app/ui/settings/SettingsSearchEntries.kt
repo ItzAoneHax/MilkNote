@@ -92,13 +92,12 @@ internal fun settingsSearchEntries(
             }
         })
         PenHoldAction.entries.forEach { action ->
-            val title = action.settingsTitle
+            val title = "拟合${action.settingsTitle}"
             add(SettingsSearchEntry(
                 "pen-hold-${action.id}", "writing", title,
-                action.settingsDescription ?: PEN_HOLD_DESCRIPTION,
                 section = PEN_HOLD_SECTION,
             ) {
-                SearchSwitch(title, action in appSettings.penHoldActions) { checked ->
+                SettingsSearchSwitch(title, action in appSettings.penHoldActions) { checked ->
                     writes.launch { settings.setPenHoldAction(action, checked) }
                 }
             })
@@ -151,16 +150,21 @@ internal fun SearchSwitch(title: String, checked: Boolean, onChange: (Boolean) -
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MilkSwitch(
-            checked = checked,
-            onChange = onChange,
-            modifier = Modifier.semantics {
-                contentDescription = title
-                toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
-            },
-        )
+        SettingsSearchSwitch(title, checked, onChange)
         Text(if (checked) "已开启" else "已关闭", style = MilkText.caption)
     }
+}
+
+@Composable
+private fun SettingsSearchSwitch(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    MilkSwitch(
+        checked = checked,
+        onChange = onChange,
+        modifier = Modifier.semantics {
+            contentDescription = title
+            toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
+        },
+    )
 }
 
 @Composable

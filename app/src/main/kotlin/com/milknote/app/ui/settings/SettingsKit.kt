@@ -499,6 +499,7 @@ internal fun SettingsRow(
     onClick: (() -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
     enabled: Boolean = true,
+    leadingIcon: ImageVector? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     Row(
@@ -509,6 +510,10 @@ internal fun SettingsRow(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (leadingIcon != null) {
+            Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(20.dp), tint = cs.onSurfaceVariant)
+            Spacer(Modifier.width(MilkSpace.md))
+        }
         Column(Modifier.weight(1f)) {
             Text(
                 title,
@@ -531,12 +536,12 @@ internal fun SettingsRow(
 internal fun SettingsToggleRow(
     title: String,
     checked: Boolean,
-    subtitle: String? = null,
+    leadingIcon: ImageVector? = null,
     onChange: (Boolean) -> Unit,
 ) {
     SettingsRow(
         title = title,
-        subtitle = subtitle,
+        leadingIcon = leadingIcon,
         modifier = Modifier.toggleable(checked, role = Role.Switch, onValueChange = onChange),
         trailing = { MilkSwitch(checked = checked, onChange = null) },
     )

@@ -521,7 +521,7 @@ private fun WritingPage(
     setSwipeNewPage: (Boolean) -> Unit,
     setPenHoldAction: (PenHoldAction, Boolean) -> Unit,
 ) {
-    SettingsPageHeader("书写", "压感与出墨路径；更改即时生效")
+    SettingsPageHeader("书写")
     SettingsGroup {
         SettingsSectionHeader("压感曲线", PRESSURE_DESCRIPTION)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

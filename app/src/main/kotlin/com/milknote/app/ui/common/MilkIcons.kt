@@ -408,6 +408,10 @@ object MilkIcons {
         }
     }
 
+    val ShapeArc: ImageVector by lazy {
+        icon("ShapeArc") { svgStroke("M4 16C6 7 18 7 20 16") }
+    }
+
     val ShapeDashedLine: ImageVector by lazy {
         icon("ShapeDashedLine") {
             stroke {
