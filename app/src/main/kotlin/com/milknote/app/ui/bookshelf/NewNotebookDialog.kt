@@ -44,6 +44,7 @@ import com.milknote.app.ui.common.MilkSectionLabel
 import com.milknote.app.ui.common.MilkTextField
 import com.milknote.app.ui.common.NotebookAdvancedOptions
 import com.milknote.app.ui.common.PaperKindSelector
+import com.milknote.app.ui.common.paperColorFromHex
 import com.milknote.app.ui.common.coverColorName
 import com.milknote.app.ui.common.paperColorName
 import com.milknote.app.ui.theme.CoverPalette
@@ -75,7 +76,7 @@ fun NewNotebookDialog(
     }
 
     val previewName = name.trim().ifBlank { "未命名" }
-    val sheetColor = runCatching { Color(android.graphics.Color.parseColor(paperColor)) }.getOrDefault(Color.White)
+    val sheetColor = paperColorFromHex(paperColor)
 
     MilkCenterPanel(
         title = "新建笔记本",

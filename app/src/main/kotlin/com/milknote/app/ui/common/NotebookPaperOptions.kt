@@ -6,6 +6,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -56,19 +60,27 @@ fun NotebookPaperPattern(
     modifier: Modifier = Modifier,
     miniature: Boolean = false,
     paperColor: Color = Color.White,
+    pageSizePx: Size? = null,
 ) {
     Canvas(modifier) {
         val shortEdge = size.minDimension
         if (shortEdge <= 0f) return@Canvas
-        val scale = shortEdge / if (miniature) 160f else 325f
+        val scale = if (pageSizePx != null) {
+            minOf(size.width / pageSizePx.width, size.height / pageSizePx.height)
+        } else {
+            shortEdge / if (miniature) 190f else 325f
+        }
+        val pageWidth = pageSizePx?.width ?: size.width / scale
+        val pageHeight = pageSizePx?.height ?: size.height / scale
         drawIntoCanvas { composeCanvas ->
             val canvas = composeCanvas.nativeCanvas
             val save = canvas.save()
             try {
+                canvas.translate((size.width - pageWidth * scale) / 2, (size.height - pageHeight * scale) / 2)
                 canvas.scale(scale, scale)
                 PaperRenderer.draw(
-                    canvas, kind, size.width / scale, size.height / scale, paperColor.toArgb(),
-                    minimumStrokeWidth = 0.8.dp.toPx() / scale,
+                    canvas, kind, pageWidth, pageHeight, paperColor.toArgb(),
+                    minimumStrokeWidth = (if (pageSizePx == null) 0.8.dp else 0.5.dp).toPx() / scale,
                 )
             } finally {
                 canvas.restoreToCount(save)
@@ -88,7 +100,7 @@ fun PaperKindSelector(
 ) {
     val cs = MaterialTheme.colorScheme
     FlowRow(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -104,9 +116,9 @@ fun PaperKindSelector(
             )
             Column(
                 Modifier
-                    .width(50.dp)
+                    .widthIn(min = 50.dp)
                     .clip(RoundedCornerShape(MilkRadius.sm))
-                    .clickable(role = Role.RadioButton) { onSelect(id) }
+                    .selectable(selected = active, role = Role.RadioButton, onClick = { onSelect(id) })
                     .testTag("paper-kind-$id")
                     .semantics { contentDescription = "${label}纸纹${if (active) "，已选中" else ""}" }
                     .padding(3.dp),
@@ -244,6 +256,9 @@ fun NotebookAdvancedOptions(
         }
     }
 }
+
+internal fun paperColorFromHex(hex: String): Color =
+    runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Color.White)
 
 fun paperColorName(hex: String): String =
     PAPER_COLORS.firstOrNull { it.first.equals(hex, ignoreCase = true) }?.second ?: "自定义"

@@ -773,43 +773,18 @@ fun WriterScreen(
             }
             var moreExpanded by remember { mutableStateOf(false) }
             val moreContent: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
-                val cs = MaterialTheme.colorScheme
-                val spec = state.notebook?.pageSpec(state.currentPageId)
-                Text(
-                    "纸纹",
-                    style = MilkText.eyebrow,
-                    color = cs.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 10.dp, top = 6.dp, bottom = 6.dp),
+                val kind = state.notebook?.pageSpec(state.currentPageId)?.paper ?: "dot"
+                com.milknote.app.ui.common.MilkMenuRow(
+                    MilkPanelAction(
+                        label = "本页纸张",
+                        icon = MilkIcons.Book,
+                        trailingText = com.milknote.notes.model.PAPER_KINDS.firstOrNull { it.first == kind }?.second,
+                        onClick = {
+                            moreExpanded = false
+                            setCentralPanel(WriterPanel.PAPER, true)
+                        },
+                    ),
                 )
-                androidx.compose.foundation.layout.FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(horizontal = 6.dp),
-                ) {
-                    com.milknote.notes.model.PAPER_KINDS.forEach { (id, label) ->
-                        com.milknote.app.ui.common.MilkChip(
-                            label = label, selected = (spec?.paper ?: "dot") == id, small = true,
-                            onClick = { vm.setPagePaper(id); moreExpanded = false },
-                        )
-                    }
-                }
-                Text(
-                    "纸色",
-                    style = MilkText.eyebrow,
-                    color = cs.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 10.dp, top = 8.dp, bottom = 6.dp),
-                )
-                Row(Modifier.widthIn(max = 288.dp).padding(horizontal = 8.dp)) {
-                    com.milknote.notes.model.PAPER_COLORS.forEach { (hex, label) ->
-                        com.milknote.app.ui.common.MilkColorDot(
-                            color = Color(android.graphics.Color.parseColor(hex)),
-                            selected = (spec?.paperColor ?: "#FFFFFF").equals(hex, ignoreCase = true),
-                            dotSize = 16.dp,
-                            contentDescription = "纸色$label",
-                            onClick = { vm.setPagePaperColor(hex); moreExpanded = false },
-                        )
-                    }
-                }
                 com.milknote.app.ui.common.MilkMenuDivider()
                 com.milknote.app.ui.common.MilkMenuRow(com.milknote.app.ui.common.MilkPanelAction(label = "素材", icon = MilkIcons.Shapes, onClick = { moreExpanded = false; setCentralPanel(WriterPanel.MATERIAL, true) }))
                 com.milknote.app.ui.common.MilkMenuRow(com.milknote.app.ui.common.MilkPanelAction(label = "学习视频", icon = MilkIcons.Video, onClick = { moreExpanded = false; openVideo() }))
@@ -1076,6 +1051,12 @@ fun WriterScreen(
             },
             onBuiltin = { kind, variant -> closeCentralPanel(); vm.insertBuiltinMaterial(kind, variant) },
             onMaterial = { file, kind -> closeCentralPanel(); vm.insertMaterialFile(file, kind) },
+        )
+        WriterPanel.PAPER -> PagePaperPanel(
+            spec = state.notebook?.pageSpec(state.currentPageId) ?: com.milknote.notes.model.PageSpec(),
+            onPaper = { vm.setPagePaper(paper = it) },
+            onColor = { vm.setPagePaper(paperColor = it) },
+            onDismiss = ::closeCentralPanel,
         )
         WriterPanel.NEW_PAGE -> NewPagePanel(
             anchorPageId = newPageAnchor,

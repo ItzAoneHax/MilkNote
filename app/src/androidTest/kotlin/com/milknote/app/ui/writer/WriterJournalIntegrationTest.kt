@@ -104,6 +104,34 @@ class WriterJournalIntegrationTest {
     // ---------------------------------------------------------------- 工作区端口(同帧内存优先)
 
     @Test
+    fun changingPaperKeepsOtherPagesAndNotebookDefaults() {
+        val notebookId = createAppNotebook("本页纸张")
+        val repository = ServiceLocator.repository
+        val first = repository.listPages(notebookId).first().pageId
+        val second = repository.newPage(notebookId)
+        val before = checkNotNull(repository.getNotebook(notebookId))
+        val vm = newWriterViewModel()
+        onMain { vm.open(notebookId) }
+        awaitCondition("书写页未打开") {
+            vm.state.value.notebook?.id == notebookId && vm.state.value.currentPageId in listOf(first, second)
+        }
+        val active = vm.state.value.currentPageId
+        val other = if (active == first) second else first
+
+        onMain {
+            vm.setPagePaper(paper = "english")
+            vm.setPagePaper(paperColor = "#EAF2F8")
+        }
+
+        val saved = checkNotNull(repository.getNotebook(notebookId))
+        assertEquals("english", saved.pageSpec(active).paper)
+        assertEquals("#EAF2F8", saved.pageSpec(active).paperColor)
+        assertEquals(before.pageSpec(other), saved.pageSpec(other))
+        assertEquals(before.paper, saved.paper)
+        assertEquals(before.paperColor, saved.paperColor)
+    }
+
+    @Test
     fun workspacePort_reportsOverlappingTimestampsFromLiveController() {
         val nb = createAppNotebook("端口时序")
         val page = ServiceLocator.repository.listPages(nb).first().pageId

@@ -26,6 +26,7 @@ import com.milknote.app.ui.common.MilkSegmented
 import com.milknote.app.ui.common.MilkSwitch
 import com.milknote.app.ui.common.PaperColorSelector
 import com.milknote.app.ui.common.PaperKindSelector
+import com.milknote.app.ui.common.paperColorFromHex
 import com.milknote.app.ui.theme.MilkText
 import com.milknote.device.pen.PenAction
 import com.milknote.device.pen.PenCapabilities
@@ -68,7 +69,11 @@ internal fun settingsSearchEntries(
                 { mode -> writes.launch { settings.setThemeMode(mode) } })
         })
         add(SettingsSearchEntry("paper-kind", "appearance", "默认纸纹", options = PAPER_KINDS.map { it.second }, section = "默认纸张") {
-            PaperKindSelector(appSettings.defaultPaper, { kind -> writes.launch { settings.setDefaultPaper(kind) } })
+            PaperKindSelector(
+                selected = appSettings.defaultPaper,
+                onSelect = { kind -> writes.launch { settings.setDefaultPaper(kind) } },
+                paperColor = paperColorFromHex(appSettings.defaultPaperColor),
+            )
         })
         add(SettingsSearchEntry("paper-color", "appearance", "默认纸色", options = PAPER_COLORS.map { it.second }, section = "默认纸张") {
             PaperColorSelector(appSettings.defaultPaperColor, { color -> writes.launch { settings.setDefaultPaperColor(color) } })

@@ -76,6 +76,7 @@ import com.milknote.app.ui.common.MilkTextField
 import com.milknote.app.ui.common.MilkToast
 import com.milknote.app.ui.common.PaperColorSelector
 import com.milknote.app.ui.common.PaperKindSelector
+import com.milknote.app.ui.common.paperColorFromHex
 import com.milknote.app.ui.theme.ChromeDark
 import com.milknote.app.ui.theme.ChromeLight
 import com.milknote.app.ui.theme.InkDark
@@ -359,7 +360,11 @@ private fun AppearancePage(
             Column(Modifier.padding(horizontal = MilkSpace.lg, vertical = MilkSpace.md)) {
                 Text("默认纸纹", style = MilkText.rowTitle, color = MaterialTheme.colorScheme.onBackground)
                 Spacer(Modifier.height(10.dp))
-                PaperKindSelector(selected = appSettings.defaultPaper, onSelect = setDefaultPaper)
+                PaperKindSelector(
+                    selected = appSettings.defaultPaper,
+                    onSelect = setDefaultPaper,
+                    paperColor = paperColorFromHex(appSettings.defaultPaperColor),
+                )
             }
             Hairline()
             Column(Modifier.padding(horizontal = MilkSpace.lg, vertical = MilkSpace.md)) {

@@ -27,6 +27,7 @@ import com.milknote.app.ui.common.MilkSectionLabel
 import com.milknote.app.ui.common.MilkTextField
 import com.milknote.app.ui.common.NotebookAdvancedOptions
 import com.milknote.app.ui.common.PaperKindSelector
+import com.milknote.app.ui.common.paperColorFromHex
 import com.milknote.app.ui.common.coverColorName
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.notes.model.COVER_COLORS
@@ -154,7 +155,7 @@ internal fun NotebookManagePanel(
             PaperKindSelector(
                 selected = paper,
                 onSelect = { paper = it },
-                paperColor = runCatching { Color(android.graphics.Color.parseColor(paperColor)) }.getOrDefault(Color.White),
+                paperColor = paperColorFromHex(paperColor),
             )
             Spacer(Modifier.height(18.dp))
             NotebookAdvancedOptions(

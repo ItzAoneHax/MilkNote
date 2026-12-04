@@ -1581,23 +1581,20 @@ class WriterViewModel : ViewModel() {
         }
     }
 
-    fun setPagePaper(paper: String) {
-        val nb = _state.value.notebook ?: return
-        val pageId = _state.value.currentPageId
-        val updatedSpec = nb.pageSpec(pageId).copy(paper = paper)
-        val updatedNb = nb.copy(paper = paper, pageSpecs = nb.pageSpecs + (pageId to updatedSpec))
-        repo.updateMeta(updatedNb)
-        _state.value = _state.value.copy(notebook = updatedNb)
-        viewModelScope.launch { refreshThumbOf(pageId) }
-    }
+    fun setPagePaper(paper: String? = null, paperColor: String? = null) {
+        val state = _state.value
+        val notebook = state.notebook ?: return
+        val pageId = state.currentPageId
+        val spec = notebook.pageSpec(pageId)
+        val updated = spec.copy(paper = paper ?: spec.paper, paperColor = paperColor ?: spec.paperColor)
+        if (updated == spec) return
 
-    fun setPagePaperColor(paperColor: String) {
-        val nb = _state.value.notebook ?: return
-        val pageId = _state.value.currentPageId
-        val updatedSpec = nb.pageSpec(pageId).copy(paperColor = paperColor)
-        val updatedNb = nb.copy(paperColor = paperColor, pageSpecs = nb.pageSpecs + (pageId to updatedSpec))
-        repo.updateMeta(updatedNb)
-        _state.value = _state.value.copy(notebook = updatedNb)
+        repo.updatePageSpec(notebook.id, pageId, updated)
+        val updatedNotebook = notebook.copy(pageSpecs = notebook.pageSpecs + (pageId to updated))
+        _state.value = state.copy(
+            notebook = updatedNotebook,
+            splitNotebook = if (state.splitNotebook?.id == notebook.id) updatedNotebook else state.splitNotebook,
+        )
         viewModelScope.launch { refreshThumbOf(pageId) }
     }
 

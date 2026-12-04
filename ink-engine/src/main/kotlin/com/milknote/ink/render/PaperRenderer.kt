@@ -7,7 +7,9 @@ import android.graphics.Paint
 
 /** Vector paper templates in page coordinates, shared by the editor, previews, and exports. */
 object PaperRenderer {
-    private const val SPACING = 26f
+    private const val GRID_SPACING = 26f
+    private const val RULE_SPACING = 42f
+    private const val PAGE_MARGIN = 22f
     private const val CORNELL_CUE_FRACTION = 2.5f / 8.5f
     private const val CORNELL_SUMMARY_FRACTION = 2f / 11f
 
@@ -29,7 +31,7 @@ object PaperRenderer {
         }
         when (paper) {
             "dot" -> drawDots(canvas, width, height, rule)
-            "line" -> horizontalRules(canvas, 0f, 0f, width, height, SPACING, rule)
+            "line" -> drawRuled(canvas, width, height, rule)
             "grid" -> drawGrid(canvas, width, height, rule)
             "cornell" -> drawCornell(canvas, width, height, rule, dark)
             "english" -> drawEnglish(canvas, width, height, rule)
@@ -40,23 +42,34 @@ object PaperRenderer {
     private fun drawDots(canvas: Canvas, width: Float, height: Float, rule: Paint) {
         val radius = maxOf(1.25f, rule.strokeWidth * 0.7f)
         rule.style = Paint.Style.FILL
-        var y = SPACING
-        while (y < height - radius) {
-            var x = SPACING
-            while (x < width - radius) {
+        var y = GRID_SPACING
+        while (y <= height - PAGE_MARGIN) {
+            var x = GRID_SPACING
+            while (x <= width - PAGE_MARGIN) {
                 canvas.drawCircle(x, y, radius, rule)
-                x += SPACING
+                x += GRID_SPACING
             }
-            y += SPACING
+            y += GRID_SPACING
         }
     }
 
+    private fun drawRuled(canvas: Canvas, width: Float, height: Float, rule: Paint) {
+        if (width <= 2f * PAGE_MARGIN) return
+        horizontalRules(canvas, PAGE_MARGIN, 0f, width - PAGE_MARGIN, height - PAGE_MARGIN, RULE_SPACING, rule)
+    }
+
     private fun drawGrid(canvas: Canvas, width: Float, height: Float, rule: Paint) {
-        horizontalRules(canvas, 0f, 0f, width, height, SPACING, rule)
-        var x = SPACING
-        while (x < width - rule.strokeWidth / 2f) {
-            canvas.drawLine(x, 0f, x, height, rule)
-            x += SPACING
+        val columns = ((width - 2f * PAGE_MARGIN) / GRID_SPACING).toInt()
+        val rows = ((height - 2f * PAGE_MARGIN) / GRID_SPACING).toInt()
+        if (columns < 1 || rows < 1) return
+
+        val right = PAGE_MARGIN + columns * GRID_SPACING
+        val bottom = PAGE_MARGIN + rows * GRID_SPACING
+        canvas.drawRect(PAGE_MARGIN, PAGE_MARGIN, right, bottom, rule)
+        horizontalRules(canvas, PAGE_MARGIN, PAGE_MARGIN, right, bottom, GRID_SPACING, rule)
+        for (column in 1 until columns) {
+            val x = PAGE_MARGIN + column * GRID_SPACING
+            canvas.drawLine(x, PAGE_MARGIN, x, bottom, rule)
         }
     }
 
@@ -68,9 +81,9 @@ object PaperRenderer {
         val cue = margin + (right - margin) * CORNELL_CUE_FRACTION
         val summary = bottom - height * CORNELL_SUMMARY_FRACTION
 
-        val ruleInset = minOf(SPACING / 3f, margin)
+        val ruleInset = minOf(GRID_SPACING / 3f, margin)
         val ruling = Paint(rule).apply { alpha = (alpha * 0.76f).toInt() }
-        horizontalRules(canvas, cue + ruleInset, margin, right - ruleInset, summary - ruleInset, SPACING * 1.5f, ruling)
+        horizontalRules(canvas, cue + ruleInset, margin, right - ruleInset, summary - ruleInset, GRID_SPACING * 1.5f, ruling)
 
         val divider = Paint(rule).apply {
             color = if (dark) 0xA29BB2C9.toInt() else 0x9C394C66.toInt()
@@ -82,11 +95,11 @@ object PaperRenderer {
     }
 
     private fun drawEnglish(canvas: Canvas, width: Float, height: Float, rule: Paint) {
-        val margin = SPACING / 2f
-        val guideGap = SPACING * 0.6f
+        val margin = GRID_SPACING / 2f
+        val guideGap = GRID_SPACING * 0.6f
         val baseline = Paint(rule).apply { alpha = (alpha * 1.4f).toInt() }
         val guide = dashedGuide(rule)
-        var top = SPACING
+        var top = GRID_SPACING
         while (top + guideGap * 3f <= height - margin) {
             canvas.drawLine(margin, top, width - margin, top, rule)
             canvas.drawLine(margin, top + guideGap, width - margin, top + guideGap, guide)
@@ -97,8 +110,8 @@ object PaperRenderer {
     }
 
     private fun drawTian(canvas: Canvas, width: Float, height: Float, rule: Paint) {
-        val cell = SPACING * 2.5f
-        val minMargin = SPACING / 2f
+        val cell = GRID_SPACING * 2.5f
+        val minMargin = GRID_SPACING / 2f
         val columns = ((width - 2f * minMargin) / cell).toInt()
         val rows = ((height - 2f * minMargin) / cell).toInt()
         if (columns < 1 || rows < 1) return

@@ -40,14 +40,40 @@ class PaperTemplateRenderTest {
     @Test
     fun gridUsesSquaresAndUnknownPaperFallsBackToBlank() {
         val grid = render("grid", 260, 320, Color.WHITE)
-        assertRuleNear(grid, 26, 100, Color.WHITE)
-        assertRuleNear(grid, 100, 26, Color.WHITE)
+        assertRuleNear(grid, 48, 100, Color.WHITE)
+        assertRuleNear(grid, 100, 48, Color.WHITE)
         assertEquals(Color.WHITE, grid.getPixel(15, 15))
 
-        val blank = render("legacy-unknown", 130, 162, Color.WHITE)
-        val pixels = IntArray(blank.width * blank.height)
-        blank.getPixels(pixels, 0, blank.width, 0, 0, blank.width, blank.height)
-        assertTrue(pixels.all { it == Color.WHITE })
+        for (kind in listOf("blank", "legacy-unknown")) {
+            val blank = render(kind, 130, 162, Color.WHITE)
+            val pixels = IntArray(blank.width * blank.height)
+            blank.getPixels(pixels, 0, blank.width, 0, 0, blank.width, blank.height)
+            assertTrue(pixels.all { it == Color.WHITE })
+        }
+    }
+
+    @Test
+    fun eachPracticePaperKeepsItsWritingGuides() {
+        val dot = render("dot", 260, 320, Color.WHITE)
+        assertRuleNear(dot, 26, 26, Color.WHITE)
+        assertEquals(Color.WHITE, dot.getPixel(39, 26))
+
+        val line = render("line", 260, 320, Color.WHITE)
+        assertRuleNear(line, 100, 42, Color.WHITE)
+        assertRuleNear(line, 100, 84, Color.WHITE)
+        assertEquals(Color.WHITE, line.getPixel(15, 42))
+
+        val english = render("english", 260, 320, Color.WHITE)
+        // Four lines, a broken x-height guide, and open space between writing rows.
+        val guide = (15..240).map { english.getPixel(it, 41) }
+        assertTrue(guide.any { it == Color.WHITE } && guide.any { it != Color.WHITE })
+        listOf(26, 57, 73).forEach { assertRuleNear(english, 100, it, Color.WHITE) }
+        assertEquals(Color.WHITE, english.getPixel(100, 87))
+
+        val tian = render("tian", 260, 320, Color.WHITE)
+        assertRuleNear(tian, 33, 85, Color.WHITE)
+        val centerGuide = (34..95).map { tian.getPixel(it, 62) }
+        assertTrue(centerGuide.any { it == Color.WHITE } && centerGuide.any { it != Color.WHITE })
     }
 
     @Test
