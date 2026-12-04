@@ -153,7 +153,11 @@ fun NewNotebookDialog(
                     Spacer(Modifier.height(14.dp))
                     MilkSectionLabel("纸纹")
                     Spacer(Modifier.height(MilkSpace.sm))
-                    PaperKindSelector(selected = paper, onSelect = { paper = it })
+                    PaperKindSelector(
+                        selected = paper,
+                        onSelect = { paper = it },
+                        paperColor = sheetColor,
+                    )
                     Spacer(Modifier.height(MilkSpace.sm))
                     if (!showAdvanced) {
                         val direction = PAGE_ORIENTATIONS.firstOrNull { it.first == orientation }?.second ?: orientation

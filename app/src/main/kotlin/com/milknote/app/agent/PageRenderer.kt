@@ -79,7 +79,7 @@ object PageRenderer {
                 .getOrDefault(0xFFFAF9F5.toInt())
         }
         canvas.drawRect(0f, 0f, pageW, pageH, paperPaint)   // 显式矩形(禁 drawColor)
-        PaperRenderer.draw(canvas, data.paper, pageW, pageH, 0xFFD8D4C8.toInt())
+        PaperRenderer.draw(canvas, data.paper, pageW, pageH, paperPaint.color)
         val dir = data.imageDir?.let { java.io.File(it) }
         val paint = Paint().apply { isAntiAlias = true; style = Paint.Style.FILL }
         for (element in orderedElements(data.strokes, data.cards, data.images, data.media)) {

@@ -129,10 +129,9 @@ class InkSurfaceView @JvmOverloads constructor(
             invalidate()
         }
 
-    /** 颜色由界面主题注入(第二代自然纸墨:纯白纸 + #D5D7DD 点,桌面底 #EFEFF2) */
+    /** 页面底色用于书写画布与纸纹配色。 */
     var paperColor: Int = 0xFFFFFFFF.toInt()
         set(value) { if (field != value) { field = value; committedKey = Long.MIN_VALUE; invalidate() } }
-    var dotColor: Int = 0xFFD5D7DD.toInt()
     var backdropColor: Int = 0xFFEFEFF2.toInt()   // 纸外(视口)底色
     var paperFrameColor: Int = 0x1A18191B          // 纸面细边
 
@@ -956,7 +955,6 @@ class InkSurfaceView @JvmOverloads constructor(
     private fun applyPaperTheme() {
         if (darkTheme) {
             paperColor = 0xFF16171A.toInt()
-            dotColor = 0xFF282A30.toInt()
             backdropColor = 0xFF0D0E10.toInt()
             paperFrameColor = 0x2EECEEF0
             framePaint.color = paperFrameColor
@@ -971,7 +969,6 @@ class InkSurfaceView @JvmOverloads constructor(
             handleDetailPaint.color = 0xB35B92FF.toInt()
         } else {
             paperColor = 0xFFFFFFFF.toInt()
-            dotColor = 0xFFD5D7DD.toInt()
             backdropColor = 0xFFEFEFF2.toInt()
             paperFrameColor = 0x1A18191B
             framePaint.color = paperFrameColor
@@ -1069,7 +1066,7 @@ class InkSurfaceView @JvmOverloads constructor(
         paperPaint.color = paperColor
         paperPaint.style = Paint.Style.FILL
         canvas.drawRect(0f, 0f, pageWidthPx, pageHeightPx, paperPaint)
-        PaperRenderer.draw(canvas, paperStyle, pageWidthPx, pageHeightPx, dotColor)
+        PaperRenderer.draw(canvas, paperStyle, pageWidthPx, pageHeightPx, paperColor)
 
         if (c != null) {
             val key = c.renderStamp
@@ -1330,7 +1327,7 @@ class InkSurfaceView @JvmOverloads constructor(
         canvas.scale(sx, sx)
         if (withPaper) {
             canvas.drawColor(paperColor)
-            PaperRenderer.draw(canvas, paperStyle, pageWidthPx, pageHeightPx, dotColor)
+            PaperRenderer.draw(canvas, paperStyle, pageWidthPx, pageHeightPx, paperColor)
         }
         val c = controller
         if (c != null) {

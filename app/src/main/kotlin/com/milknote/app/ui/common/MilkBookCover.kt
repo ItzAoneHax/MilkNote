@@ -100,6 +100,7 @@ fun MilkBookCover(
         } else {
             NotebookPaperPattern(
                 kind = paper,
+                paperColor = paperColor,
                 modifier = Modifier.fillMaxSize().padding(start = 11.dp),
             )
             Text(

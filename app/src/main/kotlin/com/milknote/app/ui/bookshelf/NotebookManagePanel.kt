@@ -151,7 +151,11 @@ internal fun NotebookManagePanel(
             Spacer(Modifier.height(14.dp))
             MilkSectionLabel("纸纹")
             Spacer(Modifier.height(MilkSpace.sm))
-            PaperKindSelector(selected = paper, onSelect = { paper = it })
+            PaperKindSelector(
+                selected = paper,
+                onSelect = { paper = it },
+                paperColor = runCatching { Color(android.graphics.Color.parseColor(paperColor)) }.getOrDefault(Color.White),
+            )
             Spacer(Modifier.height(18.dp))
             NotebookAdvancedOptions(
                 pageSize = pageSize,

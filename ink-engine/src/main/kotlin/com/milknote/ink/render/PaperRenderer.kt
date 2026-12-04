@@ -1,89 +1,148 @@
 package com.milknote.ink.render
 
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 
-/** 纸张模板绘制(DESIGN-V0 §5.1:点阵/横线/方格/空白,26px 网距,暗角由 UI 层叠加) */
+/** Vector paper templates in page coordinates, shared by the editor, previews, and exports. */
 object PaperRenderer {
+    private const val SPACING = 26f
+    private const val CORNELL_CUE_FRACTION = 2.5f / 8.5f
+    private const val CORNELL_SUMMARY_FRACTION = 2f / 11f
 
-    const val GRID_SPACING_PX = 26f
+    fun draw(
+        canvas: Canvas,
+        paper: String,
+        width: Float,
+        height: Float,
+        paperColor: Int,
+        minimumStrokeWidth: Float = 0f,
+    ) {
+        if (paper == "blank" || width <= 0f || height <= 0f) return
 
-    fun draw(canvas: Canvas, paper: String, w: Float, h: Float, lineColor: Int) {
+        val dark = Color.luminance(paperColor) < 0.35f
+        val rule = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (dark) 0x559BB2C9 else 0x50394C66
+            strokeWidth = maxOf(1.2f, minimumStrokeWidth)
+            style = Paint.Style.STROKE
+        }
         when (paper) {
-            "dot" -> drawDots(canvas, w, h, lineColor)
-            "line" -> drawLines(canvas, w, h, lineColor)
-            "grid" -> { drawDots(canvas, w, h, lineColor, sparse = true); drawLines(canvas, w, h, lineColor) }
-            "cornell" -> drawCornell(canvas, w, h, lineColor)
-            "english" -> drawEnglish(canvas, w, h, lineColor)
-            "tian" -> drawTian(canvas, w, h, lineColor)
-            else -> {} // blank
+            "dot" -> drawDots(canvas, width, height, rule)
+            "line" -> horizontalRules(canvas, 0f, 0f, width, height, SPACING, rule)
+            "grid" -> drawGrid(canvas, width, height, rule)
+            "cornell" -> drawCornell(canvas, width, height, rule, dark)
+            "english" -> drawEnglish(canvas, width, height, rule)
+            "tian" -> drawTian(canvas, width, height, rule)
         }
     }
 
-    private fun drawCornell(canvas: Canvas, w: Float, h: Float, lineColor: Int) {
-        val bodyPaint = Paint().apply { color = lineColor; strokeWidth = 1f; style = Paint.Style.STROKE }
-        val headerY = h * 0.12f
-        val cueX = w * 0.24f
-        var y = headerY + GRID_SPACING_PX
-        while (y < h - 1) {
-            canvas.drawLine(0f, y, w, y, bodyPaint)
-            y += GRID_SPACING_PX
-        }
-        val headerPaint = Paint().apply { color = 0x402563EB; strokeWidth = 1.5f; style = Paint.Style.STROKE }
-        val cuePaint = Paint().apply { color = 0x48D94436; strokeWidth = 1.5f; style = Paint.Style.STROKE }
-        canvas.drawLine(0f, headerY, w, headerY, headerPaint)
-        canvas.drawLine(cueX, headerY, cueX, h, cuePaint)
-    }
-
-    private fun drawDots(canvas: Canvas, w: Float, h: Float, dotColor: Int, sparse: Boolean = false) {
-        val step = GRID_SPACING_PX * (if (sparse) 2f else 1f)
-        val paint = Paint().apply { color = dotColor; strokeWidth = 1.6f; style = Paint.Style.FILL }
-        var y = step
-        while (y < h - 1) {
-            var x = step
-            while (x < w - 1) {
-                canvas.drawPoint(x, y, paint)
-                x += step
+    private fun drawDots(canvas: Canvas, width: Float, height: Float, rule: Paint) {
+        val radius = maxOf(1.25f, rule.strokeWidth * 0.7f)
+        rule.style = Paint.Style.FILL
+        var y = SPACING
+        while (y < height - radius) {
+            var x = SPACING
+            while (x < width - radius) {
+                canvas.drawCircle(x, y, radius, rule)
+                x += SPACING
             }
+            y += SPACING
+        }
+    }
+
+    private fun drawGrid(canvas: Canvas, width: Float, height: Float, rule: Paint) {
+        horizontalRules(canvas, 0f, 0f, width, height, SPACING, rule)
+        var x = SPACING
+        while (x < width - rule.strokeWidth / 2f) {
+            canvas.drawLine(x, 0f, x, height, rule)
+            x += SPACING
+        }
+    }
+
+    private fun drawCornell(canvas: Canvas, width: Float, height: Float, rule: Paint, dark: Boolean) {
+        // Cornell LSC uses a 2½″ cue column beside 6″ of notes and a 2″ summary on US Letter.
+        val margin = minOf(width, height) * 0.045f
+        val right = width - margin
+        val bottom = height - margin
+        val cue = margin + (right - margin) * CORNELL_CUE_FRACTION
+        val summary = bottom - height * CORNELL_SUMMARY_FRACTION
+
+        val ruleInset = minOf(SPACING / 3f, margin)
+        val ruling = Paint(rule).apply { alpha = (alpha * 0.76f).toInt() }
+        horizontalRules(canvas, cue + ruleInset, margin, right - ruleInset, summary - ruleInset, SPACING * 1.5f, ruling)
+
+        val divider = Paint(rule).apply {
+            color = if (dark) 0xA29BB2C9.toInt() else 0x9C394C66.toInt()
+            strokeWidth = rule.strokeWidth * 1.55f
+        }
+        canvas.drawRect(margin, margin, right, bottom, divider)
+        canvas.drawLine(margin, summary, right, summary, divider)
+        canvas.drawLine(cue, margin, cue, summary, divider)
+    }
+
+    private fun drawEnglish(canvas: Canvas, width: Float, height: Float, rule: Paint) {
+        val margin = SPACING / 2f
+        val guideGap = SPACING * 0.6f
+        val baseline = Paint(rule).apply { alpha = (alpha * 1.4f).toInt() }
+        val guide = dashedGuide(rule)
+        var top = SPACING
+        while (top + guideGap * 3f <= height - margin) {
+            canvas.drawLine(margin, top, width - margin, top, rule)
+            canvas.drawLine(margin, top + guideGap, width - margin, top + guideGap, guide)
+            canvas.drawLine(margin, top + guideGap * 2f, width - margin, top + guideGap * 2f, baseline)
+            canvas.drawLine(margin, top + guideGap * 3f, width - margin, top + guideGap * 3f, rule)
+            top += guideGap * 5f
+        }
+    }
+
+    private fun drawTian(canvas: Canvas, width: Float, height: Float, rule: Paint) {
+        val cell = SPACING * 2.5f
+        val minMargin = SPACING / 2f
+        val columns = ((width - 2f * minMargin) / cell).toInt()
+        val rows = ((height - 2f * minMargin) / cell).toInt()
+        if (columns < 1 || rows < 1) return
+
+        val left = (width - columns * cell) / 2f
+        val top = (height - rows * cell) / 2f
+        val right = width - left
+        val bottom = height - top
+        val guide = dashedGuide(rule)
+        canvas.drawRect(left, top, right, bottom, rule)
+        horizontalRules(canvas, left, top, right, bottom, cell, rule)
+        for (column in 1 until columns) {
+            val x = left + column * cell
+            canvas.drawLine(x, top, x, bottom, rule)
+        }
+        for (column in 0 until columns) {
+            val x = left + (column + 0.5f) * cell
+            canvas.drawLine(x, top, x, bottom, guide)
+        }
+        for (row in 0 until rows) {
+            val y = top + (row + 0.5f) * cell
+            canvas.drawLine(left, y, right, y, guide)
+        }
+    }
+
+    private fun dashedGuide(rule: Paint) = Paint(rule).apply {
+        alpha = (alpha * 0.8f).toInt()
+        val dash = maxOf(4f, strokeWidth * 2f)
+        pathEffect = DashPathEffect(floatArrayOf(dash, dash), 0f)
+    }
+
+    private fun horizontalRules(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        step: Float,
+        rule: Paint,
+    ) {
+        var y = top + step
+        while (y < bottom - rule.strokeWidth / 2f) {
+            canvas.drawLine(left, y, right, y, rule)
             y += step
-        }
-    }
-
-    private fun drawLines(canvas: Canvas, w: Float, h: Float, lineColor: Int) {
-        val paint = Paint().apply { color = lineColor; strokeWidth = 1f; style = Paint.Style.STROKE }
-        var y = GRID_SPACING_PX
-        while (y < h - 1) {
-            canvas.drawLine(0f, y, w, y, paint)
-            y += GRID_SPACING_PX
-        }
-    }
-
-    private fun drawEnglish(canvas: Canvas, w: Float, h: Float, color: Int) {
-        val solid = Paint().apply { this.color = color; strokeWidth = 1f }
-        val dashed = Paint(solid).apply { pathEffect = android.graphics.DashPathEffect(floatArrayOf(5f, 5f), 0f) }
-        var y = GRID_SPACING_PX * 2f
-        while (y < h - GRID_SPACING_PX) {
-            canvas.drawLine(0f, y, w, y, solid)
-            canvas.drawLine(0f, y - GRID_SPACING_PX * 0.45f, w, y - GRID_SPACING_PX * 0.45f, dashed)
-            canvas.drawLine(0f, y + GRID_SPACING_PX * 0.45f, w, y + GRID_SPACING_PX * 0.45f, dashed)
-            y += GRID_SPACING_PX * 2f
-        }
-    }
-
-    private fun drawTian(canvas: Canvas, w: Float, h: Float, color: Int) {
-        val cell = GRID_SPACING_PX * 2.5f
-        val paint = Paint().apply { this.color = color; strokeWidth = 1f; style = Paint.Style.STROKE }
-        val dashed = Paint(paint).apply { pathEffect = android.graphics.DashPathEffect(floatArrayOf(4f, 4f), 0f) }
-        var y = cell
-        while (y + cell < h) {
-            var x = cell
-            while (x + cell < w) {
-                canvas.drawRect(x, y, x + cell, y + cell, paint)
-                canvas.drawLine(x + cell / 2f, y, x + cell / 2f, y + cell, dashed)
-                canvas.drawLine(x, y + cell / 2f, x + cell, y + cell / 2f, dashed)
-                x += cell
-            }
-            y += cell
         }
     }
 }
