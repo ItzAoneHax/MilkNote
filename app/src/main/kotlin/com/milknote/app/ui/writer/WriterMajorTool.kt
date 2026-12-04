@@ -69,13 +69,13 @@ fun writerMinorSpec(tool: WriterMajorTool, settings: WriterToolSettings): Writer
             },
             tool = inkTool,
             colors = settings.palettes[inkTool].orEmpty().take(if (tool == WriterMajorTool.LASER) 3 else 5),
-            widths = if (tool == WriterMajorTool.LASER) emptyList() else listOf(0.4f, 0.7f, 1.2f),
+            widths = if (tool == WriterMajorTool.LASER) emptyList() else settings.widthsFor(inkTool),
         )
         WriterMajorTool.HIGHLIGHTER -> WriterMinorSpec(
             kind = WriterMinorKind.HIGHLIGHTER,
             tool = InkTool.HIGHLIGHTER,
             colors = settings.palettes[InkTool.HIGHLIGHTER].orEmpty().take(5),
-            widths = listOf(1.2f, 2f, 3f),
+            widths = settings.widthsFor(inkTool),
         )
         WriterMajorTool.ERASER -> WriterMinorSpec(
             kind = WriterMinorKind.ERASER,

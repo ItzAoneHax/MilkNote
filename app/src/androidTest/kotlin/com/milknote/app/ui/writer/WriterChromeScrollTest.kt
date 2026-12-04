@@ -166,7 +166,7 @@ class WriterChromeScrollTest {
         rule.setContent {
             MilkTheme {
                 PenSettingsDialog(InkTool.ERASER, settings, onDismiss = {}, onWidth = {}, onSelectColor = {},
-                    onColorDetail = {}, onEraseTarget = { tool, enabled -> settings = settings.setEraserTarget(tool, enabled) })
+                    onColorDetail = {}, onEraseTargets = { tools, enabled -> settings = settings.setEraserTargets(tools, enabled) })
             }
         }
         rule.onNodeWithText("擦除画笔").performScrollTo().performClick()

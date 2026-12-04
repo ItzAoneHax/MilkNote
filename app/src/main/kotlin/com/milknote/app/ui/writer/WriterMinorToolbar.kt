@@ -93,7 +93,7 @@ internal val WriterMinorBarThickness = 56.dp
 internal val WriterChromeHeight = WriterMajorToolbarHeight
 
 /** 辅助栏停靠边(拖拽柄拖到哪边就吸附哪边) */
-internal enum class MinorDock { TOP, BOTTOM, LEFT, RIGHT }
+enum class MinorDock { TOP, BOTTOM, LEFT, RIGHT }
 
 /** 悬浮笔匣常驻六工具(其余工具收进「更多工具」溢出菜单) */
 internal val dockCoreTools: List<WriterMajorTool> = listOf(BRUSH, HIGHLIGHTER, ERASER, SHAPE, LASER, READING)
@@ -554,8 +554,8 @@ private fun LazyListScope.minorToolItems(items: MinorItems, enabled: Boolean, sp
                     val width = spec.widths[index]
                     MinorWidthDot(
                         diameter = listOf(4.dp, 7.dp, 11.dp)[index],
-                        label = "笔触 ${index + 1}",
-                        selected = abs(state.tool.baseWidthMm - width) < 0.05f,
+                        label = "笔触 ${index + 1}，$width mm",
+                        selected = spec.widths.indexOf(state.tool.baseWidthMm) == index,
                         enabled = enabled,
                         tag = "writer-minor-width-$index",
                         onClick = { items.onWidth(width) },

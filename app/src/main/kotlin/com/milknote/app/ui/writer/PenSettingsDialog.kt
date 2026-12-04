@@ -87,7 +87,7 @@ import com.milknote.ink.model.ToolConfig
 import com.milknote.ink.render.StrokeRenderer
 import kotlin.math.roundToInt
 
-private val penWidthPresets = listOf(0.4f to "细", 0.7f to "中", 1.2f to "粗")
+private val penWidthLabels = listOf("细", "中", "粗")
 
 @Composable
 internal fun PenSettingsDialog(
@@ -102,13 +102,14 @@ internal fun PenSettingsDialog(
     onSaveEraserPreset: (String?, Float) -> Unit = { _, _ -> },
     onEquipEraserPreset: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteEraserPreset: (String) -> Unit = {},
-    onEraseTarget: (InkTool, Boolean) -> Unit = { _, _ -> },
+    onEraseTargets: (Set<InkTool>, Boolean) -> Unit = { _, _ -> },
     onAutoRevert: (Boolean) -> Unit = {},
     onGamma: (PressureGamma) -> Unit = {},
     presets: List<PenPreset> = emptyList(),
     onSavePreset: () -> Unit = {},
     onApplyPreset: (PenPreset) -> Unit = {},
     onClearPresets: () -> Unit = {},
+    onSaveWidthPresets: (InkTool, List<Float>) -> Unit = { _, _ -> },
 ) {
     if (tool == InkTool.ERASER) {
         val presets = settings.eraserPresets
@@ -168,7 +169,7 @@ internal fun PenSettingsDialog(
                     },
                     onEquip = onEquipEraserPreset,
                 )
-                EraserBehaviorSettings(settings, onEraseTarget, onAutoRevert)
+                EraserBehaviorSettings(settings, onEraseTargets, onAutoRevert)
             }
         }
         return
@@ -183,21 +184,37 @@ internal fun PenSettingsDialog(
         else -> "笔"
     }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
+    var editingWidths by rememberSaveable(tool) { mutableStateOf(false) }
+    val widthPresets = settings.widthsFor(tool)
+    if (editingWidths) {
+        PenWidthPresetEditor(tool, current.color, widthPresets, onClose = { editingWidths = false }) {
+            onSaveWidthPresets(tool, it)
+            editingWidths = false
+        }
+        return
+    }
+    var previewWidth by remember(tool) { mutableStateOf<Float?>(null) }
+    val preview = previewWidth?.let { current.copy(baseWidthMm = it) } ?: current
     val isSaved = presets.any { it.tool == current.tool && it.color == current.color && it.widthMm == current.baseWidthMm }
     ToolSettingsPanel(title = "${title}设置", tool = tool, color = current.color, onDismiss = onDismiss, scroll = penScroll) {
         ToolSettingsSection("笔触", trailing = {
-            Text("%.2f mm".format(current.baseWidthMm), style = MilkText.monoMeta, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("%.2f mm".format(preview.baseWidthMm), style = MilkText.monoMeta, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            MilkIconButton(MilkIcons.Edit, "编辑笔宽预设", { editingWidths = true }, iconSize = 16.dp)
         }) {
-            StrokePreview(current)
+            StrokePreview(preview)
             MilkSlider(
-                value = current.baseWidthMm, onValueChange = onWidth, valueRange = 0.2f..3f,
+                value = preview.baseWidthMm, onValueChange = { previewWidth = it }, valueRange = penWidthRange,
                 modifier = Modifier.semantics { contentDescription = "笔触粗细" },
+                onValueChangeFinished = {
+                    previewWidth?.let(onWidth)
+                    previewWidth = null
+                },
             )
             MilkSegmented(
-                options = penWidthPresets,
-                selected = penWidthPresets.firstOrNull { it.first == current.baseWidthMm },
-                label = { (mm, label) -> "$label · $mm mm" },
-                onSelect = { onWidth(it.first) },
+                options = penWidthLabels.indices.toList(),
+                selected = widthPresets.indexOf(preview.baseWidthMm).takeIf { it >= 0 },
+                label = { "${penWidthLabels[it]} · ${widthPresets[it]} mm" },
+                onSelect = { onWidth(widthPresets[it]) },
             )
         }
         if (tool in writingTools) {
@@ -268,6 +285,41 @@ internal fun PenSettingsDialog(
         MilkConfirmDialog("清空笔盒？", "将移除已收藏的 ${presets.size} 支笔。", "清空",
             onDismiss = { confirmClear = false },
             onConfirm = { onClearPresets(); confirmClear = false })
+    }
+}
+
+@Composable
+private fun PenWidthPresetEditor(
+    tool: InkTool,
+    color: Long,
+    widths: List<Float>,
+    onClose: () -> Unit,
+    onSave: (List<Float>) -> Unit,
+) {
+    var inputs by rememberSaveable(tool) { mutableStateOf(ArrayList(widths.map { it.toString() })) }
+    val values = inputs.map { it.trim().replace(',', '.').toFloatOrNull()?.takeIf { mm -> mm in penWidthRange } }
+    val valid = values.all { it != null }
+    ToolSettingsPanel(
+        title = "编辑笔宽预设", tool = tool, color = color, onDismiss = onClose,
+        scroll = rememberScrollState(),
+        footer = {
+            Spacer(Modifier.weight(1f))
+            MilkButton(label = "取消", variant = MilkButtonVariant.TEXT, onClick = onClose)
+            MilkButton(label = "保存", enabled = valid, onClick = { if (valid) onSave(values.filterNotNull()) })
+        },
+    ) {
+        ToolSettingsSection("笔宽预设", "0.2–3 mm") {
+            penWidthLabels.forEachIndexed { index, label ->
+                MilkTextField(
+                    value = inputs[index],
+                    onValueChange = { input -> inputs = ArrayList(inputs).apply { this[index] = input } },
+                    label = "${label}档 (mm)",
+                    inputModifier = Modifier.testTag("writer-pen-width-input-$index")
+                        .semantics { contentDescription = "${label}档粗细" },
+                    keyboardType = KeyboardType.Decimal,
+                )
+            }
+        }
     }
 }
 
@@ -363,17 +415,14 @@ private fun EraserSizePreview(diameter: Float, modifier: Modifier) {
 @Composable
 private fun EraserBehaviorSettings(
     settings: WriterToolSettings,
-    onEraseTarget: (InkTool, Boolean) -> Unit,
+    onEraseTargets: (Set<InkTool>, Boolean) -> Unit,
     onAutoRevert: (Boolean) -> Unit,
 ) {
     val eraseGroups = listOf(
         Triple("擦除画笔", listOf(InkTool.PEN, InkTool.BALL), "writer-eraser-target-ink"),
         Triple("擦除荧光笔", listOf(InkTool.HIGHLIGHTER), "writer-eraser-target-highlighter"),
         Triple("擦除图案笔", listOf(InkTool.DOODLE), "writer-eraser-target-doodle"),
-        Triple("擦除图形", listOf(
-            InkTool.LINE, InkTool.DASHED_LINE, InkTool.ARROW,
-            InkTool.RECT, InkTool.OVAL, InkTool.TRIANGLE, InkTool.STAR, InkTool.POLYGON,
-        ), "writer-eraser-target-shape"),
+        Triple("擦除图形", eraseShapeTools, "writer-eraser-target-shape"),
     )
     ToolSettingsSection("擦除内容", "碰到笔迹时整笔擦除，至少保留一类。") {
         eraseGroups.forEachIndexed { index, (label, tools, tag) ->
@@ -382,7 +431,7 @@ private fun EraserBehaviorSettings(
             PanelSwitchRow(
                 label = label, checked = checked, tag = tag,
                 enabled = !checked || settings.eraserTargets.any { it !in tools },
-                onChange = { enabled -> tools.forEach { onEraseTarget(it, enabled) } },
+                onChange = { enabled -> onEraseTargets(tools.toSet(), enabled) },
             )
         }
     }

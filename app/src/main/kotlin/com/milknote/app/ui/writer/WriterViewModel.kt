@@ -24,6 +24,8 @@ import com.milknote.app.graph.FunctionGraphRenderer
 import com.milknote.app.agent.WorkspaceElementSummaries
 import com.milknote.app.agent.WorkspaceElementTimestamps
 import com.milknote.app.di.ServiceLocator
+import com.milknote.app.ui.settings.AppSettings
+import com.milknote.app.ui.settings.AppSettingsStore
 import com.milknote.ink.input.InkAction
 import com.milknote.ink.input.InkController
 import com.milknote.ink.model.AnnotationCard
@@ -54,6 +56,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -125,7 +128,9 @@ private data class PageSnapshot(
     }
 }
 
-class WriterViewModel : ViewModel() {
+class WriterViewModel(
+    private val settingsStore: AppSettingsStore = ServiceLocator.appSettings,
+) : ViewModel() {
 
     private val repo = ServiceLocator.repository
 
@@ -1120,17 +1125,15 @@ class WriterViewModel : ViewModel() {
         if (controller.lassoArmed) controller.disarmLasso() else controller.armLasso()
     }
 
-    fun setLassoMode(mode: LassoMode) {
-        controller.setLassoMode(mode)
-        syncToolbarState()
-    }
+    fun setLassoMode(mode: LassoMode) = updateWriterPreferences { it.copy(lassoMode = mode) }
 
     fun toggleLassoFilter(filter: LassoContent) {
-        val next = controller.lassoFiltersSnapshot().toMutableSet().apply {
-            if (!add(filter)) remove(filter)
+        val enabled = filter !in _state.value.toolSettings.lassoFilters
+        updateWriterPreferences { settings ->
+            val filters = settings.lassoFilters
+            val updated = if (enabled) filters + filter else filters - filter
+            settings.copy(lassoFilters = updated.ifEmpty { LassoContent.entries.toSet() })
         }
-        controller.setLassoFilters(next)
-        syncToolbarState()
     }
 
     fun deleteSelection() = controller.deleteSelection() // 落盘经变更日志镜像
@@ -1878,13 +1881,49 @@ class WriterViewModel : ViewModel() {
         if (_state.value.toolSettings.eraserTemporary) toggleEraser()
     }
 
-    fun setColor(color: Long) = applyToolSettings(_state.value.toolSettings.selectColor(color))
+    fun setColor(color: Long) = updateCurrentPen { it.selectColor(color) }
 
-    fun setPaletteColor(index: Int, color: Long) = applyToolSettings(
-        _state.value.toolSettings.updatePaletteColor(index, color),
-    )
+    fun setPaletteColor(index: Int, color: Long) = updateCurrentPen { it.updatePaletteColor(index, color) }
 
-    fun setWidth(mm: Float) = applyToolSettings(_state.value.toolSettings.selectWidth(mm))
+    fun setWidth(mm: Float) = updateCurrentPen { it.selectWidth(mm) }
+
+    fun setWidthPresets(tool: InkTool, widths: List<Float>) =
+        updateWriterPreferences { it.editWidthPresets(tool, widths) }
+
+    fun setWriterDock(dock: MinorDock) {
+        ServiceLocator.appScope.launch(Dispatchers.Main.immediate) {
+            try {
+                settingsStore.setWriterDock(dock)
+            } catch (_: java.io.IOException) {
+                toast("笔匣位置保存失败，请重试")
+            }
+        }
+    }
+
+    private fun updateCurrentPen(transform: (WriterToolSettings) -> WriterToolSettings) {
+        val tool = _state.value.toolSettings.currentTool
+        updateWriterPreferences { transform(it.selectTool(tool)) }
+    }
+
+    private var pendingWriterWrites = 0
+
+    private fun updateWriterPreferences(transform: (WriterToolSettings) -> WriterToolSettings) {
+        applyToolSettings(transform(_state.value.toolSettings))
+        pendingWriterWrites++
+        ServiceLocator.appScope.launch(Dispatchers.Main.immediate) {
+            try {
+                settingsStore.updateWriterTools(transform)
+            } catch (_: java.io.IOException) {
+                toast("工具设置保存失败，请重试")
+            } finally {
+                pendingWriterWrites--
+            }
+            if (pendingWriterWrites == 0) {
+                val saved = try { settingsStore.flow.first() } catch (_: java.io.IOException) { null }
+                if (saved != null && pendingWriterWrites == 0) restoreWriterPreferences(saved)
+            }
+        }
+    }
 
     fun selectEraserPreset(id: String) {
         setTool(InkTool.ERASER)
@@ -1898,9 +1937,9 @@ class WriterViewModel : ViewModel() {
     fun deleteEraserPreset(id: String) = updateEraserPresets { it.delete(id) }
 
     private fun updateEraserPresets(transform: (EraserPresets) -> EraserPresets) {
-        viewModelScope.launch {
+        ServiceLocator.appScope.launch(Dispatchers.Main.immediate) {
             try {
-                ServiceLocator.appSettings.updateEraserPresets { transform(EraserPresets.decode(it)).encode() }
+                settingsStore.updateEraserPresets { transform(EraserPresets.decode(it)).encode() }
             } catch (_: java.io.IOException) {
                 toast("橡皮预设保存失败，请重试")
             }
@@ -1908,15 +1947,14 @@ class WriterViewModel : ViewModel() {
     }
 
     /** 橡皮内容开关(千本 P019);切换时保持临时橡皮态不跳笔 */
-    fun setEraserTarget(tool: InkTool, enabled: Boolean) =
-        applyToolSettings(_state.value.toolSettings.setEraserTarget(tool, enabled))
+    fun setEraserTargets(tools: Set<InkTool>, enabled: Boolean) =
+        updateWriterPreferences { it.setEraserTargets(tools, enabled) }
 
     fun setEraserAutoRevert(enabled: Boolean) =
-        applyToolSettings(_state.value.toolSettings.setEraserAutoRevert(enabled))
+        updateWriterPreferences { it.setEraserAutoRevert(enabled) }
 
     /** 当前笔压感档(千本钢笔「笔尖」/画笔「压感灵敏度」) */
-    fun setPenGamma(gamma: PressureGamma) =
-        applyToolSettings(_state.value.toolSettings.selectPressureGamma(gamma))
+    fun setPenGamma(gamma: PressureGamma) = updateCurrentPen { it.selectPressureGamma(gamma) }
 
     // ---- 笔盒收藏(DESIGN-V2 pop-pen):当前书写笔的 工具/墨色/粗细 一键收藏,DataStore 持久化 ----
 
@@ -1933,25 +1971,38 @@ class WriterViewModel : ViewModel() {
             name = "${penLabel(t.tool)} · #${"%06X".format(0xFFFFFFL and t.color)} · ${"%.1f".format(t.baseWidthMm)}mm",
             tool = t.tool, color = t.color, widthMm = t.baseWidthMm,
         )
-        if (penPresets.value.any { it.id == preset.id }) {
-            toast("这支笔已在笔盒中")
-            return
+        ServiceLocator.appScope.launch(Dispatchers.Main.immediate) {
+            var added = false
+            if (persistPenPresets { presets ->
+                    added = presets.none { it.id == preset.id }
+                    if (added) presets + preset else presets
+                }) {
+                toast(if (added) "已收藏到笔盒" else "这支笔已在笔盒中")
+            }
         }
-        persistPenPresets(penPresets.value + preset)
-        toast("已收藏到笔盒")
     }
 
-    fun applyPenPreset(p: PenPreset) = applyToolSettings(
-        _state.value.toolSettings.selectTool(p.tool).selectColor(p.color).selectWidth(p.widthMm),
-    )
+    fun applyPenPreset(p: PenPreset) =
+        updateWriterPreferences { it.selectTool(p.tool).selectColor(p.color).selectWidth(p.widthMm) }
 
-    fun deletePenPreset(id: String) = persistPenPresets(penPresets.value.filter { it.id != id })
+    fun deletePenPreset(id: String) {
+        ServiceLocator.appScope.launch(Dispatchers.Main.immediate) {
+            persistPenPresets { presets -> presets.filter { it.id != id } }
+        }
+    }
 
-    fun clearPenPresets() = persistPenPresets(emptyList())
+    fun clearPenPresets() {
+        ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { persistPenPresets { emptyList() } }
+    }
 
-    private fun persistPenPresets(list: List<PenPreset>) {
-        penPresets.value = list
-        viewModelScope.launch(Dispatchers.IO) { ServiceLocator.appSettings.setPenPresets(PenPresets.encode(list)) }
+    private suspend fun persistPenPresets(transform: (List<PenPreset>) -> List<PenPreset>): Boolean {
+        return try {
+            settingsStore.updatePenPresets { PenPresets.encode(transform(PenPresets.decode(it))) }
+            true
+        } catch (_: java.io.IOException) {
+            toast("笔盒保存失败，请重试")
+            false
+        }
     }
 
     private fun penLabel(tool: InkTool): String = when (tool) {
@@ -1970,7 +2021,13 @@ class WriterViewModel : ViewModel() {
         splitController.eraserTargets = settings.eraserTargets
         splitController.eraserAutoRevert = settings.eraserAutoRevert
         splitController.tool = settings.effective
-        _state.value = _state.value.copy(toolSettings = settings)
+        if (controller.lassoMode != settings.lassoMode) controller.setLassoMode(settings.lassoMode)
+        if (controller.lassoFilters != settings.lassoFilters) controller.setLassoFilters(settings.lassoFilters)
+        _state.value = _state.value.copy(
+            toolSettings = settings,
+            lassoMode = settings.lassoMode,
+            lassoFilters = settings.lassoFilters,
+        )
     }
 
     fun undo() { controller.undo() }
@@ -2107,17 +2164,25 @@ class WriterViewModel : ViewModel() {
     init {
         // 设置 → 压感曲线档(笔宽是样式,换档即时生效)/ 前置缓冲开关
         viewModelScope.launch {
-            ServiceLocator.appSettings.flow.collect { s ->
+            settingsStore.flow.collect { s ->
                 frontBufferFlag = s.frontBufferInk
-                val settings = _state.value.toolSettings.withPressureGamma(s.pressureGamma)
-                    .copy(eraserPresets = EraserPresets.decode(s.eraserPresets))
-                applyToolSettings(settings)
+                if (pendingWriterWrites == 0) restoreWriterPreferences(s)
                 _state.value = _state.value.copy(
                     frontBufferEnabled = s.frontBufferInk,
                 )
                 penPresets.value = PenPresets.decode(s.penPresets)
             }
         }
+    }
+
+    private fun restoreWriterPreferences(saved: AppSettings) {
+        val current = _state.value.toolSettings
+        val settings = saved.writerTools.withPressureGamma(saved.pressureGamma).copy(
+            currentTool = current.currentTool,
+            eraserTemporary = current.eraserTemporary,
+            eraserPresets = EraserPresets.decode(saved.eraserPresets),
+        )
+        if (settings != current) applyToolSettings(settings)
     }
 }
 

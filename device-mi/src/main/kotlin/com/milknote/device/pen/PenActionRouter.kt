@@ -1,10 +1,14 @@
 package com.milknote.device.pen
 
 import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -30,10 +34,10 @@ object PenMappingCodec {
  * - 设置页「笔与手势」可改绑;「恢复默认」重置
  */
 class PenActionRouter(
-    context: Context,
+    private val store: DataStore<Preferences>,
     private val scope: CoroutineScope,
 ) {
-    private val store = context.penMappingStore
+    constructor(context: Context, scope: CoroutineScope) : this(context.penMappingStore, scope)
 
     private val _mapping = MutableStateFlow(DEFAULT_MAPPING)
     val mapping: StateFlow<Map<PenTrigger, PenAction>> = _mapping
@@ -41,38 +45,32 @@ class PenActionRouter(
     init {
         scope.launch {
             store.data.collect { prefs ->
-                prefs[MAPPING_KEY]?.let { raw ->
-                    PenMappingCodec.parse(raw)?.let { loaded ->
-                        // 迁移:M1 期因系统长按占用把 PRIMARY_LONG 存为 NONE;
-                        // gb_boosting 接管后(PEN-ADAPTATION §4.1-3)恢复 SNIP 默认
-                        val migrated = if (loaded[PenTrigger.PRIMARY_LONG] == PenAction.NONE &&
-                            DEFAULT_MAPPING[PenTrigger.PRIMARY_LONG] == PenAction.SNIP
-                        ) {
-                            loaded + (PenTrigger.PRIMARY_LONG to PenAction.SNIP)
-                        } else loaded
-                        _mapping.value = migrated
-                        if (migrated != loaded) {
-                            store.edit { it[MAPPING_KEY] = PenMappingCodec.serialize(migrated) }
-                        }
-                    }
-                }
+                _mapping.value = prefs[MAPPING_KEY]?.let(PenMappingCodec::parse) ?: DEFAULT_MAPPING
             }
         }
     }
 
     fun actionOf(trigger: PenTrigger): PenAction = _mapping.value[trigger] ?: PenAction.NONE
 
-    /** 改绑;持久化失败仅保内存 */
     fun rebind(trigger: PenTrigger, action: PenAction) {
-        _mapping.value = _mapping.value + (trigger to action)
-        scope.launch {
-            store.edit { it[MAPPING_KEY] = PenMappingCodec.serialize(_mapping.value) }
-        }
+        updateMapping { it + (trigger to action) }
     }
 
     fun resetDefault() {
-        _mapping.value = DEFAULT_MAPPING
-        scope.launch { store.edit { it[MAPPING_KEY] = PenMappingCodec.serialize(DEFAULT_MAPPING) } }
+        updateMapping { DEFAULT_MAPPING }
+    }
+
+    private fun updateMapping(transform: (Map<PenTrigger, PenAction>) -> Map<PenTrigger, PenAction>) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                store.edit { prefs ->
+                    val previous = prefs[MAPPING_KEY]?.let(PenMappingCodec::parse) ?: DEFAULT_MAPPING
+                    prefs[MAPPING_KEY] = PenMappingCodec.serialize(transform(previous))
+                }
+            } catch (error: IOException) {
+                android.util.Log.w("PenActionRouter", "Unable to save stylus mapping", error)
+            }
+        }
     }
 
     companion object {

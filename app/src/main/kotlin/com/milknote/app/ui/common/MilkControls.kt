@@ -227,6 +227,7 @@ fun MilkSlider(
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     trackBrush: Brush? = null,
     enabled: Boolean = true,
+    onValueChangeFinished: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val dark = LocalMilkDark.current
@@ -241,6 +242,7 @@ fun MilkSlider(
         modifier = modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.45f),
         enabled = enabled,
         valueRange = valueRange,
+        onValueChangeFinished = onValueChangeFinished,
         thumb = {
             Box(
                 Modifier

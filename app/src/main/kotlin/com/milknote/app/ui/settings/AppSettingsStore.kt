@@ -1,12 +1,18 @@
 package com.milknote.app.ui.settings
 
 import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.milknote.app.ui.writer.WriterToolSettings
+import com.milknote.app.ui.writer.MinorDock
+import com.milknote.app.ui.writer.readWriterTools
+import com.milknote.app.ui.writer.updateWriterTools
 import com.milknote.ink.input.PenHoldAction
 import com.milknote.ink.model.PressureGamma
 import kotlinx.coroutines.flow.Flow
@@ -34,15 +40,16 @@ data class AppSettings(
     val penPresets: String = "",           // 笔盒收藏(编码字符串,见 WriterToolSettings.PenPreset)
     val eraserPresets: String = "",
     val penHoldActions: Set<PenHoldAction> = PenHoldAction.defaults,
+    val writerTools: WriterToolSettings = WriterToolSettings(),
+    val writerDock: MinorDock = MinorDock.TOP,
 )
 
 /**
  * 设置持久化(DataStore Preferences)。
  * 压感曲线档作用于渲染(笔宽是样式),换档后全页笔迹按新档重绘。
  */
-class AppSettingsStore(context: Context) {
-
-    private val store = context.settingsStore
+class AppSettingsStore internal constructor(private val store: DataStore<Preferences>) {
+    constructor(context: Context) : this(context.settingsStore)
 
     val flow: Flow<AppSettings> = store.data.map { prefs ->
         val disabledPenHoldActions = prefs[KEY_DISABLED_PEN_HOLD_ACTIONS].orEmpty()
@@ -62,6 +69,8 @@ class AppSettingsStore(context: Context) {
             penPresets = prefs[KEY_PEN_PRESETS] ?: "",
             eraserPresets = prefs[KEY_ERASER_PRESETS] ?: "",
             penHoldActions = PenHoldAction.entries.filterNot { it.id in disabledPenHoldActions }.toSet(),
+            writerTools = prefs.readWriterTools(),
+            writerDock = MinorDock.entries.firstOrNull { it.name == prefs[KEY_WRITER_DOCK] } ?: MinorDock.TOP,
         )
     }
 
@@ -105,8 +114,16 @@ class AppSettingsStore(context: Context) {
         store.edit { it[KEY_SWIPE_NEW_PAGE] = enabled }
     }
 
-    suspend fun setPenPresets(encoded: String) {
-        store.edit { it[KEY_PEN_PRESETS] = encoded }
+    suspend fun updatePenPresets(transform: (String) -> String) {
+        store.edit { it[KEY_PEN_PRESETS] = transform(it[KEY_PEN_PRESETS].orEmpty()) }
+    }
+
+    suspend fun updateWriterTools(transform: (WriterToolSettings) -> WriterToolSettings) {
+        store.edit { it.updateWriterTools(transform) }
+    }
+
+    suspend fun setWriterDock(dock: MinorDock) {
+        store.edit { it[KEY_WRITER_DOCK] = dock.name }
     }
 
     suspend fun updateEraserPresets(transform: (String) -> String) {
@@ -134,5 +151,6 @@ class AppSettingsStore(context: Context) {
         val KEY_PEN_PRESETS = stringPreferencesKey("pen_presets")
         val KEY_ERASER_PRESETS = stringPreferencesKey("eraser_presets")
         val KEY_DISABLED_PEN_HOLD_ACTIONS = stringSetPreferencesKey("disabled_pen_hold_actions")
+        val KEY_WRITER_DOCK = stringPreferencesKey("writer_dock")
     }
 }

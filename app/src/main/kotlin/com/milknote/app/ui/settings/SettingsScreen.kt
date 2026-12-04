@@ -190,17 +190,17 @@ fun SettingsScreen(onBack: () -> Unit, initialPage: String = "appearance") {
                 when (p) {
                     "appearance" -> AppearancePage(
                         appSettings = appSettings,
-                        setThemeMode = { scope.launch { settings.setThemeMode(it) } },
-                        setDefaultPaper = { scope.launch { settings.setDefaultPaper(it) } },
-                        setDefaultPaperColor = { scope.launch { settings.setDefaultPaperColor(it) } },
-                        setBookshelfList = { scope.launch { settings.setBookshelfListView(it) } },
+                        setThemeMode = { ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { settings.setThemeMode(it) } },
+                        setDefaultPaper = { ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { settings.setDefaultPaper(it) } },
+                        setDefaultPaperColor = { ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { settings.setDefaultPaperColor(it) } },
+                        setBookshelfList = { ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { settings.setBookshelfListView(it) } },
                     )
                     "writing" -> WritingPage(
                         appSettings = appSettings,
-                        setPressure = { scope.launch { settings.setPressureGamma(it) } },
-                        setFrontBuffer = { scope.launch { settings.setFrontBufferInk(it) } },
-                        setSwipeNewPage = { scope.launch { settings.setSwipeNewPage(it) } },
-                        setPenHoldAction = { action, enabled -> scope.launch { settings.setPenHoldAction(action, enabled) } },
+                        setPressure = { ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { settings.setPressureGamma(it) } },
+                        setFrontBuffer = { ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { settings.setFrontBufferInk(it) } },
+                        setSwipeNewPage = { ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { settings.setSwipeNewPage(it) } },
+                        setPenHoldAction = { action, enabled -> ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { settings.setPenHoldAction(action, enabled) } },
                     )
                     "pen" -> PenPage(
                         mapping = mapping,
@@ -765,7 +765,6 @@ private fun ShortcutsPage() {
 @Composable
 private fun StoragePage(appSettings: AppSettings, onToast: (String) -> Unit) {
     val settings = ServiceLocator.appSettings
-    val scope = rememberCoroutineScope()
 
     SettingsPageHeader("存储与更新", "本地 .milk 目录存储、回收站清理与局域网更新")
     SettingsGroup {
@@ -795,7 +794,7 @@ private fun StoragePage(appSettings: AppSettings, onToast: (String) -> Unit) {
                     options = trashDaysOptions,
                     selected = appSettings.trashDays,
                     label = ::trashDaysLabel,
-                    onSelect = { days -> scope.launch { settings.setTrashDays(days) } },
+                    onSelect = { days -> ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { settings.setTrashDays(days) } },
                     modifier = Modifier.width(204.dp),
                 )
             }

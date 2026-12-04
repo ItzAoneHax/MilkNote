@@ -7,15 +7,16 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.milknote.app.di.ServiceLocator
+import com.milknote.app.ui.settings.AppSettingsStore
 import com.milknote.notes.model.NotebookMeta
 import com.milknote.notes.storage.MilkArchiveImporter
+import com.milknote.notes.storage.NotebookRepository
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -33,9 +34,10 @@ sealed interface BookshelfNav {
     data class Folder(val name: String) : BookshelfNav
 }
 
-class BookshelfViewModel : ViewModel() {
-
-    private val repo = ServiceLocator.repository
+class BookshelfViewModel(
+    private val repo: NotebookRepository = ServiceLocator.repository,
+    private val settingsStore: AppSettingsStore = ServiceLocator.appSettings,
+) : ViewModel() {
 
     private val _notebooks = MutableStateFlow<List<NotebookMeta>>(emptyList())
     val notebooks: StateFlow<List<NotebookMeta>> = _notebooks
@@ -76,22 +78,21 @@ class BookshelfViewModel : ViewModel() {
     private val _covers = MutableStateFlow<Map<String, androidx.compose.ui.graphics.ImageBitmap>>(emptyMap())
     val covers: StateFlow<Map<String, androidx.compose.ui.graphics.ImageBitmap>> = _covers
     private var coverJob: kotlinx.coroutines.Job? = null
+    private var trashDays: Int? = null
 
     init {
-        // 书架默认视图与回收站保留天数来自设置;启动时先按保留天数清理过期回收站,再首次刷新
-        viewModelScope.launch(Dispatchers.IO) {
-            val s = ServiceLocator.appSettings.flow.first()
-            trashDays = s.trashDays
-            withContext(Dispatchers.Main) { _listView.value = s.bookshelfListView }
-            repo.purgeExpiredTrash(trashDays)
-            withContext(Dispatchers.Main) { refresh() }
+        viewModelScope.launch {
+            settingsStore.flow.collect { settings ->
+                val firstLoad = trashDays == null
+                trashDays = settings.trashDays
+                _listView.value = settings.bookshelfListView
+                if (firstLoad) refresh()
+            }
         }
     }
 
-    private var trashDays: Int = 30
-
     fun refresh() {
-        repo.purgeExpiredTrash(trashDays)
+        trashDays?.let { repo.purgeExpiredTrash(it) }
         loaded = repo.listNotebooks(includeTrashed = false)
         trashedLoaded = repo.listTrashedNotebooks()
         _allLiveNotebooks.value = loaded
@@ -120,8 +121,13 @@ class BookshelfViewModel : ViewModel() {
 
     /** 网格 / 列表视图切换会持久化为书架默认视图 */
     fun setListView(list: Boolean) {
-        _listView.value = list
-        viewModelScope.launch(Dispatchers.IO) { ServiceLocator.appSettings.setBookshelfListView(list) }
+        ServiceLocator.appScope.launch(Dispatchers.Main.immediate) {
+            try {
+                settingsStore.setBookshelfListView(list)
+            } catch (_: java.io.IOException) {
+                events.tryEmit(BookshelfEvent.Message("书架视图保存失败，请重试"))
+            }
+        }
     }
 
     fun toggleRail() {

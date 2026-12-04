@@ -207,7 +207,7 @@ fun WriterScreen(
         mutableStateOf<WriterRailMode?>(null)
     }
     var minorCollapsed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    var minorDock by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(MinorDock.TOP) }
+    val minorDock = appSettings.writerDock
     var dockPreview by remember { mutableStateOf<MinorDock?>(null) }
     var centralPanelState by remember { mutableStateOf(WriterPanelState()) }
     var detailTool by remember { mutableStateOf<InkTool?>(null) }
@@ -707,7 +707,7 @@ fun WriterScreen(
                 val target = nearestDock(handleCenter.x + dragged.x, handleCenter.y + dragged.y)
                 if (target != minorDock) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    minorDock = target
+                    vm.setWriterDock(target)
                 }
                 dockPreview = null
             }
@@ -980,7 +980,7 @@ fun WriterScreen(
                         onSaveEraserPreset = vm::saveEraserPreset,
                         onEquipEraserPreset = vm::equipEraserPreset,
                         onDeleteEraserPreset = vm::deleteEraserPreset,
-                        onEraseTarget = vm::setEraserTarget,
+                        onEraseTargets = vm::setEraserTargets,
                         onAutoRevert = vm::setEraserAutoRevert,
                         onGamma = vm::setPenGamma,
                         presets = penPresets,
@@ -990,6 +990,7 @@ fun WriterScreen(
                             detailTool = preset.tool
                         },
                         onClearPresets = vm::clearPenPresets,
+                        onSaveWidthPresets = vm::setWidthPresets,
                     )
                 }
             } else {

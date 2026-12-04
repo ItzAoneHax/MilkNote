@@ -10,9 +10,12 @@ import com.milknote.app.ui.theme.InkBlueArgb
 import com.milknote.app.ui.theme.InkGreenArgb
 import com.milknote.app.ui.theme.InkPurpleArgb
 import com.milknote.app.ui.theme.InkRedArgb
+import com.milknote.ink.model.LassoContent
+import com.milknote.ink.model.LassoMode
 import com.milknote.ink.model.InkTool
 import com.milknote.ink.model.PressureGamma
 import com.milknote.ink.model.ToolConfig
+import com.milknote.ink.model.isShape
 
 /** 笔盒收藏:一支笔的 工具 + 墨色 + 粗细(DESIGN-V2 pop-pen);以 "tool|color|width|name;…" 编码存入设置 */
 data class PenPreset(
@@ -39,8 +42,10 @@ object PenPresets {
 }
 
 internal val writingTools = listOf(InkTool.PEN, InkTool.BALL, InkTool.HIGHLIGHTER, InkTool.DOODLE)
+internal val configurablePens = writingTools + InkTool.LASER
+internal val penWidthRange = 0.2f..3f
 
-/** 书写工具各自独立的样式与色板;只随书写页 ViewModel 保留,不改笔迹数据。 */
+/** 每种笔独立的样式与色板，以及橡皮和套索的偏好。 */
 data class WriterToolSettings(
     val currentTool: InkTool = InkTool.PEN,
     val configs: Map<InkTool, ToolConfig> = defaultToolConfigs,
@@ -51,6 +56,9 @@ data class WriterToolSettings(
     val eraserAutoRevert: Boolean = false,
     /** 单笔压感档覆盖(千本「笔尖/压感灵敏度」);缺省用全局设置档 */
     val gammaOverrides: Map<InkTool, PressureGamma> = emptyMap(),
+    val widthPresets: Map<InkTool, List<Float>> = emptyMap(),
+    val lassoMode: LassoMode = LassoMode.FREEHAND,
+    val lassoFilters: Set<LassoContent> = LassoContent.entries.toSet(),
 ) {
     val eraserWidthMm: Float get() = eraserPresets.selected.diameterMm
 
@@ -71,7 +79,11 @@ data class WriterToolSettings(
 
     /** 橡皮内容开关(千本 P019:擦除画笔/荧光笔/涂鸦笔…);不可关闭最后一类,避免橡皮失效难排查 */
     fun setEraserTarget(tool: InkTool, enabled: Boolean): WriterToolSettings {
-        val updated = (if (enabled) eraserTargets + tool else eraserTargets - tool)
+        return setEraserTargets(setOf(tool), enabled)
+    }
+
+    fun setEraserTargets(tools: Set<InkTool>, enabled: Boolean): WriterToolSettings {
+        val updated = if (enabled) eraserTargets + tools else eraserTargets - tools
         if (updated.isEmpty()) return this
         return copy(eraserTargets = updated)
     }
@@ -91,8 +103,23 @@ data class WriterToolSettings(
     }
 
     fun selectWidth(mm: Float): WriterToolSettings {
-        if (currentTool !in writingTools && currentTool != InkTool.LASER) return this
-        return updateCurrent(current.copy(baseWidthMm = mm.coerceIn(0.2f, 3f)))
+        if (currentTool !in configurablePens || !mm.isFinite()) return this
+        return updateCurrent(current.copy(baseWidthMm = mm.coerceIn(penWidthRange)))
+    }
+
+    fun widthsFor(tool: InkTool): List<Float> = widthPresets[tool] ?: when (tool) {
+        InkTool.HIGHLIGHTER -> listOf(1.2f, 2f, 3f)
+        else -> listOf(0.4f, 0.7f, 1.2f)
+    }
+
+    fun editWidthPresets(tool: InkTool, widths: List<Float>): WriterToolSettings {
+        if (tool !in configurablePens || widths.size != 3 || widths.any { it !in penWidthRange }) return this
+        val config = configs.getValue(tool)
+        val slot = widthsFor(tool).indexOf(config.baseWidthMm)
+        return copy(
+            widthPresets = widthPresets + (tool to widths),
+            configs = if (slot == -1) configs else configs + (tool to config.copy(baseWidthMm = widths[slot])),
+        )
     }
 
     /** 自定义颜色写回当前笔的对应色板槽位,并同步当前墨色。 */
@@ -127,11 +154,9 @@ private val defaultToolConfigs = mapOf(
 )
 
 /** 橡皮默认可擦全部笔迹类(画笔/圆珠/荧光/图案/图形);胶带/图片/文本卡不走橡皮(千本胶带擦除为有意差异) */
-private val defaultEraseTargets: Set<InkTool> = setOf(
-    InkTool.PEN, InkTool.BALL, InkTool.HIGHLIGHTER, InkTool.DOODLE,
-    InkTool.LINE, InkTool.DASHED_LINE, InkTool.ARROW,
-    InkTool.RECT, InkTool.OVAL, InkTool.TRIANGLE, InkTool.STAR, InkTool.POLYGON,
-)
+internal val eraseShapeTools = InkTool.entries.filter { it.isShape }
+private val defaultEraseTargets: Set<InkTool> =
+    setOf(InkTool.PEN, InkTool.BALL, InkTool.HIGHLIGHTER, InkTool.DOODLE) + eraseShapeTools
 
 private val defaultToolPalettes = mapOf(
     InkTool.PEN to listOf(
