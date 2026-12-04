@@ -20,11 +20,14 @@ class PaperTemplateRenderTest {
                 val bitmap = render("cornell", width, height, paperColor)
 
                 // Coordinates from the 2.5:6 column split and 2:11 summary height.
-                val margin = minOf(width, height) * 0.045f
+                val margin = 22f
                 val cueX = (margin + (width - 2 * margin) * 2.5f / 8.5f).roundToInt()
                 val summaryY = (height - margin - height * 2f / 11f).roundToInt()
                 val cueCenter = cueX / 2
                 val notesCenter = (cueX + width) / 2
+                val ruled = render("line", width, height, paperColor)
+                assertEquals(ruled.getPixel(notesCenter, 42), bitmap.getPixel(notesCenter, 42))
+                assertEquals(paperColor, bitmap.getPixel(cueCenter, margin.toInt()))
                 assertRuleNear(bitmap, cueX, height / 2, paperColor)
                 assertRuleNear(bitmap, cueCenter, summaryY, paperColor)
                 assertRuleNear(bitmap, notesCenter, summaryY, paperColor)

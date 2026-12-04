@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -14,12 +15,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import com.milknote.app.di.ServiceLocator
 import com.milknote.app.ui.theme.MilkTheme
 import com.milknote.ink.input.PenHoldAction
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
@@ -79,6 +82,29 @@ class SettingsSearchInteractionTest {
             rule.onNodeWithText("未找到匹配的设置").assertDoesNotExist()
         } finally {
             runBlocking { store.setDefaultPaperColor(previous) }
+        }
+    }
+
+    @Test
+    fun longPressPreviewsDefaultPaperWithoutSelectingIt() {
+        val store = ServiceLocator.appSettings
+        val previous = runBlocking { store.flow.first().defaultPaper }
+        try {
+            runBlocking { store.setDefaultPaper("dot") }
+            showSearch()
+            rule.onNodeWithTag("settings-search").performTextInput("默认纸纹")
+            val cornell = rule.onNodeWithTag("paper-kind-cornell")
+            cornell.performScrollTo().performTouchInput { longClick() }
+            rule.onNodeWithText("康奈尔预览").assertIsDisplayed()
+            rule.onNodeWithTag("default-paper-preview").assertIsDisplayed()
+            assertEquals("dot", runBlocking { store.flow.first().defaultPaper })
+
+            rule.onNodeWithContentDescription("关闭康奈尔预览").performClick()
+            rule.onNodeWithTag("default-paper-preview").assertDoesNotExist()
+            cornell.performClick()
+            runBlocking { withTimeout(5_000) { store.flow.first { it.defaultPaper == "cornell" } } }
+        } finally {
+            runBlocking { store.setDefaultPaper(previous) }
         }
     }
 

@@ -6,9 +6,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -39,12 +40,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkText
+import com.milknote.ink.model.StrokeGeom
 import com.milknote.ink.render.PaperRenderer
 import com.milknote.notes.model.COVER_COLORS
 import com.milknote.notes.model.PAGE_ORIENTATIONS
@@ -52,6 +56,7 @@ import com.milknote.notes.model.PAGE_SIZES_MM
 import com.milknote.notes.model.PAPER_COLORS
 import com.milknote.notes.model.PAPER_KINDS
 import com.milknote.notes.model.PURPOSE_TAGS
+import com.milknote.notes.model.PageSpec
 
 /** 小样适度降低纸纹密度，让每种模板的结构在选择器中仍清晰可辨。 */
 @Composable
@@ -89,6 +94,25 @@ fun NotebookPaperPattern(
     }
 }
 
+@Composable
+internal fun PaperPagePreview(spec: PageSpec, longEdge: Dp, modifier: Modifier = Modifier) {
+    val color = paperColorFromHex(spec.paperColor)
+    val pageSize = Size(spec.widthMm * StrokeGeom.MM_TO_PX, spec.heightMm * StrokeGeom.MM_TO_PX)
+    val ratio = pageSize.width / pageSize.height
+    val shape = RoundedCornerShape(MilkRadius.xs)
+    NotebookPaperPattern(
+        kind = spec.paper,
+        paperColor = color,
+        pageSizePx = pageSize,
+        modifier = modifier
+            .width(longEdge * minOf(1f, ratio))
+            .aspectRatio(ratio)
+            .clip(shape)
+            .background(color)
+            .border(1.dp, MaterialTheme.colorScheme.outline, shape),
+    )
+}
+
 /** 纸纹选择:7 项 × 50dp 宽一行排齐(纸样 44×54、间距 6),选中描边顺滑过渡 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -97,6 +121,7 @@ fun PaperKindSelector(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
     paperColor: Color = Color.White,
+    onPreview: ((String) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     FlowRow(
@@ -118,9 +143,17 @@ fun PaperKindSelector(
                 Modifier
                     .widthIn(min = 50.dp)
                     .clip(RoundedCornerShape(MilkRadius.sm))
-                    .selectable(selected = active, role = Role.RadioButton, onClick = { onSelect(id) })
+                    .combinedClickable(
+                        role = Role.RadioButton,
+                        onClick = { onSelect(id) },
+                        onLongClickLabel = "预览${label}纸纹",
+                        onLongClick = onPreview?.let { preview -> { preview(id) } },
+                    )
                     .testTag("paper-kind-$id")
-                    .semantics { contentDescription = "${label}纸纹${if (active) "，已选中" else ""}" }
+                    .semantics {
+                        this.selected = active
+                        contentDescription = "${label}纸纹${if (active) "，已选中" else ""}"
+                    }
                     .padding(3.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {

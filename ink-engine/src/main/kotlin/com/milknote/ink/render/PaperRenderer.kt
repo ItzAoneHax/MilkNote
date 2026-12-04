@@ -33,7 +33,7 @@ object PaperRenderer {
             "dot" -> drawDots(canvas, width, height, rule)
             "line" -> drawRuled(canvas, width, height, rule)
             "grid" -> drawGrid(canvas, width, height, rule)
-            "cornell" -> drawCornell(canvas, width, height, rule, dark)
+            "cornell" -> drawCornell(canvas, width, height, rule)
             "english" -> drawEnglish(canvas, width, height, rule)
             "tian" -> drawTian(canvas, width, height, rule)
         }
@@ -73,23 +73,20 @@ object PaperRenderer {
         }
     }
 
-    private fun drawCornell(canvas: Canvas, width: Float, height: Float, rule: Paint, dark: Boolean) {
+    private fun drawCornell(canvas: Canvas, width: Float, height: Float, rule: Paint) {
         // Cornell LSC uses a 2½″ cue column beside 6″ of notes and a 2″ summary on US Letter.
-        val margin = minOf(width, height) * 0.045f
+        val margin = minOf(PAGE_MARGIN, minOf(width, height) * 0.09f)
         val right = width - margin
-        val bottom = height - margin
         val cue = margin + (right - margin) * CORNELL_CUE_FRACTION
-        val summary = bottom - height * CORNELL_SUMMARY_FRACTION
+        val summary = height - margin - height * CORNELL_SUMMARY_FRACTION
 
-        val ruleInset = minOf(GRID_SPACING / 3f, margin)
-        val ruling = Paint(rule).apply { alpha = (alpha * 0.76f).toInt() }
-        horizontalRules(canvas, cue + ruleInset, margin, right - ruleInset, summary - ruleInset, GRID_SPACING * 1.5f, ruling)
+        val ruleInset = margin / 3f
+        horizontalRules(canvas, cue + ruleInset, 0f, right, summary - ruleInset, RULE_SPACING, rule)
 
         val divider = Paint(rule).apply {
-            color = if (dark) 0xA29BB2C9.toInt() else 0x9C394C66.toInt()
-            strokeWidth = rule.strokeWidth * 1.55f
+            alpha = (alpha * 1.25f).toInt()
+            strokeWidth *= 1.12f
         }
-        canvas.drawRect(margin, margin, right, bottom, divider)
         canvas.drawLine(margin, summary, right, summary, divider)
         canvas.drawLine(cue, margin, cue, summary, divider)
     }
