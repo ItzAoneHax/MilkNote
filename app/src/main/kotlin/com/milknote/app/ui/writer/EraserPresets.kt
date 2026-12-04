@@ -68,5 +68,3 @@ data class EraserPresets private constructor(val all: List<EraserPreset>, val se
         }
     }
 }
-
-internal fun eraserDiameterText(mm: Float): String = mm.toString().removeSuffix(".0")

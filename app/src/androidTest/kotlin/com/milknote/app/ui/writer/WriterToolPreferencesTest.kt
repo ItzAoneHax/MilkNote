@@ -6,10 +6,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.lifecycle.ViewModelProvider
@@ -67,16 +69,28 @@ class WriterToolPreferencesTest {
                 )
             }
         }
-        rule.onNodeWithContentDescription("编辑笔宽预设").performClick()
-        val fine = rule.onNodeWithTag("writer-pen-width-input-0", useUnmergedTree = true)
-        fine.performTextReplacement("0.1")
+        fun edit(index: Int) = rule.onNodeWithTag("writer-pen-width-edit-$index").performScrollTo().performClick()
+        val input = rule.onNodeWithTag("writer-pen-width-input", useUnmergedTree = true)
+        val slider = rule.onNodeWithTag("writer-pen-width-slider")
+        val save = rule.onNodeWithText("保存")
+
+        edit(0)
+        input.performTextReplacement("0.1")
         rule.onNodeWithText("保存").assertIsNotEnabled()
-        fine.performTextReplacement("0.35")
-        rule.onNodeWithTag("writer-pen-width-input-1", useUnmergedTree = true).performTextReplacement("0.85")
-        rule.onNodeWithTag("writer-pen-width-input-2", useUnmergedTree = true).performTextReplacement("1.65")
-        rule.onNodeWithText("保存").performClick()
-        rule.onNodeWithText("中 · 0.85 mm").assertIsSelected()
-        rule.onNodeWithText("粗 · 1.65 mm").performClick().assertIsSelected()
+        input.performTextReplacement("0.35")
+        save.performClick()
+        edit(1)
+        slider.performSemanticsAction(SemanticsActions.SetProgress) { it(0.85f) }
+        save.performClick()
+        rule.onNodeWithText("中 · 0.85 mm").performScrollTo().assertIsSelected()
+        edit(2)
+        input.performTextReplacement("2.1")
+        rule.onNodeWithText("取消").performClick()
+        rule.runOnIdle { assertEquals(1.2f, settings.widthsFor(InkTool.PEN)[2]) }
+        edit(2)
+        input.performTextReplacement("1.65")
+        save.performClick()
+        rule.onNodeWithText("粗 · 1.65 mm").performScrollTo().performClick().assertIsSelected()
         rule.runOnIdle {
             assertEquals(1.65f, settings.current.baseWidthMm)
             assertEquals(listOf(0.35f, 0.85f, 1.65f), writerMinorSpec(WriterMajorTool.BRUSH, settings).widths)

@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,7 +69,6 @@ import com.milknote.app.ui.common.MilkCenterPanel
 import com.milknote.app.ui.common.MilkChip
 import com.milknote.app.ui.common.MilkConfirmDialog
 import com.milknote.app.ui.common.MilkHairlineDivider
-import com.milknote.app.ui.common.MilkIconButton
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkSegmented
 import com.milknote.app.ui.common.MilkSlider
@@ -114,61 +112,38 @@ internal fun PenSettingsDialog(
     if (tool == InkTool.ERASER) {
         val presets = settings.eraserPresets
         var editingId by rememberSaveable { mutableStateOf<String?>(null) }
-        var diameterInput by rememberSaveable { mutableStateOf("") }
-        val editingPreset = presets.all.firstOrNull { it.id == editingId }
-        val editing = editingId != null
-        val diameter = diameterInput.trim().replace(',', '.').toFloatOrNull()
-            ?.takeIf { it in EraserPresets.sizeRange }
-        val close = { if (editing) editingId = null else onDismiss() }
-        val save = {
-            if (diameter != null) {
-                onSaveEraserPreset(editingPreset?.id, diameter)
-                editingId = null
-            }
-        }
         val listScroll = rememberScrollState()
-        val editorScroll = key(editingId) { rememberScrollState() }
-        ToolSettingsPanel(
-            title = when {
-                !editing -> "橡皮设置"
-                editingPreset == null -> "添加橡皮预设"
-                else -> "编辑橡皮预设"
-            },
-            tool = tool,
-            color = 0L,
-            onDismiss = close,
-            scroll = if (editing) editorScroll else listScroll,
-            animateBodySize = true,
-            footer = {
-                if (editingPreset != null) {
-                    MilkButton(
-                        label = "删除", variant = MilkButtonVariant.TEXT, destructive = true,
-                        enabled = !editingPreset.equipped || presets.canChangeEquipment(editingPreset),
-                        onClick = { onDeleteEraserPreset(editingPreset.id); editingId = null },
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                if (editing) {
-                    MilkButton(label = "取消", variant = MilkButtonVariant.TEXT, onClick = close)
-                    MilkButton(label = "保存", enabled = diameter != null, onClick = save)
-                } else {
-                    MilkButton(label = "完成", onClick = onDismiss)
-                }
-            },
-        ) {
-            if (editing) {
-                EraserPresetEditor(diameterInput, diameter, editingPreset?.diameterMm ?: presets.selected.diameterMm,
-                    onInput = { diameterInput = it }, onSave = save)
-            } else {
-                EraserPresetList(
-                    presets = presets,
-                    onSelect = onSelectEraserPreset,
-                    onEdit = { preset ->
-                        editingId = preset?.id.orEmpty()
-                        diameterInput = eraserDiameterText(preset?.diameterMm ?: presets.selected.diameterMm)
+        val id = editingId
+        if (id != null) {
+            val preset = presets.all.firstOrNull { it.id == id }
+            key(id) {
+                ToolSizePresetEditor(
+                    title = if (preset == null) "添加橡皮预设" else "编辑橡皮预设",
+                    tool = tool, color = 0L, sizeLabel = "橡皮直径", inputLabel = "直径 (mm)",
+                    testTag = "writer-eraser-diameter",
+                    initialSize = preset?.diameterMm ?: presets.selected.diameterMm,
+                    range = EraserPresets.sizeRange, sliderScale = 10,
+                    onClose = { editingId = null },
+                    onSave = { diameter ->
+                        onSaveEraserPreset(preset?.id, diameter)
+                        editingId = null
                     },
-                    onEquip = onEquipEraserPreset,
+                    preview = { EraserSizePreview(it, Modifier.size(34.dp)) },
+                    rangeHint = "2–12 mm，精确到 0.1 mm",
+                    footerLeading = {
+                        if (preset != null) {
+                            MilkButton(
+                                label = "删除", variant = MilkButtonVariant.TEXT, destructive = true,
+                                enabled = !preset.equipped || presets.canChangeEquipment(preset),
+                                onClick = { onDeleteEraserPreset(preset.id); editingId = null },
+                            )
+                        }
+                    },
                 )
+            }
+        } else {
+            ToolSettingsPanel("橡皮设置", tool, 0L, onDismiss, scroll = listScroll, animateBodySize = true) {
+                EraserPresetList(presets, onSelectEraserPreset, { editingId = it?.id.orEmpty() }, onEquipEraserPreset)
                 EraserBehaviorSettings(settings, onEraseTargets, onAutoRevert)
             }
         }
@@ -184,12 +159,23 @@ internal fun PenSettingsDialog(
         else -> "笔"
     }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
-    var editingWidths by rememberSaveable(tool) { mutableStateOf(false) }
+    var editingWidthIndex by rememberSaveable(tool) { mutableStateOf<Int?>(null) }
     val widthPresets = settings.widthsFor(tool)
-    if (editingWidths) {
-        PenWidthPresetEditor(tool, current.color, widthPresets, onClose = { editingWidths = false }) {
-            onSaveWidthPresets(tool, it)
-            editingWidths = false
+    val editingIndex = editingWidthIndex
+    if (editingIndex != null) {
+        val label = "${penWidthLabels[editingIndex]}档"
+        key(tool, editingIndex) {
+            ToolSizePresetEditor(
+                title = "编辑${label}预设", tool = tool, color = current.color,
+                sizeLabel = "${label}笔宽", inputLabel = "笔宽 (mm)", testTag = "writer-pen-width",
+                initialSize = widthPresets[editingIndex], range = penWidthRange, sliderScale = 100,
+                onClose = { editingWidthIndex = null },
+                onSave = { width ->
+                    onSaveWidthPresets(tool, widthPresets.toMutableList().apply { this[editingIndex] = width })
+                    editingWidthIndex = null
+                },
+                preview = { PenWidthPreview(it) },
+            )
         }
         return
     }
@@ -199,7 +185,6 @@ internal fun PenSettingsDialog(
     ToolSettingsPanel(title = "${title}设置", tool = tool, color = current.color, onDismiss = onDismiss, scroll = penScroll) {
         ToolSettingsSection("笔触", trailing = {
             Text("%.2f mm".format(preview.baseWidthMm), style = MilkText.monoMeta, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            MilkIconButton(MilkIcons.Edit, "编辑笔宽预设", { editingWidths = true }, iconSize = 16.dp)
         }) {
             StrokePreview(preview)
             MilkSlider(
@@ -210,12 +195,21 @@ internal fun PenSettingsDialog(
                     previewWidth = null
                 },
             )
-            MilkSegmented(
-                options = penWidthLabels.indices.toList(),
-                selected = widthPresets.indexOf(preview.baseWidthMm).takeIf { it >= 0 },
-                label = { "${penWidthLabels[it]} · ${widthPresets[it]} mm" },
-                onSelect = { onWidth(widthPresets[it]) },
-            )
+        }
+        ToolSettingsSection("笔宽预设") {
+            val selectedIndex = widthPresets.indexOf(current.baseWidthMm)
+            widthPresets.forEachIndexed { index, width ->
+                if (index > 0) MilkHairlineDivider()
+                ToolSizePresetRow(
+                    label = "${penWidthLabels[index]} · ${toolSizeText(width)} mm",
+                    selected = selectedIndex == index,
+                    onSelect = { onWidth(width) },
+                    editLabel = "编辑${penWidthLabels[index]}档",
+                    editTag = "writer-pen-width-edit-$index",
+                    onEdit = { editingWidthIndex = index },
+                    preview = { PenWidthPreview(width) },
+                )
+            }
         }
         if (tool in writingTools) {
             ToolSettingsSection("压感灵敏度", "灵敏档轻按即可写粗，柔和档需要更大压力。") {
@@ -289,37 +283,11 @@ internal fun PenSettingsDialog(
 }
 
 @Composable
-private fun PenWidthPresetEditor(
-    tool: InkTool,
-    color: Long,
-    widths: List<Float>,
-    onClose: () -> Unit,
-    onSave: (List<Float>) -> Unit,
-) {
-    var inputs by rememberSaveable(tool) { mutableStateOf(ArrayList(widths.map { it.toString() })) }
-    val values = inputs.map { it.trim().replace(',', '.').toFloatOrNull()?.takeIf { mm -> mm in penWidthRange } }
-    val valid = values.all { it != null }
-    ToolSettingsPanel(
-        title = "编辑笔宽预设", tool = tool, color = color, onDismiss = onClose,
-        scroll = rememberScrollState(),
-        footer = {
-            Spacer(Modifier.weight(1f))
-            MilkButton(label = "取消", variant = MilkButtonVariant.TEXT, onClick = onClose)
-            MilkButton(label = "保存", enabled = valid, onClick = { if (valid) onSave(values.filterNotNull()) })
-        },
-    ) {
-        ToolSettingsSection("笔宽预设", "0.2–3 mm") {
-            penWidthLabels.forEachIndexed { index, label ->
-                MilkTextField(
-                    value = inputs[index],
-                    onValueChange = { input -> inputs = ArrayList(inputs).apply { this[index] = input } },
-                    label = "${label}档 (mm)",
-                    inputModifier = Modifier.testTag("writer-pen-width-input-$index")
-                        .semantics { contentDescription = "${label}档粗细" },
-                    keyboardType = KeyboardType.Decimal,
-                )
-            }
-        }
+private fun PenWidthPreview(widthMm: Float) {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Canvas(Modifier.size(34.dp)) {
+        drawLine(color, Offset(6.dp.toPx(), center.y), Offset(size.width - 6.dp.toPx(), center.y),
+            strokeWidth = (widthMm * 3f).dp.toPx(), cap = StrokeCap.Round)
     }
 }
 
@@ -330,7 +298,6 @@ private fun EraserPresetList(
     onEdit: (EraserPreset?) -> Unit,
     onEquip: (String, Boolean) -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
     val equipped = presets.equipped.size
     val guidance = when (equipped) {
         EraserPresets.toolbarLimit -> "工具栏 $equipped/${EraserPresets.toolbarLimit} 档，关闭一档可替换。"
@@ -344,61 +311,19 @@ private fun EraserPresetList(
     }) {
         presets.all.forEachIndexed { index, preset ->
             if (index > 0) MilkHairlineDivider()
-            val label = "${eraserDiameterText(preset.diameterMm)} mm"
-            val active = preset.id == presets.selectedId
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier.weight(1f).clip(RoundedCornerShape(MilkRadius.sm))
-                        .selectable(active, enabled = preset.equipped, role = Role.RadioButton) { onSelect(preset.id) }
-                        .heightIn(min = 52.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(MilkSpace.sm),
-                ) {
-                    EraserSizePreview(preset.diameterMm, Modifier.size(34.dp))
-                    Column {
-                        Text(label, style = MilkText.bodyMedium, color = if (active) cs.primary else cs.onSurface)
-                        if (active) Text("当前使用", style = MilkText.caption, color = cs.onSurfaceVariant)
-                    }
-                }
-                MilkIconButton(MilkIcons.Edit, "编辑 $label", { onEdit(preset) },
-                    modifier = Modifier.testTag("writer-eraser-edit-${preset.id}"), iconSize = 16.dp)
+            val label = "${toolSizeText(preset.diameterMm)} mm"
+            ToolSizePresetRow(
+                label = label, selected = preset.id == presets.selectedId, enabled = preset.equipped,
+                onSelect = { onSelect(preset.id) }, editLabel = "编辑 $label",
+                editTag = "writer-eraser-edit-${preset.id}", onEdit = { onEdit(preset) },
+                preview = { EraserSizePreview(preset.diameterMm, Modifier.size(34.dp)) },
+            ) {
                 MilkSwitch(checked = preset.equipped, enabled = presets.canChangeEquipment(preset),
                     onChange = { onEquip(preset.id, it) },
                     modifier = Modifier.testTag("writer-eraser-equip-${preset.id}")
                         .semantics { contentDescription = "$label 显示在工具栏" })
             }
         }
-    }
-}
-
-@Composable
-private fun EraserPresetEditor(
-    input: String,
-    diameter: Float?,
-    initialDiameter: Float,
-    onInput: (String) -> Unit,
-    onSave: () -> Unit,
-) {
-    val previewDiameter = diameter ?: initialDiameter
-    ToolSettingsSection("橡皮直径", trailing = {
-        EraserSizePreview(previewDiameter, Modifier.size(34.dp))
-    }) {
-        MilkTextField(
-            value = input, onValueChange = onInput,
-            modifier = Modifier.fillMaxWidth().testTag("writer-eraser-diameter"),
-            label = "直径 (mm)", keyboardType = KeyboardType.Decimal,
-            imeAction = ImeAction.Done, onDone = onSave,
-        )
-        MilkSlider(
-            value = previewDiameter,
-            onValueChange = { onInput(eraserDiameterText((it * 10).roundToInt() / 10f)) },
-            valueRange = EraserPresets.sizeRange,
-            modifier = Modifier.testTag("writer-eraser-diameter-slider").semantics { contentDescription = "橡皮直径" },
-        )
-        val invalid = diameter == null && input.isNotBlank()
-        Text(if (invalid) "请输入 2–12 mm 之间的直径" else "2–12 mm，精确到 0.1 mm",
-            style = MilkText.caption,
-            color = if (invalid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
