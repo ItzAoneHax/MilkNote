@@ -33,6 +33,7 @@ import com.milknote.app.ui.cards.CardsViewModel
 import com.milknote.app.ui.common.CommandItem
 import com.milknote.app.ui.common.CommandPalette
 import com.milknote.app.ui.common.MilkIcons
+import com.milknote.app.ui.common.MilkInputArea
 import com.milknote.app.ui.pen.PenDiagnosticsSheet
 import com.milknote.app.ui.settings.AppSettings
 import com.milknote.app.ui.settings.SettingsScreen
@@ -294,7 +295,8 @@ fun MilkRoot() {
         androidx.compose.runtime.CompositionLocalProvider(
             com.milknote.app.ui.theme.LocalMilkMotion provides reducedMotion,
         ) {
-        Box(Modifier.fillMaxSize()) {
+        MilkInputArea { inputArea ->
+        Box(Modifier.fillMaxSize().then(inputArea)) {
             // 页面切换:160–180ms 交叉淡化(纸张不做位移/缩放);AnimatedContent 自带
             // SaveableStateHolder,书写页的工具栏停靠/专注态在往返导出/设置后得以保留
             androidx.compose.animation.AnimatedContent(
@@ -383,15 +385,23 @@ fun MilkRoot() {
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .background(com.milknote.app.ui.theme.MilkScrim)
-                        .clickable(
+                        .background(com.milknote.app.ui.theme.MilkScrim),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    Box(
+                        Modifier.matchParentSize().clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                         ) { showPalette = false },
-                    contentAlignment = Alignment.TopCenter,
-                ) {
-                    Box(Modifier.padding(top = 96.dp).clickable(enabled = false) {}) {
-                        CommandPalette(items = paletteItems, onDismiss = { showPalette = false })
+                    )
+                    MilkInputArea { paletteInputArea ->
+                        Box(Modifier.padding(top = 96.dp)) {
+                            CommandPalette(
+                                items = paletteItems,
+                                onDismiss = { showPalette = false },
+                                inputArea = paletteInputArea,
+                            )
+                        }
                     }
                 }
             }
@@ -399,6 +409,7 @@ fun MilkRoot() {
             if (showDiagnostics) {
                 PenDiagnosticsSheet(onDismiss = { showDiagnostics = false })
             }
+        }
         }
         }
     }

@@ -5,6 +5,7 @@ import android.graphics.Color as AndroidColor
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
@@ -45,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.milknote.app.ui.agent.LatexNativeFormula
 import com.milknote.app.ui.common.MilkInlineAction
+import com.milknote.app.ui.common.rememberMilkInputFocus
 import com.milknote.app.ui.theme.LocalMilkDark
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
@@ -94,6 +96,14 @@ class MathQuillEditorController {
         enqueue("window.MilkMathQuill && MilkMathQuill.symbol(${jsString(name)})", focus = true)
 
     fun focus() = enqueue("window.MilkMathQuill && MilkMathQuill.focus()", focus = true)
+
+    internal fun blur() {
+        val view = webView ?: return
+        view.evaluateJavascript("window.MilkMathQuill && MilkMathQuill.blur()", null)
+        view.clearFocus()
+        val inputMethod = view.context.getSystemService(InputMethodManager::class.java)
+        inputMethod?.hideSoftInputFromWindow(view.windowToken, 0)
+    }
 
     fun typedText(text: String) =
         enqueue("window.MilkMathQuill && MilkMathQuill.typedText(${jsString(text)})", focus = true)
@@ -202,13 +212,17 @@ fun MathQuillEditor(
         }
     }
 
-    val bridge = remember(reload) {
+    val updateInputFocus = rememberMilkInputFocus { controller.blur() }
+    val bridge = remember(reload, updateInputFocus) {
         MathQuillJsBridge(
             onLatex = { value ->
                 lastEditorLatex = value
                 currentOnLatex(value)
             },
-            onFocus = { focused = it },
+            onFocus = {
+                focused = it
+                updateInputFocus(it)
+            },
             onCaret = { caret = it },
             readyCallback = {
                 if (!ready) {

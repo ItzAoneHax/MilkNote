@@ -133,6 +133,7 @@ import com.milknote.app.ui.common.MilkSlider
 import com.milknote.app.ui.common.MilkStatusBadge
 import com.milknote.app.ui.common.MilkStatusTone
 import com.milknote.app.ui.common.MilkSwitch
+import com.milknote.app.ui.common.MilkInputArea
 import com.milknote.app.ui.common.MilkTextField
 import com.milknote.app.ui.common.milkDialogSurface
 import com.milknote.app.ui.common.milkGlassRim
@@ -258,12 +259,14 @@ fun AttachmentFloatingMenu(
             onDismissRequest = onDismiss,
             properties = PopupProperties(focusable = true),
         ) {
+            MilkInputArea { inputArea ->
             Column(
                 Modifier
                     .width(panelWidth)
                     .heightIn(max = 560.dp)
                     .milkPopoverEnter(androidx.compose.ui.graphics.TransformOrigin(1f, 1f))
-                    .milkGlassRim(shape, dark, 16.dp),
+                    .milkGlassRim(shape, dark, 16.dp)
+                    .then(inputArea),
             ) {
                 AttachPanelHeader(
                     title = when (pane) {
@@ -329,6 +332,7 @@ fun AttachmentFloatingMenu(
                         },
                     )
                 }
+            }
             }
         }
     }
@@ -1745,8 +1749,9 @@ fun DocumentPagePreviewFloatingPanel(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        MilkInputArea { inputArea ->
         BoxWithConstraints(
-            Modifier.fillMaxSize().padding(MilkSpace.sm),
+            Modifier.fillMaxSize().then(inputArea).padding(MilkSpace.sm),
             contentAlignment = Alignment.Center,
         ) {
             val panelWidth = minOf(760.dp, maxWidth * 0.94f)
@@ -2048,6 +2053,7 @@ fun DocumentPagePreviewFloatingPanel(
                     )
                 }
             }
+        }
         }
     }
 }

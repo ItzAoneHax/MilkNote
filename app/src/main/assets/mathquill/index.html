@@ -186,6 +186,10 @@
     wrap.addEventListener('click', function () { focusEditor(); });
 
     window.MilkMathQuill = {
+      blur: function () {
+        field.blur();
+        setFocused(false);
+      },
       setTheme: function (isDark, primary) {
         var root = document.documentElement;
         root.style.setProperty('--mq-fg', isDark ? '#ece7de' : '#1f1c18');

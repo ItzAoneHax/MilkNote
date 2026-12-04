@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -35,16 +34,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.milknote.app.ui.theme.MilkMotion
@@ -71,13 +67,14 @@ data class CommandItem(
 fun CommandPalette(
     items: List<CommandItem>,
     onDismiss: () -> Unit,
+    inputArea: Modifier = Modifier,
 ) {
-    var query by remember { mutableStateOf(TextFieldValue("")) }
+    var query by remember { mutableStateOf("") }
     var selected by remember { mutableIntStateOf(0) }
     val focus = remember { FocusRequester() }
-    val searching = query.text.isNotBlank()
-    val filtered = remember(query.text, items) {
-        val q = query.text.trim()
+    val searching = query.isNotBlank()
+    val filtered = remember(query, items) {
+        val q = query.trim()
         if (q.isEmpty()) items else items.filter { it.title.contains(q, true) || it.section.contains(q, true) }
     }
     LaunchedEffect(filtered.size) { selected = selected.coerceIn(0, (filtered.size - 1).coerceAtLeast(0)) }
@@ -105,7 +102,8 @@ fun CommandPalette(
                     }
                     else -> false
                 }
-            },
+            }
+            .then(inputArea),
     ) {
         // 搜索行
         Row(
@@ -117,14 +115,14 @@ fun CommandPalette(
             Icon(MilkIcons.Search, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(10.dp))
             Box(Modifier.weight(1f)) {
-                if (query.text.isEmpty()) {
+                if (query.isEmpty()) {
                     Text(
                         "搜索笔记、卡片或命令…",
                         style = MilkText.rowTitle.copy(fontWeight = FontWeight.Normal),
                         color = cs.onSurfaceVariant.copy(alpha = 0.6f),
                     )
                 }
-                BasicTextField(
+                MilkTextInput(
                     value = query,
                     onValueChange = {
                         query = it
@@ -132,18 +130,17 @@ fun CommandPalette(
                     },
                     singleLine = true,
                     textStyle = MilkText.rowTitle.copy(fontWeight = FontWeight.Normal, color = cs.onSurface),
-                    cursorBrush = SolidColor(cs.primary),
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
                 )
             }
-            if (query.text.isNotEmpty()) {
+            if (query.isNotEmpty()) {
                 Spacer(Modifier.width(6.dp))
                 Box(
                     Modifier
                         .size(28.dp)
                         .clip(CircleShape)
                         .clickable {
-                            query = TextFieldValue("", TextRange.Zero)
+                            query = ""
                             selected = 0
                         },
                     contentAlignment = Alignment.Center,

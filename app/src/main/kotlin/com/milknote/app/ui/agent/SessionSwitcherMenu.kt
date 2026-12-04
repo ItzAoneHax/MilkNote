@@ -47,6 +47,7 @@ import com.milknote.app.ui.common.MilkIconButton
 import com.milknote.app.ui.common.MilkSegmented
 import com.milknote.app.ui.common.MilkStatusBadge
 import com.milknote.app.ui.common.MilkStatusTone
+import com.milknote.app.ui.common.MilkInputArea
 import com.milknote.app.ui.common.MilkTextField
 import com.milknote.app.ui.common.formatRelative
 import com.milknote.app.ui.common.milkGlassRim
@@ -111,8 +112,10 @@ fun SessionSwitcherMenu(
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true),
     ) {
+        MilkInputArea { inputArea ->
         Column(
             Modifier
+                .then(inputArea)
                 .width(panelWidth)
                 .heightIn(max = 520.dp)
                 .milkPopoverEnter(TransformOrigin(1f, 0f))
@@ -219,6 +222,7 @@ fun SessionSwitcherMenu(
                     }
                 }
             }
+        }
         }
     }
 

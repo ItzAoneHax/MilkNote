@@ -23,7 +23,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -64,6 +63,7 @@ import com.milknote.app.ui.common.MilkConfirmDialog
 import com.milknote.app.ui.common.MilkEmptyState
 import com.milknote.app.ui.common.MilkIconButton
 import com.milknote.app.ui.common.MilkIcons
+import com.milknote.app.ui.common.MilkTextInput
 import com.milknote.app.ui.common.coverColorName
 import com.milknote.app.ui.common.softShadow
 import com.milknote.app.ui.theme.MilkRadius
@@ -183,12 +183,11 @@ internal fun WriterSnippetRail(
         ) {
             Icon(MilkIcons.Search, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(MilkSpace.xs))
-            BasicTextField(
+            MilkTextInput(
                 value = query,
                 onValueChange = { query = it },
                 singleLine = true,
                 textStyle = MilkText.caption.copy(color = MaterialTheme.colorScheme.onSurface),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 modifier = Modifier.weight(1f).semantics { contentDescription = "搜索摘取卡片" },
                 decorationBox = { inner ->
                     if (query.isEmpty()) Text("搜索", style = MilkText.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)

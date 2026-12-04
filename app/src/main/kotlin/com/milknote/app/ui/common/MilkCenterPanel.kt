@@ -93,37 +93,39 @@ fun MilkCenterPanel(
             if (closable) {
                 Spacer(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
             }
-            Column(
-                modifier
-                    .padding(MilkSpace.xxl)
-                    .widthIn(max = maxWidth)
-                    .fillMaxWidth()
-                    .heightIn(max = maxHeight)
-                    .milkPanelEnter()
-                    .milkDialogSurface()
-                    .pointerInput(Unit) { /* Keep taps on blank panel space inside the dialog. */ },
-            ) {
-                MilkPanelHeader(title = title, subtitle = subtitle, icon = icon, closable = closable, onDismiss = onDismiss)
+            MilkInputArea { inputArea ->
                 Column(
-                    Modifier
+                    modifier
+                        .padding(MilkSpace.xxl)
+                        .widthIn(max = maxWidth)
                         .fillMaxWidth()
-                        .then(if (footer != null) Modifier.weight(1f, fill = false) else Modifier)
-                        .padding(
-                            start = MilkSpace.xl,
-                            end = MilkSpace.xl,
-                            bottom = if (footer == null) MilkSpace.xl else MilkSpace.md,
-                        ),
-                    content = content,
-                )
-                if (footer != null) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                    Row(
+                        .heightIn(max = maxHeight)
+                        .milkPanelEnter()
+                        .milkDialogSurface()
+                        .then(inputArea),
+                ) {
+                    MilkPanelHeader(title = title, subtitle = subtitle, icon = icon, closable = closable, onDismiss = onDismiss)
+                    Column(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = MilkSpace.xl, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        content = footer,
+                            .then(if (footer != null) Modifier.weight(1f, fill = false) else Modifier)
+                            .padding(
+                                start = MilkSpace.xl,
+                                end = MilkSpace.xl,
+                                bottom = if (footer == null) MilkSpace.xl else MilkSpace.md,
+                            ),
+                        content = content,
                     )
+                    if (footer != null) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = MilkSpace.xl, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            content = footer,
+                        )
+                    }
                 }
             }
         }

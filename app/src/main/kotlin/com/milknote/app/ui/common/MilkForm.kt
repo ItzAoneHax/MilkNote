@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -48,9 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -589,7 +586,7 @@ fun MilkTextField(
                         maxLines = maxLines,
                     )
                 }
-                BasicTextField(
+                MilkTextInput(
                     value = value,
                     onValueChange = onValueChange,
                     singleLine = singleLine,
@@ -599,15 +596,13 @@ fun MilkTextField(
                     textStyle = textStyle.copy(fontFamily = fontFamily, color = textColor),
                     visualTransformation = visualTransformation
                         ?: if (mask) PasswordVisualTransformation() else VisualTransformation.None,
-                    cursorBrush = SolidColor(cs.primary),
                     keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
                     keyboardActions = KeyboardActions(
                         onDone = { onDone?.invoke() },
                         onSearch = onDone?.let { { it() } },
                     ),
-                    modifier = inputModifier
-                        .fillMaxWidth()
-                        .onFocusChanged { focused = it.isFocused },
+                    modifier = inputModifier.fillMaxWidth(),
+                    onFocusChange = { focused = it },
                 )
             }
             if (onClear != null) {
@@ -716,7 +711,7 @@ fun MilkComposerField(
                     maxLines = maxLines,
                 )
             }
-            BasicTextField(
+            MilkTextInput(
                 value = value,
                 onValueChange = onValueChange,
                 enabled = enabled,
@@ -724,12 +719,10 @@ fun MilkComposerField(
                 maxLines = maxLines,
                 textStyle = textStyle.copy(color = textColor),
                 visualTransformation = visualTransformation,
-                cursorBrush = SolidColor(cs.primary),
                 keyboardOptions = KeyboardOptions(imeAction = imeAction),
                 keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onFocusChanged { focused = it.isFocused },
+                modifier = Modifier.fillMaxWidth(),
+                onFocusChange = { focused = it },
             )
         }
         trailing?.let {

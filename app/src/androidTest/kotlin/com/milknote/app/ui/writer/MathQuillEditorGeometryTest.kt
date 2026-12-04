@@ -2,13 +2,25 @@ package com.milknote.app.ui.writer
 
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import com.milknote.app.ui.common.MilkCenterPanel
 import com.milknote.app.ui.theme.MilkTheme
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONObject
 import org.json.JSONTokener
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -20,6 +32,37 @@ import org.junit.Test
 class MathQuillEditorGeometryTest {
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun blankPanelTapBlursFormulaAndKeepsLatex() {
+        val controller = MathQuillEditorController()
+        val ready = AtomicBoolean(false)
+        val latex = mutableStateOf("")
+        rule.setContent {
+            MilkTheme {
+                MilkCenterPanel(title = "公式", onDismiss = {}) {
+                    MathQuillEditor(
+                        latex = latex.value,
+                        controller = controller,
+                        modifier = Modifier.height(112.dp),
+                        onLatexChange = { latex.value = it },
+                        onReady = { ready.set(true) },
+                    )
+                    Spacer(Modifier.fillMaxWidth().height(56.dp).testTag("formula-blank"))
+                }
+            }
+        }
+
+        val input = rule.onNodeWithTag("function-graph-input")
+        fun inputState() = input.fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        rule.waitUntil(6_000) { ready.get() }
+        rule.runOnIdle { controller.typedText("x") }
+        rule.waitUntil(6_000) { inputState().contains("focused") && latex.value == "x" }
+
+        rule.onNodeWithTag("formula-blank").performTouchInput { click() }
+        rule.waitUntil(6_000) { inputState() == "ready" }
+        rule.runOnIdle { assertEquals("x", latex.value) }
+    }
 
     @Test
     fun `cos 括号几何不越界`() {
