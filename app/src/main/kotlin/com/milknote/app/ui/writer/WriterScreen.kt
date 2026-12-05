@@ -400,7 +400,6 @@ fun WriterScreen(
         val chromeHeight = if (focusMode) 0.dp else WriterMajorToolbarHeight
         val minorVisible = !focusMode && !minorCollapsed && selectedMajorTool != WriterMajorTool.READING
         val splitVisible = state.splitEnabled && state.splitNotebook != null
-        val shortSplit = splitVisible && maxHeight < 360.dp
         val splitHeaderHeight = 36.dp
         val reduced = LocalMilkMotion.current
         // 左侧栏宽度:与页面栏自身的滑入/滑出同步,画布与笔匣随之平移而不是跳变。
@@ -445,11 +444,10 @@ fun WriterScreen(
                     // 同一本同一页:右侧重复窗格只读(状态由主窗格整体镜像,避免两个撤销栈分叉)
                     val duplicateSplit = splitNb.id == state.notebook?.id &&
                         state.splitPageId == state.currentPageId
-                    val dockThickness = writerDockThickness(writerDockAvailableWidth(maxWidth, railWidth(), studioInset()), shortSplit)
-                    val topDockSpace = if (minorVisible && minorDock == MinorDock.TOP) dockThickness + 14.dp else 0.dp
-                    val bottomDockSpace = if (minorVisible && minorDock == MinorDock.BOTTOM) dockThickness + 16.dp else 12.dp
+                    val topDockSpace = if (minorVisible && minorDock == MinorDock.TOP) WriterMinorBarThickness + 14.dp else 0.dp
+                    val bottomDockSpace = if (minorVisible && minorDock == MinorDock.BOTTOM) WriterMinorBarThickness + 16.dp else 12.dp
                     val sideDockSpace = if (minorVisible && minorDock in listOf(MinorDock.LEFT, MinorDock.RIGHT)) {
-                        writerDockThickness(writerDockAvailableHeight(maxHeight, chromeHeight))
+                        WriterMinorBarThickness
                     } else 0.dp
                     Row(
                         Modifier
@@ -767,7 +765,6 @@ fun WriterScreen(
                     dock = dock,
                     maxWidth = contentMaxWidth,
                     maxHeight = contentMaxHeight,
-                    shortSplit = shortSplit,
                     onDockDrag = onDockDrag,
                     onDockDrop = onDockDrop,
                     onDockCancel = onDockCancel,
@@ -868,7 +865,6 @@ fun WriterScreen(
                     availableWidth = maxWidth,
                     availableHeight = maxHeight,
                     chromeHeight = chromeHeight,
-                    shortSplit = shortSplit,
                     dock = minorDock,
                     preview = dockPreview,
                     showDock = minorVisible,
@@ -882,7 +878,7 @@ fun WriterScreen(
             val showPagePill = railMode == null && !splitVisible
             if (isReading || showRestoreMinor || showPagePill) {
                 val bottomInset = if (minorVisible && minorDock == MinorDock.BOTTOM) {
-                    writerDockThickness(writerDockAvailableWidth(maxWidth, railWidth(), studioInset()), shortSplit) + 14.dp
+                    WriterMinorBarThickness + 14.dp
                 } else 12.dp
                 Row(
                     Modifier
@@ -891,7 +887,7 @@ fun WriterScreen(
                         .offset { IntOffset(railWidth().roundToPx(), 0) }
                         .padding(
                             start = 12.dp + if (minorVisible && minorDock == MinorDock.LEFT) {
-                                writerDockThickness(writerDockAvailableHeight(maxHeight, chromeHeight))
+                                WriterMinorBarThickness
                             } else 0.dp,
                             bottom = bottomInset,
                         ),
@@ -974,8 +970,7 @@ fun WriterScreen(
             // 顶部悬浮笔匣可见时，首次打开默认落在笔匣下方避免遮挡（仍可自由拖至顶栏下方）
             val defaultTopOffsetPx = with(density) {
                 if (!focusMode && !minorCollapsed && selectedMajorTool != WriterMajorTool.READING && minorDock == MinorDock.TOP) {
-                    val dockThickness = writerDockThickness(writerDockAvailableWidth(maxWidth, railWidth(), studioInset()), shortSplit)
-                    (dockThickness + 10.dp).toPx()
+                    (WriterMinorBarThickness + 10.dp).toPx()
                 } else {
                     0f
                 }
@@ -1525,7 +1520,6 @@ private fun BoxScope.WriterMinorDockLayer(
     availableWidth: Dp,
     availableHeight: Dp,
     chromeHeight: Dp,
-    shortSplit: Boolean,
     dock: MinorDock,
     preview: MinorDock?,
     showDock: Boolean,
@@ -1564,22 +1558,22 @@ private fun BoxScope.WriterMinorDockLayer(
                 .offset { IntOffset(((railWidth() - studioInset()) / 2).roundToPx(), 0) }
                 .padding(top = chromeHeight + 10.dp)
                 .width(320.dp)
-                .height(writerDockThickness(contentMaxWidth, shortSplit))
+                .height(WriterMinorBarThickness)
             MinorDock.BOTTOM -> Modifier
                 .align(Alignment.BottomCenter)
                 .offset { IntOffset(((railWidth() - studioInset()) / 2).roundToPx(), 0) }
                 .padding(bottom = 14.dp)
                 .width(320.dp)
-                .height(writerDockThickness(contentMaxWidth, shortSplit))
+                .height(WriterMinorBarThickness)
             MinorDock.LEFT -> Modifier
                 .align(Alignment.CenterStart)
                 .padding(start = railWidth() + 10.dp, top = chromeHeight + 12.dp)
-                .width(writerDockThickness(contentMaxHeight))
+                .width(WriterMinorBarThickness)
                 .height(220.dp)
             MinorDock.RIGHT -> Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = studioInset() + 10.dp, top = chromeHeight + 12.dp)
-                .width(writerDockThickness(contentMaxHeight))
+                .width(WriterMinorBarThickness)
                 .height(220.dp)
         }
         Box(

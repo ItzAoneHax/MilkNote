@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.foundation.border
 import com.milknote.app.ui.common.MilkAnchoredMenu
 import com.milknote.app.ui.common.MilkIcons
+import com.milknote.app.ui.common.MilkMenuDivider
 import com.milknote.app.ui.common.MilkMenuRow
 import com.milknote.app.ui.common.MilkPanelAction
 import com.milknote.app.ui.common.softShadow
@@ -95,16 +96,8 @@ internal val WriterChromeHeight = WriterMajorToolbarHeight
 private val DockPadding = 4.dp
 private val DockDividerSpace = MilkSpace.sm + 1.dp
 private val DockHandleLength = 32.dp
-private val DockInlineLength = 1040.dp
-private val DockCompactLength = 604.dp
-
-private fun useCompactInlineDock(availableLength: Dp, shortSplit: Boolean) =
-    shortSplit && availableLength >= 404.dp && availableLength < DockInlineLength
-
-internal fun writerDockThickness(availableLength: Dp, shortSplit: Boolean = false): Dp =
-    if (availableLength >= DockInlineLength || useCompactInlineDock(availableLength, shortSplit)) {
-        WriterMinorBarThickness
-    } else WriterMinorBarThickness + WriterMinorToolbarHeight + 1.dp
+private val DockMaxLength = 1040.dp
+private val DockOptionsMaxLength = WriterMinorToolbarHeight * 8 + DockDividerSpace
 
 /** 辅助栏停靠边(拖拽柄拖到哪边就吸附哪边) */
 enum class MinorDock(val label: String) {
@@ -156,7 +149,7 @@ private class MinorItems(
     val onMaterials: () -> Unit,
 )
 
-/** 四边共用笔匣分组，根据停靠边的可用长度排列为一条或两条。 */
+/** 四边保持单排，侧栏开合时沿停靠方向缩放笔匣的可用长度。 */
 @Composable
 internal fun WriterMinorToolbar(
     state: WriterUiState,
@@ -168,7 +161,6 @@ internal fun WriterMinorToolbar(
     dock: MinorDock,
     maxWidth: Dp,
     maxHeight: Dp = 600.dp,
-    shortSplit: Boolean = false,
     onDockDrag: ((dragged: Offset, handleCenter: Offset) -> Unit)? = null,
     onDockDrop: ((dragged: Offset, handleCenter: Offset) -> Unit)? = null,
     onDockCancel: (() -> Unit)? = null,
@@ -327,36 +319,34 @@ internal fun WriterMinorToolbar(
     val dockConstraints = if (vertical) Modifier.heightIn(max = maxHeight) else Modifier.widthIn(max = maxWidth)
     BoxWithConstraints(dockConstraints) {
         val availableLength = if (vertical) this.maxHeight else this.maxWidth
-        val compact = availableLength < DockInlineLength
-        val length = availableLength.coerceAtMost(if (compact) DockCompactLength else DockInlineLength)
+        val length = availableLength.coerceAtMost(DockMaxLength)
         val innerLength = (length - DockPadding * 2).coerceAtLeast(0.dp)
-        val compactInline = useCompactInlineDock(availableLength, shortSplit && !vertical)
-        val twoLanes = compact && !compactInline
-        val thickness = writerDockThickness(availableLength, shortSplit && !vertical)
-        val shape = if (twoLanes || vertical) RoundedCornerShape(MilkRadius.xl) else PillShape
+        val shape = if (vertical) RoundedCornerShape(MilkRadius.xl) else PillShape
         val divider = cs.onSurface.copy(alpha = if (dark) 0.16f else 0.12f)
-        val inlineCollapse = !compact || (twoLanes && innerLength >= 376.dp)
-        val inlineSnip = !compact || (twoLanes && innerLength >= 580.dp)
-        val inlineTune = !compact || (twoLanes && innerLength >= 258.dp)
-        val actionLength = WriterMinorToolbarHeight * (listOf(inlineCollapse, inlineSnip).count { it })
-        val historyLength = WriterMinorToolbarHeight * 2 + DockDividerSpace
-        val moreLength = WriterMinorToolbarHeight
-        val quickOptionsLength = (innerLength - 237.dp).coerceIn(201.dp, 393.dp)
-        val inlineOptionsSpace = if (compactInline) quickOptionsLength + DockDividerSpace else 0.dp
-        val primarySpace = (innerLength - DockHandleLength - moreLength - actionLength - inlineOptionsSpace)
-            .coerceAtLeast(0.dp)
-        val inlineToolCount = if (compact) {
-            ((primarySpace - historyLength) / WriterMinorToolbarHeight).toInt().coerceIn(3, dockCoreTools.size)
-        } else dockCoreTools.size
-        val toolsLength = historyLength + WriterMinorToolbarHeight * inlineToolCount
-        val scrollPrimary = toolsLength > primarySpace
+        val showHandle = innerLength >= DockHandleLength + WriterMinorToolbarHeight
+        val handleLength = if (showHandle) DockHandleLength else 0.dp
+        val groupLength = (innerLength - handleLength - WriterMinorToolbarHeight).coerceAtLeast(0.dp)
+        val showOptions = groupLength >= WriterMinorToolbarHeight * 2 + DockDividerSpace
+        val sharedLength = if (showOptions) groupLength - DockDividerSpace else groupLength
+        val optionsLength = if (showOptions) {
+            // Keep a full tool target beside the scrolling options at the narrowest widths.
+            (sharedLength * 0.60f).coerceIn(
+                WriterMinorToolbarHeight, minOf(DockOptionsMaxLength, sharedLength - WriterMinorToolbarHeight),
+            )
+        } else 0.dp
+        val toolsLength = WriterMinorToolbarHeight * (dockCoreTools.size + 2) + DockDividerSpace
+        val primaryAndTrailingSpace = sharedLength - optionsLength
+        val primarySpace = minOf(primaryAndTrailingSpace, toolsLength)
+        val trailingSpace = primaryAndTrailingSpace - primarySpace
+        val trailingSlots = ((trailingSpace - DockDividerSpace).coerceAtLeast(0.dp) / WriterMinorToolbarHeight).toInt().coerceAtMost(3)
+        val inlineTune = trailingSlots >= 1
+        val inlineCollapse = trailingSlots >= 2
+        val inlineSnip = trailingSlots == 3
+        val scrollPrimary = primarySpace < toolsLength
         val primarySlots = (primarySpace / WriterMinorToolbarHeight).toInt()
-        val optionsLength = when {
-            compactInline -> quickOptionsLength
-            twoLanes -> innerLength - if (inlineTune) WriterMinorToolbarHeight + DockDividerSpace else 0.dp
-            else -> primarySpace - toolsLength - WriterMinorToolbarHeight - DockDividerSpace * 2
-        }
-        LaunchedEffect(selectedTool, vertical, twoLanes) { listState.scrollToItem(0) }
+        val primaryViewportLength = WriterMinorToolbarHeight * primarySlots
+        val primaryState = rememberLazyListState(initialFirstVisibleItemIndex = 2)
+        LaunchedEffect(selectedTool, vertical) { listState.scrollToItem(0) }
 
         val undo: @Composable () -> Unit = {
             DockIcon(MilkIcons.Undo, "撤销", state.canUndo && enabled, false, onUndo, "writer-undo")
@@ -384,9 +374,9 @@ internal fun WriterMinorToolbar(
             DockIcon(MilkIcons.Sliders, tuneLabel, true, false, onTune, "writer-tune")
         }
         DockStrip(
-            vertical = !vertical,
+            vertical = vertical,
             modifier = Modifier
-                .size(dockSize(vertical, length, thickness))
+                .size(dockSize(vertical, length, WriterMinorBarThickness))
                 .then(dockLayer)
                 .softShadow(rimElevation, shape)
                 .clip(shape)
@@ -396,14 +386,13 @@ internal fun WriterMinorToolbar(
                 .testTag("writer-dock")
                 .semantics { contentDescription = "书写页悬浮笔匣" },
         ) {
-            DockStrip(vertical) {
-                handle()
-                if (scrollPrimary) {
-                    val primaryState = rememberLazyListState(initialFirstVisibleItemIndex = 2)
+            if (showHandle) handle()
+            if (scrollPrimary) {
+                if (primarySlots > 0) {
                     DockList(
                         vertical, primaryState,
                         Modifier
-                            .size(dockSize(vertical, WriterMinorToolbarHeight * primarySlots, WriterMinorToolbarHeight))
+                            .size(dockSize(vertical, primaryViewportLength, WriterMinorToolbarHeight))
                             .testTag("writer-dock-primary-scroll"),
                     ) {
                         item(key = "undo") { undo() }
@@ -417,46 +406,44 @@ internal fun WriterMinorToolbar(
                                 )
                             }
                         }
-                        items(inlineToolCount, key = { dockCoreTools[it].id }) { toolButton(dockCoreTools[it]) }
-                    }
-                } else {
-                    undo()
-                    redo()
-                    DockDivider(vertical)
-                    dockCoreTools.take(inlineToolCount).forEach { toolButton(it) }
-                }
-                DockMore(
-                    tools = dockCoreTools.drop(if (scrollPrimary) primarySlots else inlineToolCount) + dockOverflowTools,
-                    selectedTool = selectedTool,
-                    currentInkTool = state.toolSettings.currentTool,
-                    enabled = enabled,
-                    onTool = onTool,
-                    onSnip = onSnip.takeUnless { inlineSnip },
-                    onCollapse = onCollapse.takeUnless { inlineCollapse },
-                    tuneLabel = tuneLabel,
-                    onTune = onTune.takeUnless { inlineTune },
-                )
-                if (!twoLanes) {
-                    DockDivider(vertical)
-                    options()
-                    if (inlineTune) {
-                        DockDivider(vertical)
-                        tune()
+                        items(dockCoreTools.size, key = { dockCoreTools[it].id }) { toolButton(dockCoreTools[it]) }
                     }
                 }
-                if (inlineSnip) DockIcon(MilkIcons.SnipSpark, "框选提问", enabled, false, onSnip, "writer-snip", accent = true)
-                if (inlineCollapse) DockIcon(MilkIcons.ChevronUp, "收起笔匣", true, false, onCollapse, "writer-collapse-minor")
+                Spacer(Modifier.size(dockSize(vertical, primarySpace - primaryViewportLength, 1.dp)))
+            } else {
+                undo()
+                redo()
+                DockDivider(vertical)
+                dockCoreTools.forEach { toolButton(it) }
             }
-            if (twoLanes) {
-                Box(Modifier.size(dockSize(vertical, innerLength, 1.dp)).background(divider))
-                DockStrip(vertical) {
-                    options()
-                    if (inlineTune) {
-                        DockDivider(vertical)
-                        tune()
-                    }
-                }
+            val activeInMore = selectedTool in dockOverflowTools ||
+                (scrollPrimary && (primarySlots == 0 || primaryState.layoutInfo.visibleItemsInfo.none { it.key == selectedTool.id }))
+            DockMore(
+                tools = (if (scrollPrimary) dockCoreTools else emptyList()) + dockOverflowTools,
+                selectedTool = selectedTool,
+                activeInMore = activeInMore,
+                currentInkTool = state.toolSettings.currentTool,
+                enabled = enabled,
+                onTool = onTool,
+                history = if (scrollPrimary) listOf(
+                    MilkPanelAction("撤销", onClick = onUndo, icon = MilkIcons.Undo, enabled = state.canUndo && enabled),
+                    MilkPanelAction("重做", onClick = onRedo, icon = MilkIcons.Redo, enabled = state.canRedo && enabled),
+                ) else emptyList(),
+                onSnip = onSnip.takeUnless { inlineSnip },
+                onCollapse = onCollapse.takeUnless { inlineCollapse },
+                tuneLabel = tuneLabel,
+                onTune = onTune.takeUnless { inlineTune },
+            )
+            if (showOptions) {
+                DockDivider(vertical)
+                options()
             }
+            if (inlineTune) {
+                DockDivider(vertical)
+                tune()
+            }
+            if (inlineSnip) DockIcon(MilkIcons.SnipSpark, "框选提问", enabled, false, onSnip, "writer-snip", accent = true)
+            if (inlineCollapse) DockIcon(MilkIcons.ChevronUp, "收起笔匣", true, false, onCollapse, "writer-collapse-minor")
         }
     }
 }
@@ -489,9 +476,11 @@ private fun DockStrip(vertical: Boolean, modifier: Modifier = Modifier, content:
 private fun DockMore(
     tools: List<WriterMajorTool>,
     selectedTool: WriterMajorTool,
+    activeInMore: Boolean,
     currentInkTool: InkTool,
     enabled: Boolean,
     onTool: (WriterMajorTool) -> Unit,
+    history: List<MilkPanelAction>,
     onSnip: (() -> Unit)?,
     onCollapse: (() -> Unit)?,
     tuneLabel: String,
@@ -501,7 +490,7 @@ private fun DockMore(
     LaunchedEffect(enabled) { if (!enabled) expanded = false }
     Box {
         DockIcon(
-            MilkIcons.MoreDots, "更多工具", enabled, selectedTool in tools,
+            MilkIcons.MoreDots, "更多工具", enabled, activeInMore,
             { expanded = true }, "writer-major-tool-more", selectableControl = true,
         )
         MilkAnchoredMenu(
@@ -509,6 +498,13 @@ private fun DockMore(
             anchorHeight = WriterMinorToolbarHeight, minWidth = 176.dp,
             scrollable = true,
         ) {
+            history.forEach { action ->
+                MilkMenuRow(action.copy(onClick = {
+                    expanded = false
+                    action.onClick()
+                }))
+            }
+            if (history.isNotEmpty()) MilkMenuDivider()
             tools.forEach { tool ->
                 MilkMenuRow(
                     MilkPanelAction(tool.label, onClick = {

@@ -88,10 +88,13 @@ class WriterVisualUpgradeTest {
                 }
             }
             rule.waitUntil(10_000) { vm.state.value.notebook?.id == notebook.id }
+            revealPrimary(0)
             rule.onNodeWithTag("writer-undo").assertIsNotEnabled()
             rule.runOnIdle { sampleInk(vm.controller, x = 400f, y = 350f) }
             rule.onNodeWithTag("writer-undo").performClick()
+            revealPrimary(1)
             rule.onNodeWithTag("writer-redo").performClick()
+            checkDockSqueezesWhenPageRailOpens()
 
             for (theme in 0..2) {
                 for (largeText in listOf(false, true)) {
@@ -155,6 +158,33 @@ class WriterVisualUpgradeTest {
         }
     }
 
+    private fun checkDockSqueezesWhenPageRailOpens() {
+        val dock = rule.onNodeWithTag("writer-dock")
+        val railToggle = rule.onNodeWithTag("writer-page-toggle")
+        val initial = dock.fetchSemanticsNode().boundsInRoot
+        if (initial.width >= with(rule.density) { 1000.dp.toPx() }) return
+
+        rule.mainClock.autoAdvance = false
+        try {
+            railToggle.performClick()
+            val bounds = (1..18).map {
+                rule.mainClock.advanceTimeByFrame()
+                dock.fetchSemanticsNode().boundsInRoot
+            }
+            assertTrue("Dock should squeeze through intermediate widths",
+                bounds.map { it.width }.distinct().size >= 3)
+            assertTrue("Dock height must stay constant while it squeezes",
+                bounds.all { it.height == initial.height })
+            assertTrue("Dock must narrow as the rail opens",
+                bounds.last().width < initial.width && bounds.zipWithNext().all { (before, after) -> after.width <= before.width })
+            rule.mainClock.advanceTimeBy(400)
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
+        railToggle.performClick()
+        rule.waitUntil(5_000) { dock.fetchSemanticsNode().boundsInRoot == initial }
+    }
+
     private fun checkDock(dock: MinorDock) {
         val root = rule.onNodeWithTag("writer-visual-root").fetchSemanticsNode().boundsInRoot
         val dockNode = rule.onNodeWithTag("writer-dock")
@@ -184,7 +214,10 @@ class WriterVisualUpgradeTest {
         revealPrimary(4)
         eraser.performClick().assertIsSelected()
         for (index in 0..2) {
-            rule.onNodeWithTag("writer-eraser-width-$index").assertIsDisplayed()
+            val tag = "writer-eraser-width-$index"
+            val preset = rule.onNodeWithTag(tag)
+            if (!preset.isDisplayed()) rule.onNodeWithTag("writer-minor-tools").performScrollToNode(hasTestTag(tag))
+            preset.assertIsDisplayed()
         }
         val wideEraser = rule.onNodeWithTag("writer-eraser-width-2")
         wideEraser.performClick()

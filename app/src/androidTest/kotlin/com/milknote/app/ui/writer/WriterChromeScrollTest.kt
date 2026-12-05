@@ -77,7 +77,7 @@ class WriterChromeScrollTest {
     }
 
     @Test
-    fun compactEraserShowsEquippedDiametersAndSettingsWithoutScrolling() {
+    fun compactEraserKeepsDiametersInlineAndOffersSettingsInMore() {
         var presets by mutableStateOf(EraserPresets.defaults.save(null, 7.4f))
         var dark by mutableStateOf(false)
         rule.setContent {
@@ -95,7 +95,8 @@ class WriterChromeScrollTest {
             return (0 until pixels.width).count { pixels[it, centerY] == color }
         }
 
-        rule.onNodeWithTag("writer-tune").assertIsDisplayed()
+        rule.onNodeWithTag("writer-major-tool-more").performClick()
+        rule.onNodeWithText("橡皮设置").performScrollTo().assertIsDisplayed().performClick()
         rule.onNodeWithTag("writer-eraser-width-1").assertIsDisplayed().assertIsSelected()
         rule.onNodeWithText("5 mm").assertDoesNotExist()
         rule.onNodeWithContentDescription("橡皮直径 7.4 mm").assertDoesNotExist()
