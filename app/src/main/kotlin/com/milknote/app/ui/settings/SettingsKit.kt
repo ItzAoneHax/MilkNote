@@ -101,7 +101,7 @@ internal val SETTINGS_NAV_GROUPS: List<Pair<String, List<SettingsNavItem>>> = li
     ),
     "设备" to listOf(
         SettingsNavItem("pen", "触控笔", MilkIcons.Stylus),
-        SettingsNavItem("shortcuts", "手势与快捷键", MilkIcons.Keyboard),
+        SettingsNavItem("shortcuts", "手势按键", MilkIcons.Keyboard),
     ),
     "AI 教师" to listOf(
         SettingsNavItem("agent", "模型与隐私", MilkIcons.Sparkle),
@@ -187,17 +187,14 @@ internal fun SettingsNavRail(
                     }
                 }
             }
-            Spacer(Modifier.height(MilkSpace.md))
-        }
-
-        Box(Modifier.padding(horizontal = MilkSpace.lg, vertical = MilkSpace.md)) {
-            // 大字体下版本号只占一行:超出省略,底脚永远清爽
+            // 版本底脚随列表滚动:矮窗口下不会与最后一项抢位置,也不会把行切一半
             Text(
                 versionLine,
                 style = MilkText.monoMeta,
                 color = cs.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 10.dp, top = MilkSpace.lg, bottom = MilkSpace.md),
             )
         }
     }
@@ -238,6 +235,7 @@ private fun SettingsNavRow(item: SettingsNavItem, active: Boolean, onClick: () -
             color = if (active) cs.primary else cs.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
     }
 }

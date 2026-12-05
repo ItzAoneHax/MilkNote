@@ -513,7 +513,7 @@ fun BookshelfScreen(
                             }
                         } else {
                             LazyVerticalGrid(
-                                columns = GridCells.Adaptive(minSize = 172.dp),
+                                columns = GridCells.Adaptive(minSize = appSettings.coverScale.minCellDp.dp),
                                 state = notebooksGridState,
                                 contentPadding = PaddingValues(start = 34.dp, end = 34.dp, top = 18.dp, bottom = 48.dp),
                                 horizontalArrangement = Arrangement.spacedBy(28.dp),

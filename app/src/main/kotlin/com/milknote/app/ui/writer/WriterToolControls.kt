@@ -1,16 +1,21 @@
 package com.milknote.app.ui.writer
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -19,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -27,6 +33,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -62,12 +69,14 @@ internal fun InkColorDot(
         if (reduced) snap() else tween(MilkMotion.press, easing = MilkMotion.EaseOut),
         label = "inkPress",
     )
-    val outline = MaterialTheme.colorScheme.outline
+    val focused by interaction.collectIsFocusedAsState()
+    val cs = MaterialTheme.colorScheme
     val ink = Color(color.toInt())
     val dark = LocalMilkDark.current
+    val outline = if (dark) cs.onSurfaceVariant.copy(alpha = 0.62f) else cs.outline
     val needsInnerEdge = !dark && (ink.luminance() > 0.85f || ink.alpha < 0.25f)
     Box(
-        modifier.size(44.dp).clip(CircleShape)
+        modifier.size(44.dp).clip(CircleShape).writerFocusRing(focused && enabled)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -100,6 +109,53 @@ internal fun InkColorDot(
                 drawCircle(outline.copy(alpha = progress), core - hairline / 2, style = Stroke(hairline))
             }
             drawCircle(lerp(outline, Color.Black, progress), radius - stroke / 2, style = Stroke(stroke))
+        }
+    }
+}
+
+@Composable
+private fun Modifier.writerFocusRing(focused: Boolean): Modifier =
+    if (focused) border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape) else this
+
+@Composable
+internal fun WriterControl(
+    label: String,
+    enabled: Boolean,
+    active: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+    selectedSemantics: Boolean? = active,
+    content: @Composable () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val container by animateColorAsState(
+        targetValue = if (active) cs.primary.copy(alpha = 0.16f) else Color.Transparent,
+        animationSpec = if (LocalMilkMotion.current) snap() else MilkMotion.colorSpec(),
+        label = "writerControlSelection",
+    )
+    val indication = LocalIndication.current
+    val input = if (selectedSemantics == null) {
+        Modifier.clickable(interaction, indication, enabled, role = Role.Button, onClick = onClick)
+    } else {
+        Modifier.selectable(selectedSemantics, interaction, indication, enabled, role = Role.RadioButton, onClick = onClick)
+    }
+    Box(
+        Modifier
+            .size(WriterMinorToolbarHeight)
+            .clip(CircleShape)
+            .writerFocusRing(focused && enabled)
+            .then(input)
+            .testTag(tag)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(38.dp).alpha(if (enabled) 1f else 0.38f).background(container, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            content()
         }
     }
 }

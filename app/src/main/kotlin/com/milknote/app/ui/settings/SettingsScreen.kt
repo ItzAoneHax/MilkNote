@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -70,25 +69,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.milknote.app.di.ServiceLocator
 import com.milknote.app.ui.common.MilkConfirmDialog
+import com.milknote.app.ui.common.MilkOptionCard
+import com.milknote.app.ui.common.MilkOptionRow
 import com.milknote.app.ui.common.MilkSegmented
 import com.milknote.app.ui.common.MilkSwitch
 import com.milknote.app.ui.common.MilkTextField
 import com.milknote.app.ui.common.MilkToast
 import com.milknote.app.ui.common.PaperColorSelector
-import com.milknote.app.ui.theme.ChromeDark
-import com.milknote.app.ui.theme.ChromeLight
-import com.milknote.app.ui.theme.InkDark
-import com.milknote.app.ui.theme.InkLight
-import com.milknote.app.ui.theme.LineDark
-import com.milknote.app.ui.theme.LineLight
+import com.milknote.app.ui.theme.AccentTone
+import com.milknote.app.ui.theme.DarkBase
+import com.milknote.app.ui.theme.LocalMilkDark
 import com.milknote.app.ui.theme.LocalMilkMotion
 import com.milknote.app.ui.theme.LocalMilkWarning
 import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
-import com.milknote.app.ui.theme.PaperDark
 import com.milknote.app.ui.theme.PaperLight
+import com.milknote.app.ui.theme.UiTextScale
+import com.milknote.app.ui.writer.MinorDock
 import com.milknote.device.pen.PenAction
 import com.milknote.device.pen.PenTrigger
 import com.milknote.ink.input.PenHoldAction
@@ -191,9 +190,15 @@ fun SettingsScreen(onBack: () -> Unit, initialPage: String = "appearance") {
                     "appearance" -> AppearancePage(
                         appSettings = appSettings,
                         setThemeMode = { ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { settings.setThemeMode(it) } },
+                        setAccent = { ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { settings.setAccentTone(it) } },
+                        setDarkBase = { ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { settings.setDarkBase(it) } },
+                        setTextScale = { ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { settings.setUiTextScale(it) } },
+                        setReducedMotion = { ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { settings.setReducedMotion(it) } },
+                        setCoverScale = { ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { settings.setCoverScale(it) } },
                         setDefaultPaper = { ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { settings.setDefaultPaper(it) } },
                         setDefaultPaperColor = { ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { settings.setDefaultPaperColor(it) } },
                         setBookshelfList = { ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { settings.setBookshelfListView(it) } },
+                        setWriterDock = { ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { settings.setWriterDock(it) } },
                     )
                     "writing" -> WritingPage(
                         appSettings = appSettings,
@@ -273,7 +278,7 @@ fun SettingsScreen(onBack: () -> Unit, initialPage: String = "appearance") {
                 SettingsNavRail(
                     selected = page,
                     onSelect = selectPage,
-                    versionLine = "v${com.milknote.app.BuildConfig.VERSION_NAME} · ${fmtTime(com.milknote.app.BuildConfig.BUILD_TIME)}",
+                    versionLine = "v${com.milknote.app.BuildConfig.VERSION_NAME}\n${fmtTime(com.milknote.app.BuildConfig.BUILD_TIME)}",
                     onBack = back,
                     searchQuery = searchQuery,
                     onSearchChange = { searchQuery = it },
@@ -334,21 +339,79 @@ fun SettingsScreen(onBack: () -> Unit, initialPage: String = "appearance") {
 private fun AppearancePage(
     appSettings: AppSettings,
     setThemeMode: (ThemeMode) -> Unit,
+    setAccent: (AccentTone) -> Unit,
+    setDarkBase: (DarkBase) -> Unit,
+    setTextScale: (UiTextScale) -> Unit,
+    setReducedMotion: (Boolean) -> Unit,
+    setCoverScale: (CoverScale) -> Unit,
     setDefaultPaper: (String) -> Unit,
     setDefaultPaperColor: (String) -> Unit,
     setBookshelfList: (Boolean) -> Unit,
+    setWriterDock: (MinorDock) -> Unit,
 ) {
-    SettingsPageHeader("外观", "纸面、点阵与界面明暗；更改即时生效")
+    SettingsPageHeader("外观")
     SettingsGroup {
         SettingsSectionHeader("主题模式", THEME_DESCRIPTION)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(MilkSpace.md)) {
-            ThemeMode.entries.forEach { mode ->
-                ThemeModeCard(
-                    mode = mode,
-                    selected = appSettings.themeMode == mode,
-                    onClick = { setThemeMode(mode) },
-                    modifier = Modifier.weight(1f),
-                )
+        ThemeModeOptions(appSettings.themeMode, appSettings.darkBase, setThemeMode)
+    }
+    SettingsGroup {
+        SettingsSectionHeader("强调色")
+        AccentToneRow(selected = appSettings.accentTone, onSelect = setAccent)
+    }
+    SettingsGroup {
+        SettingsSectionHeader("界面")
+        SettingsCard {
+            AppearanceChoiceRow(
+                title = "深色背景",
+                options = DarkBase.entries,
+                selected = appSettings.darkBase,
+                label = { it.label },
+                onSelect = setDarkBase,
+                enabled = LocalMilkDark.current,
+            )
+            Hairline()
+            AppearanceChoiceRow(
+                title = "字号",
+                options = UiTextScale.entries,
+                selected = appSettings.uiTextScale,
+                label = { it.label },
+                onSelect = setTextScale,
+            )
+            Hairline()
+            SettingsRow(
+                title = "减弱动效",
+                onClick = { setReducedMotion(!appSettings.reducedMotion) },
+                trailing = {
+                    MilkSwitch(
+                        checked = appSettings.reducedMotion,
+                        onChange = setReducedMotion,
+                    )
+                },
+            )
+        }
+    }
+    SettingsGroup {
+        SettingsSectionHeader("书架")
+        SettingsCard {
+            AppearanceChoiceRow(
+                title = "默认视图",
+                options = listOf(false, true),
+                selected = appSettings.bookshelfListView,
+                label = ::bookshelfViewLabel,
+                onSelect = setBookshelfList,
+            )
+            Hairline()
+            Column(Modifier.padding(horizontal = MilkSpace.lg, vertical = MilkSpace.md)) {
+                Text("封面尺寸", style = MilkText.rowTitle, color = MaterialTheme.colorScheme.onBackground)
+                Spacer(Modifier.height(10.dp))
+                MilkOptionRow(itemCount = CoverScale.entries.size) { index ->
+                    val scale = CoverScale.entries[index]
+                    CoverScaleOptionTile(
+                        scale = scale,
+                        selected = appSettings.coverScale == scale,
+                        onClick = { setCoverScale(scale) },
+                    )
+                }
             }
         }
     }
@@ -373,147 +436,25 @@ private fun AppearancePage(
         }
     }
     SettingsGroup {
-        SettingsSectionHeader("界面")
+        SettingsSectionHeader("书写页")
         SettingsCard {
-            SettingsRow(
-                title = "书架默认视图",
-                trailing = {
-                    MilkSegmented(
-                        options = listOf(false, true),
-                        selected = appSettings.bookshelfListView,
-                        label = ::bookshelfViewLabel,
-                        onSelect = setBookshelfList,
-                        modifier = Modifier.width(168.dp),
-                        compact = true,
+            Column(Modifier.padding(horizontal = MilkSpace.lg, vertical = MilkSpace.md)) {
+                Text("笔匣停靠", style = MilkText.rowTitle, color = MaterialTheme.colorScheme.onBackground)
+                Spacer(Modifier.height(10.dp))
+                MilkOptionRow(itemCount = MinorDock.entries.size) { index ->
+                    val dock = MinorDock.entries[index]
+                    DockOptionTile(
+                        dock = dock,
+                        selected = appSettings.writerDock == dock,
+                        onClick = { setWriterDock(dock) },
                     )
-                },
-            )
-        }
-    }
-}
-
-/** 主题预览卡:缩小的「纸面 + chrome」小样,选中 = 蓝描边 + 蓝字;跟随系统 = 左亮右暗对半 */
-@Composable
-private fun ThemeModeCard(mode: ThemeMode, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val cs = MaterialTheme.colorScheme
-    val reduced = LocalMilkMotion.current
-    val haptics = LocalHapticFeedback.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed && !reduced) 0.975f else 1f,
-        animationSpec = tween(MilkMotion.press, easing = MilkMotion.EaseOut),
-        label = "themeCardPress",
-    )
-    val borderColor by animateColorAsState(
-        if (selected) cs.primary else cs.outline,
-        MilkMotion.colorSpec(),
-        label = "themeCardBorder",
-    )
-    val borderWidth by animateDpAsState(
-        if (selected) 1.5.dp else 1.dp,
-        MilkMotion.colorSpec(),
-        label = "themeCardBorderWidth",
-    )
-    Column(
-        modifier
-            // 按压瞬态:只缩 2.5%,100ms 强 ease-out;减弱动效时完全不缩
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .clip(RoundedCornerShape(MilkRadius.lg))
-            .clickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                role = Role.RadioButton,
-            ) {
-                // 同帧触感:只有真的换到另一个主题才震
-                if (!selected) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            }
-            .background(cs.surface)
-            .border(borderWidth, borderColor, RoundedCornerShape(MilkRadius.lg))
-            .padding(10.dp),
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(1.6f)
-                .clip(RoundedCornerShape(MilkRadius.sm)),
-        ) {
-            when (mode) {
-                ThemeMode.LIGHT -> ThemePreviewHalf(PaperLight, ChromeLight, LineLight, InkLight, Modifier.fillMaxSize())
-                ThemeMode.DARK -> ThemePreviewHalf(PaperDark, ChromeDark, LineDark, InkDark, Modifier.fillMaxSize())
-                ThemeMode.FOLLOW -> Row(Modifier.fillMaxSize()) {
-                    ThemePreviewHalf(PaperLight, ChromeLight, LineLight, InkLight, Modifier.weight(1f).fillMaxHeight())
-                    ThemePreviewHalf(PaperDark, ChromeDark, LineDark, InkDark, Modifier.weight(1f).fillMaxHeight())
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(14.dp)
-                    .clip(CircleShape)
-                    .background(if (selected) cs.primary else Color.Transparent)
-                    .border(1.5.dp, borderColor, CircleShape),
-            )
-            Spacer(Modifier.width(MilkSpace.sm))
-            Text(
-                mode.label,
-                style = MilkText.label.copy(
-                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                ),
-                color = if (selected) cs.primary else cs.onSurface,
-                maxLines = 1,
-            )
-        }
     }
 }
 
-/** 主题小样:chrome 条 + 纸面 + 两行示意文字 */
-@Composable
-private fun ThemePreviewHalf(paper: Color, chrome: Color, line: Color, ink: Color, modifier: Modifier) {
-    Column(modifier) {
-        Box(Modifier.fillMaxWidth().weight(0.28f).background(chrome).padding(horizontal = 8.dp, vertical = 5.dp)) {
-            Box(
-                Modifier
-                    .width(28.dp)
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(MilkRadius.xs / 2))
-                    .background(ink.copy(alpha = 0.55f)),
-            )
-        }
-        Column(Modifier.fillMaxWidth().weight(0.72f).background(paper).padding(horizontal = 8.dp, vertical = 7.dp)) {
-            Box(
-                Modifier
-                    .fillMaxWidth(0.8f)
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(MilkRadius.xs / 2))
-                    .background(ink.copy(alpha = 0.7f)),
-            )
-            Spacer(Modifier.height(5.dp))
-            Box(
-                Modifier
-                    .fillMaxWidth(0.95f)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(MilkRadius.xs / 2))
-                    .background(line),
-            )
-            Spacer(Modifier.height(3.dp))
-            Box(
-                Modifier
-                    .fillMaxWidth(0.6f)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(MilkRadius.xs / 2))
-                    .background(line),
-            )
-        }
-    }
-}
-
+/** 主题预览卡:缩小的「纸面 + chrome」小样,跟随系统 = 左亮右暗对半 */
 // ==================== 书写 ====================
 
 @Composable
@@ -559,51 +500,18 @@ private fun WritingPage(
     }
 }
 
-/** 压感曲线卡:左轻右重的示意笔迹(走真实 PressureCurve),选中 = 蓝描边 */
+/** 压感曲线卡:左轻右重的示意笔迹(走真实 PressureCurve) */
 @Composable
 private fun PressureCurveCard(gamma: PressureGamma, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val cs = MaterialTheme.colorScheme
-    val reduced = LocalMilkMotion.current
-    val haptics = LocalHapticFeedback.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed && !reduced) 0.975f else 1f,
-        animationSpec = tween(MilkMotion.press, easing = MilkMotion.EaseOut),
-        label = "pressureCardPress",
-    )
-    val borderColor by animateColorAsState(
-        if (selected) cs.primary else cs.outline,
-        MilkMotion.colorSpec(),
-        label = "pressureCardBorder",
-    )
-    val borderWidth by animateDpAsState(
-        if (selected) 1.5.dp else 1.dp,
-        MilkMotion.colorSpec(),
-        label = "pressureCardBorderWidth",
-    )
-    Column(
-        modifier
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .clip(RoundedCornerShape(MilkRadius.lg))
-            .clickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                role = Role.RadioButton,
-            ) {
-                // 同帧触感:只有真的换到另一条曲线才震
-                if (!selected) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            }
-            .background(cs.surface)
-            .border(borderWidth, borderColor, RoundedCornerShape(MilkRadius.lg))
-            .padding(horizontal = MilkSpace.md, vertical = 10.dp),
+    val ink = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+    MilkOptionCard(
+        selected = selected,
+        label = gamma.label,
+        onClick = onClick,
+        modifier = modifier,
+        meta = "γ ${gamma.gamma}",
     ) {
         Canvas(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 2.dp)) {
-            val ink = if (selected) cs.primary else cs.onSurface
             val steps = 48
             val maxR = size.height * 0.32f
             var prev: Offset? = null
@@ -618,16 +526,6 @@ private fun PressureCurveCard(gamma: PressureGamma, selected: Boolean, onClick: 
                 prev = p
             }
         }
-        Spacer(Modifier.height(MilkSpace.sm))
-        Text(
-            gamma.label,
-            style = MilkText.label.copy(
-                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-            ),
-            color = if (selected) cs.primary else cs.onSurface,
-            maxLines = 1,
-        )
-        Text("γ ${gamma.gamma}", style = MilkText.monoMeta, color = cs.onSurfaceVariant)
     }
 }
 

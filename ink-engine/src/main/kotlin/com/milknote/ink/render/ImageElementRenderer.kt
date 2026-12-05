@@ -23,7 +23,8 @@ object ImageElementRenderer {
     /** src → 位图缓存(键 = 绝对路径;[clearCache] 全量失效) */
     private val cache = LinkedHashMap<String, Bitmap>()
 
-    private val paint = Paint().apply { isAntiAlias = true }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val filteredPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     private val rect = RectF()
 
@@ -57,7 +58,14 @@ object ImageElementRenderer {
     }
 
     /** 绘制(页坐标系;dx/dy 为拖动预览偏移;位图缺失画占位细框,导出/截图不空白报错) */
-    fun draw(canvas: Canvas, image: ImageElement, imageDir: File?, dx: Float = 0f, dy: Float = 0f) {
+    fun draw(
+        canvas: Canvas,
+        image: ImageElement,
+        imageDir: File?,
+        dx: Float = 0f,
+        dy: Float = 0f,
+        filterBitmap: Boolean = false,
+    ) {
         val bmp = bitmap(image, imageDir)
         val x = image.x + dx
         val y = image.y + dy
@@ -73,7 +81,7 @@ object ImageElementRenderer {
             canvas.drawRect(rect, placeholderPaint)
             placeholderPaint.style = Paint.Style.FILL
         } else {
-            canvas.drawBitmap(bmp, null, rect, paint)
+            canvas.drawBitmap(bmp, null, rect, if (filterBitmap) filteredPaint else paint)
         }
         canvas.restore()
     }

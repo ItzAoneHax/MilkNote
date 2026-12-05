@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -260,11 +261,16 @@ fun MilkRoot() {
         }
     }
 
-    MilkTheme(darkTheme = dark) {
+    MilkTheme(
+        darkTheme = dark,
+        accent = appSettings.accentTone,
+        pureBlack = appSettings.darkBase == com.milknote.app.ui.theme.DarkBase.BLACK,
+        textScale = appSettings.uiTextScale.factor,
+    ) {
         // A-02:系统栏跟随「最终生效主题」(手动深色 ≠ 系统值)——底色与背景一致、
         // 图标外观随主题反色;不依赖 launch 时按系统 uiMode 定型的 themes.xml
         val sysBarView = androidx.compose.ui.platform.LocalView.current
-        val reducedMotion = remember(context) {
+        val systemReducedMotion = remember(context) {
             runCatching {
                 android.provider.Settings.Global.getFloat(
                     context.contentResolver,
@@ -273,11 +279,13 @@ fun MilkRoot() {
                 ) == 0f
             }.getOrDefault(false)
         }
-        androidx.compose.runtime.DisposableEffect(dark) {
+        val reducedMotion = appSettings.reducedMotion || systemReducedMotion
+        val chromeBg = MaterialTheme.colorScheme.background
+        androidx.compose.runtime.DisposableEffect(dark, chromeBg) {
             val window = (sysBarView.context as? android.app.Activity)?.window
                 ?: com.milknote.app.di.ServiceLocator.activity?.window
             if (window != null) {
-                val bg = if (dark) com.milknote.app.ui.theme.PaperDark else com.milknote.app.ui.theme.PaperLight
+                val bg = chromeBg
                 @Suppress("DEPRECATION") // 35 仍生效;enableEdgeToEdge 下我们自绘全屏背景,系统栏只需同色
                 window.statusBarColor = bg.toArgb()
                 @Suppress("DEPRECATION")

@@ -18,6 +18,12 @@ val GreenOk = Color(0xFF23865F)
 val WarnAmber = Color(0xFFD98E04)        // 警示(低电量等)
 val DotLight = Color(0xFFD5D7DD)         // 纸面点阵
 
+// ---- 纯黑深色底(OLED) ----
+val PaperBlack = Color(0xFF000000)
+val SurfaceBlack = Color(0xFF121316)
+val ChromeBlack = Color(0xFF0B0C0E)
+val LineBlack = Color(0xFF24262B)
+
 // ---- 暗色(石墨静夜 · DESIGN-V2 §1) ----
 val PaperDark = Color(0xFF16171A)
 val ChromeDark = Color(0xFF111214)
@@ -92,6 +98,28 @@ fun coverForeground(cover: Color, dark: Boolean): Color {
         green = if (dark) (cover.green + 1f) / 2 else cover.green / 2,
         blue = if (dark) (cover.blue + 1f) / 2 else cover.blue / 2,
     )
+}
+
+/**
+ * 界面强调色:选中/焦点/主按钮取 [primary],[onPrimary] 保证前景始终压得住。
+ * 亮色系取同色相加深版(白底 ≥5:1),暗色系提亮(深底 ≥7:1)。
+ */
+enum class AccentTone(
+    val label: String,
+    private val lightArgb: Long,
+    private val darkArgb: Long,
+    private val onLightArgb: Long,
+    private val onDarkArgb: Long,
+) {
+    BLUE("湖蓝", 0xFF2563EB, 0xFF5B92FF, 0xFFFFFFFF, 0xFF101223),
+    GREEN("松绿", 0xFF1F7A55, 0xFF5CC498, 0xFFFFFFFF, 0xFF06120C),
+    CORAL("朱砂", 0xFFC2413A, 0xFFF08A80, 0xFFFFFFFF, 0xFF20100E),
+    VIOLET("藤紫", 0xFF6D4BC7, 0xFFB49CFF, 0xFFFFFFFF, 0xFF140E22),
+    AMBER("琥珀", 0xFF8F5A00, 0xFFF0B54A, 0xFFFFFFFF, 0xFF1B1305);
+
+    fun primary(dark: Boolean): Color = Color(if (dark) darkArgb else lightArgb)
+
+    fun onPrimary(dark: Boolean): Color = Color(if (dark) onDarkArgb else onLightArgb)
 }
 
 // 书写工具默认 ARGB;每种笔的独立色板由 WriterToolSettings 组合

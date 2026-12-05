@@ -26,6 +26,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
@@ -61,6 +63,18 @@ private val DarkColors = darkColorScheme(
     error = Color(0xFFE06558),
 )
 
+/** 界面字号(相对系统字号缩放):只放大文字,不动控件几何 */
+enum class UiTextScale(val label: String, val factor: Float) {
+    STANDARD("标准", 1f),
+    LARGE("大", 1.15f);
+}
+
+/** 深色模式底色:石墨(分层柔和) / 纯黑(OLED 省电,卡片仍留一阶抬升) */
+enum class DarkBase(val label: String) {
+    GRAPHITE("石墨"),
+    BLACK("纯黑");
+}
+
 /** 警示色(M3 scheme 无 warning 槽,经 CompositionLocal 提供) */
 val LocalMilkWarning = staticCompositionLocalOf { WarnAmber }
 
@@ -69,6 +83,10 @@ val LocalMilkSuccess = staticCompositionLocalOf { GreenOk }
 
 /** 当前是否暗色主题(themeMode 手动覆盖时不等于系统值;柔和层配色用) */
 val LocalMilkDark = staticCompositionLocalOf { false }
+
+/** 纸外工作区底色，由普通画布和分屏共用。 */
+val LocalMilkCanvas = staticCompositionLocalOf { CanvasLight }
+internal val LocalMilkWriterPaper = staticCompositionLocalOf { PaperLight }
 
 /**
  * 减弱动效(A-28/红线「尊重系统减少动画」):系统 Animator 时长缩放为 0 时为 true。
@@ -172,24 +190,60 @@ private class MilkPressIndicationNode(
     }
 }
 
+private fun milkColorScheme(dark: Boolean, accent: AccentTone, pureBlack: Boolean): androidx.compose.material3.ColorScheme {
+    val base = when {
+        !dark -> LightColors
+        pureBlack -> DarkColors.copy(
+            background = PaperBlack,
+            surface = SurfaceBlack,
+            surfaceVariant = ChromeBlack,
+            outline = LineBlack,
+            outlineVariant = LineBlack,
+        )
+        else -> DarkColors
+    }
+    return base.copy(primary = accent.primary(dark), onPrimary = accent.onPrimary(dark))
+}
+
 @Composable
-fun MilkTheme(darkTheme: Boolean = androidx.compose.foundation.isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    val colors = if (darkTheme) DarkColors else LightColors
-    MaterialTheme(
-        colorScheme = colors,
-        typography = MilkTypography,
-        shapes = MilkShapes,
-    ) {
-        // 关键:未显式指定颜色的 Text/Icon 默认走 LocalContentColor,
-        // 其全局默认是纯黑(只有 Material3 Surface 会设)——不设则深色模式下黑字配黑底。
-        CompositionLocalProvider(
-            androidx.compose.material3.LocalContentColor provides colors.onBackground,
-            LocalMilkWarning provides if (darkTheme) WarnAmberDark else WarnAmber,
-            LocalMilkSuccess provides if (darkTheme) GreenOkDark else GreenOk,
-            LocalMilkDark provides darkTheme,
-            LocalIndication provides remember(darkTheme) { MilkPressIndication(darkTheme) },
+fun MilkTheme(
+    darkTheme: Boolean = androidx.compose.foundation.isSystemInDarkTheme(),
+    accent: AccentTone = AccentTone.BLUE,
+    pureBlack: Boolean = false,
+    textScale: Float = 1f,
+    content: @Composable () -> Unit,
+) {
+    val colors = milkColorScheme(darkTheme, accent, pureBlack)
+    val density = LocalDensity.current
+    // 字号只缩放 sp→px 的比例:控件高度、间距、笔迹坐标全部保持原值
+    val scaledDensity = if (textScale == 1f) density else Density(density.density, density.fontScale * textScale)
+    CompositionLocalProvider(LocalDensity provides scaledDensity) {
+        MaterialTheme(
+            colorScheme = colors,
+            typography = MilkTypography,
+            shapes = MilkShapes,
         ) {
-            content()
+            // 关键:未显式指定颜色的 Text/Icon 默认走 LocalContentColor,
+            // 其全局默认是纯黑(只有 Material3 Surface 会设)——不设则深色模式下黑字配黑底。
+            CompositionLocalProvider(
+                androidx.compose.material3.LocalContentColor provides colors.onBackground,
+                LocalMilkWarning provides if (darkTheme) WarnAmberDark else WarnAmber,
+                LocalMilkSuccess provides if (darkTheme) GreenOkDark else GreenOk,
+                LocalMilkDark provides darkTheme,
+                LocalMilkCanvas provides when {
+                    !darkTheme -> CanvasLight
+                    pureBlack -> PaperBlack
+                    else -> CanvasDark
+                },
+                LocalMilkWriterPaper provides when {
+                    !darkTheme -> PaperLight
+                    pureBlack -> ChromeBlack
+                    else -> PaperDark
+                },
+                LocalIndication provides remember(darkTheme) { MilkPressIndication(darkTheme) },
+            ) {
+                content()
+            }
         }
     }
 }

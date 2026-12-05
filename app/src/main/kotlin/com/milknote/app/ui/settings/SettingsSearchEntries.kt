@@ -22,10 +22,16 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import com.milknote.app.di.ServiceLocator
 import com.milknote.app.ui.common.MilkChoicePanel
+import com.milknote.app.ui.common.MilkOptionRow
 import com.milknote.app.ui.common.MilkSegmented
 import com.milknote.app.ui.common.MilkSwitch
 import com.milknote.app.ui.common.PaperColorSelector
+import com.milknote.app.ui.theme.AccentTone
+import com.milknote.app.ui.theme.DarkBase
+import com.milknote.app.ui.theme.LocalMilkDark
 import com.milknote.app.ui.theme.MilkText
+import com.milknote.app.ui.theme.UiTextScale
+import com.milknote.app.ui.writer.MinorDock
 import com.milknote.device.pen.PenAction
 import com.milknote.device.pen.PenCapabilities
 import com.milknote.device.pen.PenTrigger
@@ -63,8 +69,9 @@ internal fun settingsSearchEntries(
     val agentState by ServiceLocator.agentController.state.collectAsState()
     return buildList {
         add(SettingsSearchEntry("theme", "appearance", "主题模式", THEME_DESCRIPTION, ThemeMode.entries.map { it.label }) {
-            MilkSegmented(ThemeMode.entries, appSettings.themeMode, { it.label },
-                { mode -> writes.launch { settings.setThemeMode(mode) } })
+            ThemeModeOptions(appSettings.themeMode, appSettings.darkBase) { mode ->
+                writes.launch { settings.setThemeMode(mode) }
+            }
         })
         add(SettingsSearchEntry("paper-kind", "appearance", "默认纸纹", options = PAPER_KINDS.map { it.second }, section = "默认纸张") {
             DefaultPaperKindSelector(
@@ -79,6 +86,53 @@ internal fun settingsSearchEntries(
         add(SettingsSearchEntry("bookshelf-view", "appearance", "书架默认视图", options = listOf(false, true).map(::bookshelfViewLabel)) {
             MilkSegmented(listOf(false, true), appSettings.bookshelfListView, ::bookshelfViewLabel,
                 { view -> writes.launch { settings.setBookshelfListView(view) } }, modifier = Modifier.widthIn(max = 224.dp))
+        })
+        add(SettingsSearchEntry("accent", "appearance", "强调色", options = AccentTone.entries.map { it.label }) {
+            AccentToneRow(appSettings.accentTone, { tone -> writes.launch { settings.setAccentTone(tone) } })
+        })
+        add(SettingsSearchEntry(
+            "dark-base", "appearance", "深色背景", options = DarkBase.entries.map { it.label }, section = "界面",
+        ) {
+            MilkSegmented(
+                options = DarkBase.entries,
+                selected = appSettings.darkBase,
+                label = { it.label },
+                onSelect = { base -> writes.launch { settings.setDarkBase(base) } },
+                enabled = LocalMilkDark.current,
+                modifier = Modifier.widthIn(max = 224.dp),
+            )
+        })
+        add(SettingsSearchEntry(
+            "text-scale", "appearance", "字号", options = UiTextScale.entries.map { it.label }, section = "界面",
+        ) {
+            MilkSegmented(
+                options = UiTextScale.entries,
+                selected = appSettings.uiTextScale,
+                label = { it.label },
+                onSelect = { scale -> writes.launch { settings.setUiTextScale(scale) } },
+                modifier = Modifier.widthIn(max = 224.dp),
+            )
+        })
+        add(SettingsSearchEntry("reduced-motion", "appearance", "减弱动效", section = "界面") {
+            SettingsSearchSwitch("减弱动效", appSettings.reducedMotion) { enabled ->
+                writes.launch { settings.setReducedMotion(enabled) }
+            }
+        })
+        add(SettingsSearchEntry(
+            "cover-scale", "appearance", "封面尺寸", options = CoverScale.entries.map { it.label }, section = "书架",
+        ) {
+            MilkOptionRow(itemCount = CoverScale.entries.size) { index ->
+                val scale = CoverScale.entries[index]
+                CoverScaleOptionTile(scale, appSettings.coverScale == scale, { writes.launch { settings.setCoverScale(scale) } })
+            }
+        })
+        add(SettingsSearchEntry(
+            "writer-dock", "appearance", "笔匣停靠", options = MinorDock.entries.map { it.label }, section = "书写页",
+        ) {
+            MilkOptionRow(itemCount = MinorDock.entries.size) { index ->
+                val dock = MinorDock.entries[index]
+                DockOptionTile(dock, appSettings.writerDock == dock, { writes.launch { settings.setWriterDock(dock) } })
+            }
         })
         add(SettingsSearchEntry("pressure", "writing", "压感曲线", PRESSURE_DESCRIPTION, PressureGamma.entries.map { it.label }) {
             MilkSegmented(PressureGamma.entries, appSettings.pressureGamma, { it.label },

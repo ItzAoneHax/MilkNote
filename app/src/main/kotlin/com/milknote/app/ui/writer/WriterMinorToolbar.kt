@@ -5,19 +5,20 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -54,16 +56,16 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.foundation.border
 import com.milknote.app.ui.common.MilkAnchoredMenu
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkMenuRow
 import com.milknote.app.ui.common.MilkPanelAction
-import com.milknote.app.ui.common.milkGlassRim
+import com.milknote.app.ui.common.softShadow
 import com.milknote.app.ui.theme.LocalMilkDark
 import com.milknote.app.ui.theme.LocalMilkMotion
 import com.milknote.app.ui.theme.MilkMotion
@@ -86,14 +88,28 @@ import com.milknote.ink.model.LassoMode
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 
-/** 笔匣内容高度(横向);竖排停靠时为厚度 */
-internal val WriterMinorToolbarHeight = 40.dp
+internal val WriterMinorToolbarHeight = 48.dp
 internal val WriterMinorBarThickness = 56.dp
-/** 顶栏 44dp;笔匣悬浮在画布之上,不再占用布局高度 */
 internal val WriterChromeHeight = WriterMajorToolbarHeight
 
+private val DockPadding = 4.dp
+private val DockDividerSpace = MilkSpace.sm + 1.dp
+private val DockHandleLength = 32.dp
+private val DockInlineLength = 1040.dp
+private val DockCompactLength = 604.dp
+
+private fun useCompactInlineDock(availableLength: Dp, shortSplit: Boolean) =
+    shortSplit && availableLength >= 404.dp && availableLength < DockInlineLength
+
+internal fun writerDockThickness(availableLength: Dp, shortSplit: Boolean = false): Dp =
+    if (availableLength >= DockInlineLength || useCompactInlineDock(availableLength, shortSplit)) {
+        WriterMinorBarThickness
+    } else WriterMinorBarThickness + WriterMinorToolbarHeight + 1.dp
+
 /** 辅助栏停靠边(拖拽柄拖到哪边就吸附哪边) */
-enum class MinorDock { TOP, BOTTOM, LEFT, RIGHT }
+enum class MinorDock(val label: String) {
+    TOP("上"), BOTTOM("下"), LEFT("左"), RIGHT("右");
+}
 
 /** 悬浮笔匣常驻六工具(其余工具收进「更多工具」溢出菜单) */
 internal val dockCoreTools: List<WriterMajorTool> = listOf(BRUSH, HIGHLIGHTER, ERASER, SHAPE, LASER, READING)
@@ -140,11 +156,7 @@ private class MinorItems(
     val onMaterials: () -> Unit,
 )
 
-/**
- * 第二代轻盈悬浮笔匣(DESIGN-V2 ink-dock):居中浮动的胶囊,
- * [拖拽柄][撤销][重做] | [钢笔 荧光笔 橡皮 图形 激光 阅读 + 更多工具] | [当前工具的色点/线条粗细/子控件] | [笔设置] [框选]
- * 可拖拽停靠四边;内容过宽时仅中部内容条滚动。
- */
+/** 四边共用笔匣分组，根据停靠边的可用长度排列为一条或两条。 */
 @Composable
 internal fun WriterMinorToolbar(
     state: WriterUiState,
@@ -156,6 +168,7 @@ internal fun WriterMinorToolbar(
     dock: MinorDock,
     maxWidth: Dp,
     maxHeight: Dp = 600.dp,
+    shortSplit: Boolean = false,
     onDockDrag: ((dragged: Offset, handleCenter: Offset) -> Unit)? = null,
     onDockDrop: ((dragged: Offset, handleCenter: Offset) -> Unit)? = null,
     onDockCancel: (() -> Unit)? = null,
@@ -191,10 +204,8 @@ internal fun WriterMinorToolbar(
         onShapeWidth, onStartShape, onSnip, onTape, onMaterials,
     )
     val listState = rememberLazyListState()
-    LaunchedEffect(selectedTool) { listState.scrollToItem(0) }
     val vertical = dock == MinorDock.LEFT || dock == MinorDock.RIGHT
     val eraserActive = spec.kind == WriterMinorKind.ERASER
-    val separateEraserSizes = eraserActive && !vertical && maxWidth < 690.dp
     val tuneLabel = if (eraserActive) "橡皮设置" else "笔盒与参数"
     val reduced = LocalMilkMotion.current
     val dark = LocalMilkDark.current
@@ -236,7 +247,7 @@ internal fun WriterMinorToolbar(
     }
 
     val dragModifier = if (onDockDrop != null) {
-        Modifier.pointerInput(Unit) {
+        Modifier.pointerInput(dock, reduced) {
             val velocityTracker = VelocityTracker()
             detectDragGestures(
                 onDragStart = { pos ->
@@ -284,8 +295,7 @@ internal fun WriterMinorToolbar(
             )
         }
     } else Modifier
-    val shape = if (vertical) RoundedCornerShape(MilkRadius.xl) else PillShape
-    val rimElevation = if (isDragging) 16.dp else 10.dp
+    val rimElevation = if (isDragging) 10.dp else 4.dp
     val dockLayer = Modifier.graphicsLayer {
         translationX = dragOffsetX.value
         translationY = dragOffsetY.value
@@ -296,11 +306,12 @@ internal fun WriterMinorToolbar(
     val handle: @Composable () -> Unit = {
         Box(
             Modifier
-                .size(if (vertical) WriterMinorBarThickness else 36.dp, if (vertical) 36.dp else WriterMinorToolbarHeight)
+                .size(dockSize(vertical, DockHandleLength, WriterMinorToolbarHeight))
                 .onGloballyPositioned {
                     handleCenter = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)
                 }
-                .then(dragModifier),
+                .then(dragModifier)
+                .testTag("writer-dock-handle"),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -312,147 +323,221 @@ internal fun WriterMinorToolbar(
         }
     }
 
-    if (vertical) {
-        Column(
-            Modifier
-                .width(WriterMinorBarThickness)
-                .heightIn(max = maxHeight)
-                .then(dockLayer)
-                .milkGlassRim(shape, dark = dark, elevation = rimElevation)
-                .padding(vertical = 4.dp)
-                .semantics { contentDescription = "书写页悬浮笔匣(竖排)" },
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            handle()
-            DockIcon(MilkIcons.Undo, "撤销", state.canUndo && enabled, false, onUndo, "writer-undo")
-            DockIcon(MilkIcons.Redo, "重做", state.canRedo && enabled, false, onRedo, "writer-redo")
-            DockDivider(vertical = true)
-            DockTools(vertical = true, state = state, selectedTool = selectedTool, enabled = enabled, onTool = onTool)
-            DockDivider(vertical = true)
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .widthIn(max = WriterMinorBarThickness)
-                    .testTag("writer-minor-tools")
-                    .semantics { contentDescription = "笔匣内容,可纵向滚动" },
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) { minorToolItems(items, enabled, spec) }
-            DockIcon(MilkIcons.Sliders, tuneLabel, true, false, onTune, "writer-tune")
-            DockIcon(MilkIcons.SnipSpark, "框选提问", enabled, false, onSnip, "writer-snip", accent = true)
-            DockIcon(MilkIcons.ChevronUp, "收起笔匣", true, false, onCollapse, "writer-collapse-minor")
+    val cs = MaterialTheme.colorScheme
+    val dockConstraints = if (vertical) Modifier.heightIn(max = maxHeight) else Modifier.widthIn(max = maxWidth)
+    BoxWithConstraints(dockConstraints) {
+        val availableLength = if (vertical) this.maxHeight else this.maxWidth
+        val compact = availableLength < DockInlineLength
+        val length = availableLength.coerceAtMost(if (compact) DockCompactLength else DockInlineLength)
+        val innerLength = (length - DockPadding * 2).coerceAtLeast(0.dp)
+        val compactInline = useCompactInlineDock(availableLength, shortSplit && !vertical)
+        val twoLanes = compact && !compactInline
+        val thickness = writerDockThickness(availableLength, shortSplit && !vertical)
+        val shape = if (twoLanes || vertical) RoundedCornerShape(MilkRadius.xl) else PillShape
+        val divider = cs.onSurface.copy(alpha = if (dark) 0.16f else 0.12f)
+        val inlineCollapse = !compact || (twoLanes && innerLength >= 376.dp)
+        val inlineSnip = !compact || (twoLanes && innerLength >= 580.dp)
+        val inlineTune = !compact || (twoLanes && innerLength >= 258.dp)
+        val actionLength = WriterMinorToolbarHeight * (listOf(inlineCollapse, inlineSnip).count { it })
+        val historyLength = WriterMinorToolbarHeight * 2 + DockDividerSpace
+        val moreLength = WriterMinorToolbarHeight
+        val quickOptionsLength = (innerLength - 237.dp).coerceIn(201.dp, 393.dp)
+        val inlineOptionsSpace = if (compactInline) quickOptionsLength + DockDividerSpace else 0.dp
+        val primarySpace = (innerLength - DockHandleLength - moreLength - actionLength - inlineOptionsSpace)
+            .coerceAtLeast(0.dp)
+        val inlineToolCount = if (compact) {
+            ((primarySpace - historyLength) / WriterMinorToolbarHeight).toInt().coerceIn(3, dockCoreTools.size)
+        } else dockCoreTools.size
+        val toolsLength = historyLength + WriterMinorToolbarHeight * inlineToolCount
+        val scrollPrimary = toolsLength > primarySpace
+        val primarySlots = (primarySpace / WriterMinorToolbarHeight).toInt()
+        val optionsLength = when {
+            compactInline -> quickOptionsLength
+            twoLanes -> innerLength - if (inlineTune) WriterMinorToolbarHeight + DockDividerSpace else 0.dp
+            else -> primarySpace - toolsLength - WriterMinorToolbarHeight - DockDividerSpace * 2
         }
-    } else {
-        Column(
-            Modifier.widthIn(max = maxWidth).then(dockLayer),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        LaunchedEffect(selectedTool, vertical, twoLanes) { listState.scrollToItem(0) }
+
+        val undo: @Composable () -> Unit = {
+            DockIcon(MilkIcons.Undo, "撤销", state.canUndo && enabled, false, onUndo, "writer-undo")
+        }
+        val redo: @Composable () -> Unit = {
+            DockIcon(MilkIcons.Redo, "重做", state.canRedo && enabled, false, onRedo, "writer-redo")
+        }
+        val toolButton: @Composable (WriterMajorTool) -> Unit = { tool ->
+            DockIcon(
+                dockToolIcon(tool, state.toolSettings.currentTool), tool.label, enabled, tool == selectedTool,
+                { onTool(tool) }, "writer-major-tool-${tool.id}", selectableControl = true,
+            )
+        }
+
+        val options: @Composable () -> Unit = {
+            val modifier = Modifier
+                .size(dockSize(vertical, optionsLength.coerceAtLeast(0.dp), WriterMinorToolbarHeight))
+                .testTag("writer-minor-tools")
+                .semantics { contentDescription = "笔匣选项" }
+            DockList(vertical, listState, modifier) {
+                minorToolItems(items, enabled, spec, vertical, optionsLength)
+            }
+        }
+        val tune: @Composable () -> Unit = {
+            DockIcon(MilkIcons.Sliders, tuneLabel, true, false, onTune, "writer-tune")
+        }
+        DockStrip(
+            vertical = !vertical,
+            modifier = Modifier
+                .size(dockSize(vertical, length, thickness))
+                .then(dockLayer)
+                .softShadow(rimElevation, shape)
+                .clip(shape)
+                .background(cs.surface)
+                .border(1.dp, divider, shape)
+                .padding(DockPadding)
+                .testTag("writer-dock")
+                .semantics { contentDescription = "书写页悬浮笔匣" },
         ) {
-            val sizeBar: @Composable () -> Unit = {
-                Row(
-                    Modifier
-                        .height(48.dp)
-                        .milkGlassRim(shape, dark = dark, elevation = rimElevation)
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 6.dp)
-                        .testTag("writer-minor-tools"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    state.toolSettings.eraserPresets.equipped.forEachIndexed { index, preset ->
-                        EraserPresetButton(preset, index, preset.id == state.toolSettings.eraserPresets.selectedId, enabled, onEraserPreset)
-                    }
-                    DockDivider(vertical = false)
-                    DockIcon(MilkIcons.Sliders, tuneLabel, true, false, onTune, "writer-tune")
-                }
-            }
-            if (separateEraserSizes && dock == MinorDock.BOTTOM) sizeBar()
-            Row(
-                Modifier
-                    .height(WriterMinorToolbarHeight + 8.dp)
-                    .milkGlassRim(shape, dark = dark, elevation = rimElevation)
-                    .then(if (separateEraserSizes) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
-                    .padding(horizontal = 4.dp)
-                    .semantics { contentDescription = "书写页悬浮笔匣" },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            DockStrip(vertical) {
                 handle()
-                DockIcon(MilkIcons.Undo, "撤销", state.canUndo && enabled, false, onUndo, "writer-undo")
-                DockIcon(MilkIcons.Redo, "重做", state.canRedo && enabled, false, onRedo, "writer-redo")
-                DockDivider(vertical = false)
-                DockTools(vertical = false, state = state, selectedTool = selectedTool, enabled = enabled, onTool = onTool)
-                DockDivider(vertical = false)
-                if (!separateEraserSizes) {
-                    LazyRow(
-                        state = listState,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .height(if (eraserActive) 48.dp else WriterMinorToolbarHeight)
-                            .testTag("writer-minor-tools")
-                            .semantics { contentDescription = "笔匣内容,可横向滚动" },
-                        horizontalArrangement = if (listState.canScrollForward || listState.canScrollBackward) Arrangement.Start else Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) { minorToolItems(items, enabled, spec) }
-                    DockIcon(MilkIcons.Sliders, tuneLabel, true, false, onTune, "writer-tune")
+                if (scrollPrimary) {
+                    val primaryState = rememberLazyListState(initialFirstVisibleItemIndex = 2)
+                    DockList(
+                        vertical, primaryState,
+                        Modifier
+                            .size(dockSize(vertical, WriterMinorToolbarHeight * primarySlots, WriterMinorToolbarHeight))
+                            .testTag("writer-dock-primary-scroll"),
+                    ) {
+                        item(key = "undo") { undo() }
+                        item(key = "redo") {
+                            Box {
+                                redo()
+                                Box(
+                                    Modifier.align(if (vertical) Alignment.BottomCenter else Alignment.CenterEnd)
+                                        .size(dockSize(vertical, 1.dp, 18.dp))
+                                        .background(divider),
+                                )
+                            }
+                        }
+                        items(inlineToolCount, key = { dockCoreTools[it].id }) { toolButton(dockCoreTools[it]) }
+                    }
+                } else {
+                    undo()
+                    redo()
+                    DockDivider(vertical)
+                    dockCoreTools.take(inlineToolCount).forEach { toolButton(it) }
                 }
-                DockIcon(MilkIcons.SnipSpark, "框选提问", enabled, false, onSnip, "writer-snip", accent = true)
-                DockIcon(MilkIcons.ChevronUp, "收起笔匣", true, false, onCollapse, "writer-collapse-minor")
+                DockMore(
+                    tools = dockCoreTools.drop(if (scrollPrimary) primarySlots else inlineToolCount) + dockOverflowTools,
+                    selectedTool = selectedTool,
+                    currentInkTool = state.toolSettings.currentTool,
+                    enabled = enabled,
+                    onTool = onTool,
+                    onSnip = onSnip.takeUnless { inlineSnip },
+                    onCollapse = onCollapse.takeUnless { inlineCollapse },
+                    tuneLabel = tuneLabel,
+                    onTune = onTune.takeUnless { inlineTune },
+                )
+                if (!twoLanes) {
+                    DockDivider(vertical)
+                    options()
+                    if (inlineTune) {
+                        DockDivider(vertical)
+                        tune()
+                    }
+                }
+                if (inlineSnip) DockIcon(MilkIcons.SnipSpark, "框选提问", enabled, false, onSnip, "writer-snip", accent = true)
+                if (inlineCollapse) DockIcon(MilkIcons.ChevronUp, "收起笔匣", true, false, onCollapse, "writer-collapse-minor")
             }
-            if (separateEraserSizes && dock != MinorDock.BOTTOM) sizeBar()
+            if (twoLanes) {
+                Box(Modifier.size(dockSize(vertical, innerLength, 1.dp)).background(divider))
+                DockStrip(vertical) {
+                    options()
+                    if (inlineTune) {
+                        DockDivider(vertical)
+                        tune()
+                    }
+                }
+            }
         }
     }
 }
 
-/** 笔匣常驻六工具 + 「更多工具」溢出菜单(套索/图片/文本/图案笔/胶带/摘取) */
+private fun dockSize(vertical: Boolean, length: Dp, thickness: Dp) =
+    if (vertical) DpSize(thickness, length) else DpSize(length, thickness)
+
 @Composable
-private fun DockTools(
-    vertical: Boolean,
-    state: WriterUiState,
+private fun DockList(vertical: Boolean, state: LazyListState, modifier: Modifier, content: LazyListScope.() -> Unit) {
+    val fling = rememberSnapFlingBehavior(state, snapPosition = SnapPosition.Start)
+    if (vertical) {
+        LazyColumn(state = state, modifier = modifier, flingBehavior = fling,
+            horizontalAlignment = Alignment.CenterHorizontally, content = content)
+    } else {
+        LazyRow(state = state, modifier = modifier, flingBehavior = fling,
+            verticalAlignment = Alignment.CenterVertically, content = content)
+    }
+}
+
+@Composable
+private fun DockStrip(vertical: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    if (vertical) {
+        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) { content() }
+    } else {
+        Row(modifier, verticalAlignment = Alignment.CenterVertically) { content() }
+    }
+}
+
+@Composable
+private fun DockMore(
+    tools: List<WriterMajorTool>,
     selectedTool: WriterMajorTool,
+    currentInkTool: InkTool,
     enabled: Boolean,
     onTool: (WriterMajorTool) -> Unit,
+    onSnip: (() -> Unit)?,
+    onCollapse: (() -> Unit)?,
+    tuneLabel: String,
+    onTune: (() -> Unit)?,
 ) {
-    var overflowOpen by remember { mutableStateOf(false) }
-    val currentInkTool = state.toolSettings.currentTool
-    val content: @Composable () -> Unit = {
-        dockCoreTools.forEach { tool ->
-            val active = isMajorToolActive(tool, selectedTool, state)
-            DockIcon(
-                dockToolIcon(tool, currentInkTool),
-                if (active) "${tool.label}，当前工具" else tool.label,
-                enabled,
-                active,
-                { onTool(tool) },
-                "writer-major-tool-${tool.id}",
-            )
-        }
-        Box {
-            val overflowActive = selectedTool in dockOverflowTools
-            DockIcon(
-                MilkIcons.MoreDots,
-                if (overflowActive) "更多工具，当前为${selectedTool.label}" else "更多工具",
-                enabled,
-                overflowActive,
-                { overflowOpen = true },
-                "writer-major-tool-more",
-            )
-            MilkAnchoredMenu(expanded = overflowOpen, onDismiss = { overflowOpen = false }, anchorHeight = 36.dp, minWidth = 176.dp) {
-                dockOverflowTools.forEach { tool ->
-                    MilkMenuRow(
-                        MilkPanelAction(
-                            label = tool.label,
-                            icon = dockToolIcon(tool, currentInkTool),
-                            trailingText = if (selectedTool == tool) "当前" else null,
-                            onClick = {
-                                overflowOpen = false
-                                onTool(tool)
-                            },
-                        ),
-                    )
-                }
+    var expanded by remember { mutableStateOf(false) }
+    LaunchedEffect(enabled) { if (!enabled) expanded = false }
+    Box {
+        DockIcon(
+            MilkIcons.MoreDots, "更多工具", enabled, selectedTool in tools,
+            { expanded = true }, "writer-major-tool-more", selectableControl = true,
+        )
+        MilkAnchoredMenu(
+            expanded, onDismiss = { expanded = false },
+            anchorHeight = WriterMinorToolbarHeight, minWidth = 176.dp,
+            scrollable = true,
+        ) {
+            tools.forEach { tool ->
+                MilkMenuRow(
+                    MilkPanelAction(tool.label, onClick = {
+                        expanded = false
+                        onTool(tool)
+                    }, icon = dockToolIcon(tool, currentInkTool)),
+                    selected = selectedTool == tool,
+                )
+            }
+            if (onTune != null) {
+                MilkMenuRow(MilkPanelAction(tuneLabel, icon = MilkIcons.Sliders, onClick = {
+                    expanded = false
+                    onTune()
+                }))
+            }
+            if (onSnip != null) {
+                MilkMenuRow(MilkPanelAction("框选提问", icon = MilkIcons.SnipSpark, onClick = {
+                    expanded = false
+                    onSnip()
+                }))
+            }
+            if (onCollapse != null) {
+                MilkMenuRow(MilkPanelAction("收起笔匣", icon = MilkIcons.ChevronUp, onClick = {
+                    expanded = false
+                    onCollapse()
+                }))
             }
         }
     }
-    if (vertical) Column(horizontalAlignment = Alignment.CenterHorizontally) { content() } else Row(verticalAlignment = Alignment.CenterVertically) { content() }
 }
 
 private fun dockToolIcon(tool: WriterMajorTool, currentInkTool: InkTool = InkTool.PEN): ImageVector = when (tool) {
@@ -479,95 +564,67 @@ private fun DockIcon(
     onClick: () -> Unit,
     tag: String,
     accent: Boolean = false,
+    selectableControl: Boolean = active,
 ) {
     val cs = MaterialTheme.colorScheme
-    val container by animateColorAsState(
-        if (active) cs.primary.copy(alpha = 0.12f) else Color.Transparent,
-        MilkMotion.colorSpec(), label = "dockIconBg",
-    )
-    val tint by animateColorAsState(
-        when {
-            active || accent -> cs.primary
-            else -> cs.onSurfaceVariant
-        },
-        MilkMotion.colorSpec(), label = "dockIconTint",
-    )
-    Box(
-        Modifier
-            .size(36.dp, 36.dp)
-            .clip(CircleShape)
-            .clickable(enabled = enabled, onClick = onClick)
-            .testTag(tag)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
+    val tint = if (active || accent) cs.primary else cs.onSurfaceVariant
+    WriterControl(
+        label, enabled, active, tag, onClick,
+        selectedSemantics = active.takeIf { selectableControl },
     ) {
-        Box(
-            Modifier
-                .size(30.dp)
-                .clip(CircleShape)
-                .background(container),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                icon,
-                contentDescription = null,
-                modifier = Modifier.size(17.dp).alpha(if (enabled) 1f else 0.35f),
-                tint = tint,
-            )
-        }
+        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = tint)
     }
 }
 
 @Composable
 private fun DockDivider(vertical: Boolean) {
-    if (vertical) {
-        Box(Modifier.padding(vertical = 4.dp).width(18.dp).height(1.dp).background(cs_line()))
-    } else {
-        Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(16.dp).background(cs_line()))
-    }
+    val color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (LocalMilkDark.current) 0.16f else 0.12f)
+    Box(
+        Modifier
+            .then(if (vertical) Modifier.padding(vertical = MilkSpace.sm / 2) else Modifier.padding(horizontal = MilkSpace.sm / 2))
+            .size(dockSize(vertical, 1.dp, 18.dp))
+            .background(color),
+    )
 }
 
-@Composable
-private fun cs_line(): Color = MaterialTheme.colorScheme.outline
-
-private fun LazyListScope.minorToolItems(items: MinorItems, enabled: Boolean, spec: WriterMinorSpec) {
+private fun LazyListScope.minorToolItems(
+    items: MinorItems,
+    enabled: Boolean,
+    spec: WriterMinorSpec,
+    vertical: Boolean,
+    optionsLength: Dp,
+) {
     val state = items.state
-    val selectedTool = items.selectedTool
     when (spec.kind) {
         WriterMinorKind.PEN, WriterMinorKind.HIGHLIGHTER, WriterMinorKind.LASER -> {
-            items(spec.colors.size, key = { "color-$it" }) { index ->
-                val color = spec.colors[index]
-                InkColorDot(
-                    color = color,
-                    label = "${selectedTool.label}颜色 ${index + 1}",
-                    active = state.tool.color == color,
-                    enabled = enabled,
-                    modifier = Modifier.testTag("writer-minor-color-$index"),
-                    onClickLabel = if (state.tool.color == color) "精细调色" else null,
-                    onClick = {
-                        if (state.tool.color == color) items.onColorDetail(index) else items.onColor(color)
-                    },
-                )
+            val colorsLength = WriterMinorToolbarHeight * spec.colors.size
+            val remaining = optionsLength - WriterMinorToolbarHeight * spec.widths.size - DockDividerSpace
+            if (spec.widths.isNotEmpty() && remaining >= WriterMinorToolbarHeight && remaining < colorsLength) {
+                val visibleSlots = (remaining / WriterMinorToolbarHeight).toInt()
+                item(key = "palette") {
+                    val scroll = rememberScrollState()
+                    DockStrip(
+                        vertical,
+                        Modifier.size(dockSize(vertical, WriterMinorToolbarHeight * visibleSlots, WriterMinorToolbarHeight))
+                            .then(if (vertical) Modifier.verticalScroll(scroll) else Modifier.horizontalScroll(scroll)),
+                    ) {
+                        spec.colors.indices.forEach { InkPaletteSlot(items, spec, it, enabled) }
+                    }
+                }
+            } else {
+                items(spec.colors.size, key = { "color-$it" }) { index -> InkPaletteSlot(items, spec, index, enabled) }
             }
-            if (spec.kind != WriterMinorKind.LASER) {
+            if (spec.widths.isNotEmpty()) {
+                if (spec.colors.isNotEmpty()) item(key = "colors-widths") { DockDivider(vertical) }
                 items(spec.widths.size, key = { "width-$it" }) { index ->
                     val width = spec.widths[index]
                     MinorWidthDot(
-                        diameter = listOf(4.dp, 7.dp, 11.dp)[index],
+                        widthMm = width,
                         label = "笔触 ${index + 1}，$width mm",
                         selected = spec.widths.indexOf(state.tool.baseWidthMm) == index,
                         enabled = enabled,
                         tag = "writer-minor-width-$index",
                         onClick = { items.onWidth(width) },
-                    )
-                }
-            } else {
-                item(key = "laser-note") {
-                    Text(
-                        "临时指示",
-                        style = MilkText.micro,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp),
                     )
                 }
             }
@@ -617,6 +674,7 @@ private fun LazyListScope.minorToolItems(items: MinorItems, enabled: Boolean, sp
             item(key = "text-input") {
                 DockIcon(MilkIcons.TextBox, "输入文字", enabled, false, items.onTextEditor, "writer-text-input")
             }
+            item(key = "text-colors") { DockDivider(vertical) }
             items(5, key = { "text-color-$it" }) { index ->
                 val color = listOf(0xFF18191B, 0xFFE53935, 0xFFFFB300, 0xFF2563EB, 0xFF48B66A)[index]
                 InkColorDot(
@@ -624,10 +682,11 @@ private fun LazyListScope.minorToolItems(items: MinorItems, enabled: Boolean, sp
                     label = "文字颜色 ${index + 1}",
                     active = items.textStyle.colorArgb == color,
                     enabled = enabled,
-                    modifier = Modifier.testTag("writer-text-color-$index"),
+                    modifier = Modifier.size(WriterMinorToolbarHeight).testTag("writer-text-color-$index"),
                     onClick = { items.onTextStyle(items.textStyle.copy(colorArgb = color)) },
                 )
             }
+            item(key = "text-colors-sizes") { DockDivider(vertical) }
             items(4, key = { "font-$it" }) { index ->
                 val size = listOf(16f, 24f, 36f, 48f)[index]
                 MinorTextAction("${size.toInt()}", items.textStyle.fontSizePx == size, enabled,
@@ -664,15 +723,17 @@ private fun LazyListScope.minorToolItems(items: MinorItems, enabled: Boolean, sp
                 DockIcon(shapeIcon(tool), label, enabled, items.shapeTool == tool,
                     { items.onShapeTool(tool) }, "writer-shape-$index")
             }
+            item(key = "shape-colors") { DockDivider(vertical) }
             items(4, key = { "shape-color-$it" }) { index ->
                 val color = listOf(0xFF18191B, 0xFF2563EB, 0xFFD94436, 0xFF2E9E6B)[index]
                 InkColorDot(color, "图形颜色 ${index + 1}", items.shapeColor == color, enabled,
-                    modifier = Modifier.testTag("writer-shape-color-$index"),
+                    modifier = Modifier.size(WriterMinorToolbarHeight).testTag("writer-shape-color-$index"),
                     onClick = { items.onShapeColor(color) })
             }
+            item(key = "shape-colors-widths") { DockDivider(vertical) }
             items(3, key = { "shape-width-$it" }) { index ->
                 val width = listOf(0.4f, 0.7f, 1.2f)[index]
-                MinorWidthDot(listOf(4.dp, 7.dp, 11.dp)[index], "图形描边 ${index + 1}",
+                MinorWidthDot(width, "图形描边 ${index + 1}，$width mm",
                     abs(items.shapeWidth - width) < 0.05f, enabled, { items.onShapeWidth(width) }, "writer-shape-width-$index")
             }
             item(key = "start-shape") {
@@ -697,6 +758,21 @@ private fun LazyListScope.minorToolItems(items: MinorItems, enabled: Boolean, sp
 }
 
 @Composable
+private fun InkPaletteSlot(items: MinorItems, spec: WriterMinorSpec, index: Int, enabled: Boolean) {
+    val color = spec.colors[index]
+    val active = items.state.tool.color == color
+    InkColorDot(
+        color = color,
+        label = "${items.selectedTool.label}颜色 ${index + 1}",
+        active = active,
+        enabled = enabled,
+        modifier = Modifier.size(WriterMinorToolbarHeight).testTag("writer-minor-color-$index"),
+        onClickLabel = if (active) "精细调色" else null,
+        onClick = { if (active) items.onColorDetail(index) else items.onColor(color) },
+    )
+}
+
+@Composable
 private fun EraserPresetButton(
     preset: EraserPreset,
     index: Int,
@@ -707,17 +783,9 @@ private fun EraserPresetButton(
     val label = "${toolSizeText(preset.diameterMm)} mm"
     val circleColor = if (selected) Color.Black else Color(0xFF707070)
     val previewDiameter = (4f + 2f * preset.diameterMm).dp
-    Box(
-        Modifier
-            .size(width = 56.dp, height = 48.dp)
-            .clip(CircleShape)
-            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = { onSelect(preset.id) })
-            .testTag("writer-eraser-width-$index")
-            .semantics { contentDescription = "橡皮直径 $label" },
-        contentAlignment = Alignment.Center,
-    ) {
+    WriterControl("橡皮直径 $label", enabled, selected, "writer-eraser-width-$index", { onSelect(preset.id) }) {
         val swatch = if (LocalMilkDark.current) Modifier.background(PaperLight, CircleShape) else Modifier
-        Box(Modifier.size(34.dp).then(swatch).alpha(if (enabled) 1f else 0.38f), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(34.dp).then(swatch), contentAlignment = Alignment.Center) {
             Box(Modifier.size(previewDiameter).background(circleColor, CircleShape))
         }
     }
@@ -782,10 +850,10 @@ private fun MinorTextAction(
     }
 }
 
-/** 粗细档位:真实的细/中/粗线条(1.6 / 3 / 5dp);橡皮用圆点面积示意 */
+/** 预览线宽与档位的毫米值成比例，保留一个可辨认的最小线宽。 */
 @Composable
 private fun MinorWidthDot(
-    diameter: Dp,
+    widthMm: Float,
     label: String,
     selected: Boolean,
     enabled: Boolean,
@@ -793,34 +861,13 @@ private fun MinorWidthDot(
     tag: String,
 ) {
     val cs = MaterialTheme.colorScheme
-    Box(
-        Modifier
-            .size(40.dp, 36.dp)
-            .clickable(enabled = enabled, onClick = onClick)
-            .testTag(tag)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) {
-        val barHeight = when {
-            diameter <= 5.dp -> 1.6.dp
-            diameter <= 8.dp -> 3.dp
-            else -> 5.dp
-        }
+    WriterControl(label, enabled, selected, tag, onClick) {
         Box(
             Modifier
-                .size(28.dp, 28.dp)
-                .clip(CircleShape)
-                .background(if (selected) cs.primary.copy(alpha = 0.12f) else Color.Transparent),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                Modifier
-                    .width(15.dp)
-                    .height(barHeight)
-                    .clip(PillShape)
-                    .background(if (selected) cs.primary else cs.onSurfaceVariant),
-            )
-        }
+                .width(19.dp)
+                .height((widthMm * 4.2f).dp.coerceIn(0.8.dp, 22.dp))
+                .background(if (selected) cs.primary else cs.onSurfaceVariant, PillShape),
+        )
     }
 }
 

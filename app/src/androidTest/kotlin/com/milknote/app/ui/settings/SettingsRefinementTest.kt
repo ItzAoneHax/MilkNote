@@ -5,9 +5,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -22,6 +28,7 @@ import com.milknote.agent.PendingToolConfirmation
 import com.milknote.agent.ToolTrace
 import com.milknote.app.ui.common.MilkToolConfirmBar
 import com.milknote.app.ui.common.MilkToolTraceList
+import com.milknote.app.ui.theme.DarkBase
 import com.milknote.app.ui.theme.MilkTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -64,6 +71,30 @@ class SettingsRefinementTest {
         rule.onNodeWithText("浅蓝").assertIsDisplayed()
         rule.onNodeWithText("浅紫").assertIsDisplayed()
         rule.onNodeWithText("浅绿").assertIsDisplayed()
+    }
+
+    @Test
+    fun appearance_wrapsPreviewCardsAndKeepsSelectionAtLargeText() {
+        rule.setContent {
+            MilkTheme(textScale = 1.8f) {
+                var mode by remember { mutableStateOf(ThemeMode.FOLLOW) }
+                Column(Modifier.width(240.dp)) {
+                    ThemeModeOptions(mode, DarkBase.GRAPHITE) { mode = it }
+                }
+            }
+        }
+
+        val follow = rule.onNodeWithText("跟随系统").assertIsDisplayed().assertIsSelected()
+        val light = rule.onNodeWithText("浅色").assertIsDisplayed()
+        val dark = rule.onNodeWithText("深色").assertIsDisplayed()
+        val first = follow.getUnclippedBoundsInRoot()
+        val second = light.getUnclippedBoundsInRoot()
+        val third = dark.getUnclippedBoundsInRoot()
+        assertEquals(first.top, second.top)
+        assertEquals(first.left, third.left)
+        assertEquals(first.right - first.left, third.right - third.left)
+        assertTrue(third.top >= maxOf(first.bottom, second.bottom))
+        dark.performClick().assertIsSelected()
     }
 
     @Test

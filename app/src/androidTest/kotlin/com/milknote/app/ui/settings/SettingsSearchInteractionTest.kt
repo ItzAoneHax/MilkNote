@@ -1,6 +1,7 @@
 package com.milknote.app.ui.settings
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasTestTag
@@ -32,13 +33,21 @@ class SettingsSearchInteractionTest {
 
     private fun showSearch() {
         rule.setContent {
-            MilkTheme {
+            MilkTheme(darkTheme = false) {
                 SettingsScreen(onBack = {}, initialPage = "appearance")
             }
         }
         if (rule.onAllNodes(hasTestTag("settings-search")).fetchSemanticsNodes().isEmpty()) {
             rule.onNodeWithContentDescription("搜索设置").performClick()
         }
+    }
+
+    @Test
+    fun darkBackgroundSearchControlsAreDisabledInLightTheme() {
+        showSearch()
+        rule.onNodeWithTag("settings-search").performTextInput("深色背景")
+        rule.onNodeWithText("石墨").assertIsDisplayed().assertIsNotEnabled()
+        rule.onNodeWithText("纯黑").assertIsNotEnabled()
     }
 
     @Test

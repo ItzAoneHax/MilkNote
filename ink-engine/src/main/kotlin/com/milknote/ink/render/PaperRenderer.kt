@@ -20,12 +20,14 @@ object PaperRenderer {
         height: Float,
         paperColor: Int,
         minimumStrokeWidth: Float = 0f,
+        opacity: Float = 1f,
     ) {
         if (paper == "blank" || width <= 0f || height <= 0f) return
 
         val dark = Color.luminance(paperColor) < 0.35f
         val rule = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (dark) 0x559BB2C9 else 0x50394C66
+            alpha = (alpha * opacity.coerceIn(0f, 1f)).toInt()
             strokeWidth = maxOf(1.2f, minimumStrokeWidth)
             style = Paint.Style.STROKE
         }

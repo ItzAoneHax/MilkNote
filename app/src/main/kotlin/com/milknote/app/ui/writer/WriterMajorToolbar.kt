@@ -19,11 +19,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +42,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.milknote.app.ui.common.MilkAnchoredMenu
 import com.milknote.app.ui.common.MilkIcons
+import com.milknote.app.ui.common.MilkMenuDivider
+import com.milknote.app.ui.common.MilkMenuRow
+import com.milknote.app.ui.common.MilkPanelAction
 import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkText
@@ -83,6 +90,22 @@ internal fun WriterMajorToolbar(
             .edgeHairline(cs.outline.copy(alpha = 0.65f), bottom = true)
             .semantics { contentDescription = "书写页主工具栏" },
     ) {
+        val showRecordingText = maxWidth >= 680.dp
+        val showMedia = maxWidth >= 560.dp
+        val showSplit = maxWidth >= 470.dp
+        val showFocus = showSplit
+        val showRecord = maxWidth >= 360.dp
+        val showAgent = maxWidth >= 320.dp
+        val labelBudget = maxWidth - 16.dp - 36.dp * (
+            3 + listOf(showMedia, showMedia, showSplit, showFocus, showRecord, showAgent).count { it }
+        )
+        val tabSpacing = 3.dp
+        val tabMaxWidth = if (state.openTabs.size > 1 && labelBudget < 415.dp) {
+            ((labelBudget - 12.dp - tabSpacing) / 2).coerceAtLeast(72.dp)
+        } else (labelBudget - 12.dp).coerceIn(72.dp, 200.dp)
+        val agentLabel = if (agentOpen) "收起右侧面板" else "AI 与伴随笔记"
+        val functionLabel = if (functionGraphOpen) "收起函数图像" else "函数图像"
+        val bilibiliLabel = if (bilibiliOpen) "关闭 Bilibili 播放器" else "Bilibili 播放器"
         Row(
             Modifier
                 .fillMaxWidth()
@@ -105,11 +128,13 @@ internal fun WriterMajorToolbar(
                     .weight(1f)
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(tabSpacing),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 state.openTabs.forEach { tab ->
                     val selected = tab.id == state.notebook?.id
+                    val reveal = remember(tab.id) { BringIntoViewRequester() }
+                    LaunchedEffect(selected, labelBudget) { if (selected) reveal.bringIntoView() }
                     val dotColor = runCatching { Color(android.graphics.Color.parseColor(tab.coverColor)) }
                         .getOrDefault(cs.primary)
                     val tabBg by animateColorAsState(
@@ -122,12 +147,13 @@ internal fun WriterMajorToolbar(
                     )
                     Row(
                         Modifier
-                            .height(30.dp)
-                            .widthIn(max = 200.dp)
+                            .height(36.dp)
+                            .widthIn(max = tabMaxWidth)
+                            .bringIntoViewRequester(reveal)
                             .clip(RoundedCornerShape(MilkRadius.sm))
                             .background(tabBg)
                             .clickable { onSelectTab(tab.id) }
-                            .padding(start = 10.dp, end = if (state.openTabs.size > 1) 5.dp else 10.dp),
+                            .padding(start = 10.dp, end = if (state.openTabs.size > 1) 2.dp else 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(dotColor))
@@ -138,12 +164,13 @@ internal fun WriterMajorToolbar(
                             color = tabFg,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                         if (state.openTabs.size > 1) {
                             Spacer(Modifier.width(3.dp))
                             Box(
                                 Modifier
-                                    .size(18.dp)
+                                    .size(36.dp)
                                     .clip(RoundedCornerShape(50))
                                     .clickable { onCloseTab(tab.id) },
                                 contentAlignment = Alignment.Center,
@@ -160,62 +187,57 @@ internal fun WriterMajorToolbar(
                 }
             }
 
-            BarIcon(
-                MilkIcons.SplitView,
-                if (state.splitEnabled) "关闭双开分屏" else "双开分屏",
-                state.splitEnabled,
-                onToggleSplit,
-                "writer-split",
-            )
-            // 录音胶囊:录制中 = 红色淡底 + 红字
-            Row(
-                Modifier
-                    .height(32.dp)
-                    .clip(PillShape)
-                    .background(if (recording) cs.error.copy(alpha = 0.12f) else Color.Transparent)
-                    .clickable(onClick = onRecord)
-                    .testTag("writer-record")
-                    .semantics { contentDescription = "录音" }
-                    .padding(horizontal = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    MilkIcons.Mic,
-                    contentDescription = null,
-                    tint = if (recording) cs.error else cs.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
+            if (showSplit) {
+                BarIcon(
+                    MilkIcons.SplitView,
+                    if (state.splitEnabled) "关闭双开分屏" else "双开分屏",
+                    state.splitEnabled, onToggleSplit, "writer-split",
                 )
-                if (recording) {
-                    Spacer(Modifier.width(5.dp))
-                    Text("录音中", style = MilkText.micro, color = cs.error)
+            }
+            if (showRecord) {
+                if (recording && showRecordingText) {
+                    Row(
+                        Modifier
+                            .height(32.dp)
+                            .clip(PillShape)
+                            .background(cs.error.copy(alpha = 0.12f))
+                            .clickable(onClick = onRecord)
+                            .testTag("writer-record")
+                            .semantics { contentDescription = "录音中" }
+                            .padding(horizontal = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(MilkIcons.Mic, null, Modifier.size(18.dp), tint = cs.error)
+                        Spacer(Modifier.width(5.dp))
+                        Text("录音中", style = MilkText.micro, color = cs.error, maxLines = 1)
+                    }
+                } else {
+                    BarIcon(
+                        MilkIcons.Mic, if (recording) "录音中" else "录音", recording, onRecord,
+                        "writer-record", activeTint = cs.error,
+                    )
                 }
             }
-            BarIcon(MilkIcons.FocusExpand, "专注模式", false, onEnterFocus, "writer-focus")
-            BarIcon(
-                MilkIcons.Sparkle,
-                if (agentOpen) "收起右侧面板" else "AI 与伴随笔记",
-                agentOpen,
-                onAgent,
-                "writer-ai",
-                badge = agentBusy,
-            )
-            BarIcon(
-                MilkIcons.FunctionGraph,
-                if (functionGraphOpen) "收起函数图像" else "函数图像",
-                functionGraphOpen,
-                onFunctionGraph,
-                "writer-function-graph",
-            )
-            BarIcon(
-                MilkIcons.BilibiliTv,
-                if (bilibiliOpen) "关闭 Bilibili 播放器" else "Bilibili 播放器",
-                bilibiliOpen,
-                onBilibili,
-                "writer-bilibili",
-            )
+            if (showFocus) BarIcon(MilkIcons.FocusExpand, "专注模式", false, onEnterFocus, "writer-focus")
+            if (showAgent) BarIcon(MilkIcons.Sparkle, agentLabel, agentOpen, onAgent, "writer-ai", badge = agentBusy)
+            if (showMedia) {
+                BarIcon(MilkIcons.FunctionGraph, functionLabel, functionGraphOpen, onFunctionGraph, "writer-function-graph")
+                BarIcon(MilkIcons.BilibiliTv, bilibiliLabel, bilibiliOpen, onBilibili, "writer-bilibili")
+            }
             Box {
                 BarIcon(MilkIcons.MoreDots, "更多", moreExpanded, onMoreToggle, "writer-more")
-                MilkAnchoredMenu(expanded = moreExpanded, onDismiss = onMoreDismiss, anchorHeight = WriterMajorToolbarHeight, minWidth = 224.dp) {
+                MilkAnchoredMenu(
+                    expanded = moreExpanded, onDismiss = onMoreDismiss,
+                    anchorHeight = WriterMajorToolbarHeight, minWidth = 224.dp, scrollable = true,
+                ) {
+                    if (!showRecord) MilkMenuRow(MilkPanelAction(if (recording) "录音中" else "录音", icon = MilkIcons.Mic, onClick = { onMoreDismiss(); onRecord() }))
+                    if (!showFocus) MilkMenuRow(MilkPanelAction("专注模式", icon = MilkIcons.FocusExpand, onClick = { onMoreDismiss(); onEnterFocus() }))
+                    if (!showAgent) MilkMenuRow(MilkPanelAction(agentLabel, icon = MilkIcons.Sparkle, onClick = { onMoreDismiss(); onAgent() }))
+                    if (!showMedia) {
+                        MilkMenuRow(MilkPanelAction(functionLabel, icon = MilkIcons.FunctionGraph, onClick = { onMoreDismiss(); onFunctionGraph() }))
+                        MilkMenuRow(MilkPanelAction(bilibiliLabel, icon = MilkIcons.BilibiliTv, onClick = { onMoreDismiss(); onBilibili() }))
+                        MilkMenuDivider()
+                    }
                     moreContent()
                 }
             }
@@ -231,14 +253,15 @@ private fun BarIcon(
     onClick: () -> Unit,
     tag: String,
     badge: Boolean = false,
+    activeTint: Color = MaterialTheme.colorScheme.primary,
 ) {
     val cs = MaterialTheme.colorScheme
     val container by animateColorAsState(
-        if (active) cs.primary.copy(alpha = 0.12f) else Color.Transparent,
+        if (active) activeTint.copy(alpha = 0.12f) else Color.Transparent,
         MilkMotion.colorSpec(), label = "writerBarIconBg",
     )
     val tint by animateColorAsState(
-        if (active) cs.primary else cs.onSurfaceVariant,
+        if (active) activeTint else cs.onSurfaceVariant,
         MilkMotion.colorSpec(), label = "writerBarIconTint",
     )
     Box(

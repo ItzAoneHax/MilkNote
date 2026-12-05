@@ -7,6 +7,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -49,10 +51,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.milknote.app.ui.theme.LocalMilkDark
 import com.milknote.app.ui.theme.MilkMotion
@@ -232,6 +238,7 @@ fun MilkAnchoredMenu(
     anchorHeight: Dp = 36.dp,
     minWidth: Dp = 200.dp,
     origin: TransformOrigin = TransformOrigin(1f, 0f),
+    scrollable: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!expanded) return
@@ -239,39 +246,99 @@ fun MilkAnchoredMenu(
     val offsetY = with(density) { anchorHeight.roundToPx() }
     val dark = LocalMilkDark.current
     val shape = RoundedCornerShape(MilkRadius.lg)
-    Popup(
-        alignment = Alignment.TopEnd,
-        offset = IntOffset(0, offsetY),
-        onDismissRequest = onDismiss,
-        properties = PopupProperties(focusable = true),
-    ) {
-        Column(
-            modifier
-                .width(IntrinsicSize.Max)
-                .widthIn(min = minWidth)
-                .milkPopoverEnter(origin)
-                .milkGlassRim(shape, dark, 12.dp)
-                .padding(6.dp)
-                .testTag("milk-anchored-menu"),
-            content = content,
-        )
+    val properties = PopupProperties(focusable = true)
+    if (scrollable) {
+        val height = (LocalConfiguration.current.screenHeightDp.dp - MilkSpace.lg).coerceAtLeast(1.dp)
+        Popup(
+            popupPositionProvider = MilkMenuPosition,
+            onDismissRequest = onDismiss,
+            properties = properties,
+        ) {
+            MilkAnchoredMenuContent(
+                modifier.heightIn(max = height), minWidth, origin,
+                dark, shape, scrollable = true, content = content,
+            )
+        }
+    } else {
+        Popup(
+            alignment = Alignment.TopEnd,
+            offset = IntOffset(0, offsetY),
+            onDismissRequest = onDismiss,
+            properties = properties,
+        ) {
+            MilkAnchoredMenuContent(modifier, minWidth, origin, dark, shape, scrollable = false, content = content)
+        }
     }
+}
+
+private object MilkMenuPosition : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val maxX = (windowSize.width - popupContentSize.width).coerceAtLeast(0)
+        val maxY = (windowSize.height - popupContentSize.height).coerceAtLeast(0)
+        val alignedX = if (layoutDirection == LayoutDirection.Ltr) {
+            anchorBounds.right - popupContentSize.width
+        } else anchorBounds.left
+        val x = alignedX.coerceIn(0, maxX)
+        val above = anchorBounds.top - popupContentSize.height
+        val y = when {
+            anchorBounds.bottom <= maxY -> anchorBounds.bottom
+            above >= 0 -> above
+            else -> anchorBounds.bottom.coerceIn(0, maxY)
+        }
+        return IntOffset(x, y)
+    }
+}
+
+@Composable
+private fun MilkAnchoredMenuContent(
+    modifier: Modifier,
+    minWidth: Dp,
+    origin: TransformOrigin,
+    dark: Boolean,
+    shape: RoundedCornerShape,
+    scrollable: Boolean,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier
+            .width(IntrinsicSize.Max)
+            .widthIn(min = minWidth)
+            .milkPopoverEnter(origin)
+            .milkGlassRim(shape, dark, 12.dp)
+            .padding(6.dp)
+            .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+            .testTag("milk-anchored-menu"),
+        content = content,
+    )
 }
 
 /** 弹出菜单行:38dp 高、18dp 图标、正文文案、右侧 mono 提示;危险项红字 */
 @Composable
-fun MilkMenuRow(action: MilkPanelAction) {
+fun MilkMenuRow(action: MilkPanelAction, selected: Boolean? = null) {
     val cs = MaterialTheme.colorScheme
     val fg = when {
         !action.enabled -> cs.onSurfaceVariant.copy(alpha = 0.38f)
         action.destructive -> cs.error
+        selected == true -> cs.primary
         else -> cs.onSurface
     }
+    val input = if (selected == null) {
+        Modifier.clickable(enabled = action.enabled, role = Role.Button, onClick = action.onClick)
+    } else {
+        Modifier.selectable(selected, enabled = action.enabled, role = Role.RadioButton, onClick = action.onClick)
+    }
+    val shape = RoundedCornerShape(MilkRadius.sm)
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(MilkRadius.sm))
-            .clickable(enabled = action.enabled, role = Role.Button, onClick = action.onClick)
+            .clip(shape)
+            .background(if (selected == true) cs.primary.copy(alpha = 0.12f) else Color.Transparent)
+            .then(input)
             .heightIn(min = 38.dp)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

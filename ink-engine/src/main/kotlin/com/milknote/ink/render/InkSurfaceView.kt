@@ -28,9 +28,11 @@ import com.milknote.ink.input.PenHoldAction
 import com.milknote.ink.input.StylusLift
 import com.milknote.ink.input.SelectionHandle
 import com.milknote.ink.model.ElementGeom
+import com.milknote.ink.model.ImageElement
 import com.milknote.ink.model.InkPoint
 import com.milknote.ink.model.InkTool
 import com.milknote.ink.model.isPen
+import com.milknote.ink.model.PageImageKind
 import com.milknote.ink.model.PageElement
 import com.milknote.ink.model.Stroke
 import com.milknote.ink.model.StrokeGeom
@@ -132,7 +134,14 @@ class InkSurfaceView @JvmOverloads constructor(
     /** 页面底色用于书写画布与纸纹配色。 */
     var paperColor: Int = 0xFFFFFFFF.toInt()
         set(value) { if (field != value) { field = value; committedKey = Long.MIN_VALUE; invalidate() } }
-    var backdropColor: Int = 0xFFEFEFF2.toInt()   // 纸外(视口)底色
+    var backdropColor: Int = 0xFFEFEFF2.toInt()
+        set(value) { if (field != value) { field = value; invalidate() } }
+    var editorDarkPaperColor: Int? = null
+        set(value) { if (field != value) { field = value; invalidate() } }
+    var editorPaperPatternOpacity: Float = 1f
+        set(value) { if (field != value) { field = value; invalidate() } }
+    var preservePdfInkColors: Boolean = false
+        set(value) { if (field != value) { field = value; committedKey = Long.MIN_VALUE; invalidate() } }
     var paperFrameColor: Int = 0x1A18191B          // 纸面细边
 
     /**
@@ -409,7 +418,7 @@ class InkSurfaceView @JvmOverloads constructor(
         // Incremental compositing is exact for opaque ink. Translucent ink and shapes
         // use the replaceable Canvas preview so overlapping batches never darken.
         val tool = c.activeTool
-        frontColor = displayColor(tool.color).toInt()
+        frontColor = displayColor(tool.color, darkTheme && !hasPdfBackdrop(c)).toInt()
         if (!tool.tool.isPen || android.graphics.Color.alpha(frontColor) != 255) return
         frontTrace = PenTrace(tool.tool, tool.baseWidthMm, mmToPx, tool.pressureGamma, c.contactTaper)
         pushFrontBatch(batch)
@@ -559,6 +568,12 @@ class InkSurfaceView @JvmOverloads constructor(
                 if (dragActive && event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
                     dragActive = false
                     c?.cancelSelectionDrag()
+                    // A finger on the PDF selects its image. Drop that selection when the gesture
+                    // becomes a pinch so the full-page bitmap stays underneath the ink.
+                    if (preservePdfInkColors && c?.page?.images?.any {
+                            it.isPdfBackdrop() && c.isSelected(PageElement.Image(it).ref)
+                        } == true
+                    ) c.clearSelection()
                 }
                 if (transformActive != null && event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
                     transformActive = null
@@ -984,9 +999,16 @@ class InkSurfaceView @JvmOverloads constructor(
         }
     }
 
-    /** 显示色映射:暗色下经典墨色用指定浅色,自定义深色按亮度抬升;原始 ARGB 不变。 */
-    private fun displayColor(c: Long): Long {
-        if (!darkTheme) return c
+    // Older imports are ordinary images in the PDF asset directory.
+    private fun ImageElement.isPdfBackdrop(): Boolean =
+        kind == PageImageKind.PDF_PAGE || src.startsWith("images/pdf/")
+
+    private fun hasPdfBackdrop(c: InkController?): Boolean =
+        preservePdfInkColors && c?.page?.images?.any { it.isPdfBackdrop() } == true
+
+    /** 显示色映射:暗色纸面下抬升深墨，PDF 原色底图使用墨色原值。 */
+    private fun displayColor(c: Long, liftInk: Boolean): Long {
+        if (!liftInk) return c
         when (c) {
             0xFF23221E -> return 0xFFE8E6E0
             0xFF18191B -> return 0xFFECEEF0
@@ -1063,14 +1085,21 @@ class InkSurfaceView @JvmOverloads constructor(
         canvas.clipRect(0f, 0f, pageWidthPx, pageHeightPx)
 
         paperPaint.reset()
-        paperPaint.color = paperColor
+        val pdfBackdrop = darkTheme && hasPdfBackdrop(c)
+        val editorPaper = when {
+            pdfBackdrop -> android.graphics.Color.WHITE
+            darkTheme -> editorDarkPaperColor ?: paperColor
+            else -> paperColor
+        }
+        paperPaint.color = editorPaper
         paperPaint.style = Paint.Style.FILL
         canvas.drawRect(0f, 0f, pageWidthPx, pageHeightPx, paperPaint)
-        PaperRenderer.draw(canvas, paperStyle, pageWidthPx, pageHeightPx, paperColor)
+        PaperRenderer.draw(canvas, paperStyle, pageWidthPx, pageHeightPx, editorPaper, opacity = editorPaperPatternOpacity)
 
+        val liftInk = darkTheme && !pdfBackdrop
         if (c != null) {
             val key = c.renderStamp
-            if (key != committedKey) rebuildCommitted(c, key)
+            if (key != committedKey) rebuildCommitted(c, key, liftInk)
         }
         canvas.drawPicture(committed)
 
@@ -1096,12 +1125,12 @@ class InkSurfaceView @JvmOverloads constructor(
         }
 
         if (c != null) {
-            drawSelection(canvas, c)
+            drawSelection(canvas, c, liftInk)
             drawSelectionGuides(canvas, c)
         }
 
         if (frontTrace != null && c?.drawing != true) cancelFrontStroke()
-        if (frontTrace == null && c != null) drawActiveInk(canvas, c)
+        if (frontTrace == null && c != null) drawActiveInk(canvas, c, liftInk)
         canvas.restore()
 
         // 以下屏幕空间元素裁剪到自身 bounds(interop canvas 不保证裁剪,防越界盖 chrome)
@@ -1137,14 +1166,14 @@ class InkSurfaceView @JvmOverloads constructor(
     private var liveCount = 0
     private var liveTrace: PenTrace? = null
     private val livePath = Path()
-    private fun drawActiveInk(canvas: Canvas, c: InkController) {
+    private fun drawActiveInk(canvas: Canvas, c: InkController, liftInk: Boolean) {
         val points = c.confirmedPoints
         if (points == null || !c.activeTool.tool.isPen || c.hasHeldShape) {
             livePoints = null
             liveTrace = null
             livePath.rewind()
             if (c.activeTool.tool != InkTool.ERASER) {
-                c.activeSnapshot()?.let { canvas.drawPath(StrokeRenderer.buildPath(it, mmToPx), paintFor(it.color, it.tool)) }
+                c.activeSnapshot()?.let { canvas.drawPath(StrokeRenderer.buildPath(it, mmToPx), paintFor(it.color, it.tool, liftInk)) }
             }
             return
         }
@@ -1157,11 +1186,11 @@ class InkSurfaceView @JvmOverloads constructor(
         }
         val trace = checkNotNull(liveTrace)
         while (liveCount < points.size) trace.append(livePath, points[liveCount++])
-        canvas.drawPath(livePath, paintFor(tool.color, tool.tool))
+        canvas.drawPath(livePath, paintFor(tool.color, tool.tool, liftInk))
     }
 
     /** 选中元素统一应用组变换；控制柄在相同坐标系绘制，半径按视口和缩放补偿。 */
-    private fun drawSelection(canvas: Canvas, c: InkController) {
+    private fun drawSelection(canvas: Canvas, c: InkController, liftInk: Boolean) {
         val t = c.selectionTransformSnapshot()
         if (t != null) {
             canvas.save()
@@ -1170,7 +1199,7 @@ class InkSurfaceView @JvmOverloads constructor(
             canvas.scale(t.scale, t.scale, t.pivotX, t.pivotY)
             for (element in c.page.orderedElements()) {
                 if (!c.isSelected(element.ref)) continue
-                drawElement(canvas, element, halo = true)
+                drawElement(canvas, element, liftInk, halo = true)
             }
             val b = t.box
             val pad = 10f
@@ -1274,14 +1303,21 @@ class InkSurfaceView @JvmOverloads constructor(
         }
     }
 
-    private fun drawElement(canvas: Canvas, element: PageElement, halo: Boolean = false) {
+    private fun drawElement(
+        canvas: Canvas,
+        element: PageElement,
+        liftInk: Boolean,
+        halo: Boolean = false,
+    ) {
         when (element) {
-            is PageElement.Image -> ImageElementRenderer.draw(canvas, element.value, imageDir)
+            is PageElement.Image -> ImageElementRenderer.draw(
+                canvas, element.value, imageDir, filterBitmap = preservePdfInkColors && element.value.isPdfBackdrop(),
+            )
             is PageElement.Media -> MediaElementRenderer.draw(canvas, element.value)
             is PageElement.Ink -> {
                 val path = StrokeRenderer.buildPath(element.value, mmToPx)
                 if (halo) canvas.drawPath(path, selectionHaloPaint)
-                canvas.drawPath(path, paintFor(element.value.color, element.value.tool))
+                canvas.drawPath(path, paintFor(element.value.color, element.value.tool, liftInk))
             }
             is PageElement.Card -> AnnotationCardRenderer.draw(
                 canvas, element.value, darkTheme, element.value.id in expandedCards,
@@ -1289,7 +1325,7 @@ class InkSurfaceView @JvmOverloads constructor(
         }
     }
 
-    private fun rebuildCommitted(c: InkController, key: Long) {
+    private fun rebuildCommitted(c: InkController, key: Long, liftInk: Boolean) {
         val p = Picture()
         val canvas = p.beginRecording(pageWidthPx.toInt(), pageHeightPx.toInt())
         val imgDragId = c.draggingImageId()
@@ -1299,16 +1335,16 @@ class InkSurfaceView @JvmOverloads constructor(
             if (element is PageElement.Ink && c.isErasedInPreview(element.value.id)) continue
             if (element is PageElement.Image && element.value.id == imgDragId) continue
             if (element is PageElement.Card && element.value.id == cardDragId) continue
-            drawElement(canvas, element)
+            drawElement(canvas, element, liftInk)
         }
         p.endRecording()
         committed = p
         committedKey = key
     }
 
-    private fun paintFor(color: Long, tool: InkTool): Paint = strokePaint.let {
+    private fun paintFor(color: Long, tool: InkTool, liftInk: Boolean = darkTheme): Paint = strokePaint.let {
         it.reset()
-        it.color = displayColor(color).toInt()
+        it.color = displayColor(color, liftInk).toInt()
         it.isAntiAlias = true
         it.style = Paint.Style.FILL
         if (tool == InkTool.HIGHLIGHTER) it.alpha = (255 * 0.45f).toInt()

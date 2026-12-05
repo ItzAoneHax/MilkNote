@@ -63,6 +63,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -99,6 +100,8 @@ import com.milknote.app.ui.common.milkGlassRim
 import com.milknote.app.ui.common.softClickable
 import com.milknote.app.ui.common.softShadow
 import com.milknote.app.ui.theme.AccentBlueDark
+import com.milknote.app.ui.theme.LocalMilkCanvas
+import com.milknote.app.ui.theme.LocalMilkWriterPaper
 import com.milknote.app.ui.theme.LocalMilkDark
 import com.milknote.app.ui.theme.LocalMilkMotion
 import com.milknote.app.ui.theme.MilkMotion
@@ -395,6 +398,10 @@ fun WriterScreen(
     ) {
         // 第二代:chrome 仅 44dp 顶栏;笔匣悬浮在画布之上,不占布局高度
         val chromeHeight = if (focusMode) 0.dp else WriterMajorToolbarHeight
+        val minorVisible = !focusMode && !minorCollapsed && selectedMajorTool != WriterMajorTool.READING
+        val splitVisible = state.splitEnabled && state.splitNotebook != null
+        val shortSplit = splitVisible && maxHeight < 360.dp
+        val splitHeaderHeight = 36.dp
         val reduced = LocalMilkMotion.current
         // 左侧栏宽度:与页面栏自身的滑入/滑出同步,画布与笔匣随之平移而不是跳变。
         // 这里只保留 State、不读值,逐个下发给真正需要它的子层:栏宽每帧变化时
@@ -431,28 +438,35 @@ fun WriterScreen(
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
-                .background(if (dark) com.milknote.app.ui.theme.CanvasDark else com.milknote.app.ui.theme.CanvasLight),
+                .background(LocalMilkCanvas.current),
         ) {
                 val splitNb = state.splitNotebook
                 if (state.splitEnabled && splitNb != null) {
                     // 同一本同一页:右侧重复窗格只读(状态由主窗格整体镜像,避免两个撤销栈分叉)
                     val duplicateSplit = splitNb.id == state.notebook?.id &&
                         state.splitPageId == state.currentPageId
+                    val dockThickness = writerDockThickness(writerDockAvailableWidth(maxWidth, railWidth(), studioInset()), shortSplit)
+                    val topDockSpace = if (minorVisible && minorDock == MinorDock.TOP) dockThickness + 14.dp else 0.dp
+                    val bottomDockSpace = if (minorVisible && minorDock == MinorDock.BOTTOM) dockThickness + 16.dp else 12.dp
+                    val sideDockSpace = if (minorVisible && minorDock in listOf(MinorDock.LEFT, MinorDock.RIGHT)) {
+                        writerDockThickness(writerDockAvailableHeight(maxHeight, chromeHeight))
+                    } else 0.dp
                     Row(
                         Modifier
                             .fillMaxSize()
-                            .padding(top = chromeHeight, bottom = 12.dp)
+                            .padding(top = chromeHeight + topDockSpace, bottom = bottomDockSpace)
                             // 左右让位在布局期读取:栏宽/抽屉动画只重测两个窗格,不重组画布
                             .railInsets(
-                                start = { railWidth() + 12.dp },
-                                end = { studioInset() + 12.dp },
+                                start = { railWidth() + 12.dp + if (minorDock == MinorDock.LEFT) sideDockSpace else 0.dp },
+                                end = { studioInset() + 12.dp + if (minorDock == MinorDock.RIGHT) sideDockSpace else 0.dp },
                             ),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Column(Modifier.weight(1f).fillMaxHeight()) {
                             Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                Modifier.fillMaxWidth().height(splitHeaderHeight).padding(horizontal = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
                                     state.notebook?.name ?: "",
@@ -460,11 +474,25 @@ fun WriterScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                SplitPageStep(
+                                    icon = MilkIcons.ChevronLeft,
+                                    label = "上一页",
+                                    enabled = state.canPreviousPage,
+                                    onClick = vm::previousPage,
                                 )
                                 Text(
                                     "${state.currentPageIndex + 1} / ${state.pages.size.coerceAtLeast(1)}",
                                     style = MilkText.monoMeta,
+                                    maxLines = 1,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                SplitPageStep(
+                                    icon = MilkIcons.ChevronRight,
+                                    label = "下一页",
+                                    enabled = state.canNextPage,
+                                    onClick = vm::nextPage,
                                 )
                             }
                             Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(6.dp))) {
@@ -478,7 +506,7 @@ fun WriterScreen(
                         }
                         Column(Modifier.weight(1f).fillMaxHeight()) {
                             Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                                Modifier.fillMaxWidth().height(splitHeaderHeight).padding(horizontal = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -495,6 +523,7 @@ fun WriterScreen(
                                         Text(
                                             "同页 · 只读",
                                             style = MilkText.monoMeta,
+                                            maxLines = 1,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier
                                                 .padding(end = 6.dp)
@@ -510,6 +539,7 @@ fun WriterScreen(
                                     Text(
                                         "${(state.splitPageIndex + 1).coerceAtLeast(1)} / ${state.splitPages.size.coerceAtLeast(1)}",
                                         style = MilkText.monoMeta,
+                                        maxLines = 1,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(horizontal = 2.dp),
                                     )
@@ -633,7 +663,6 @@ fun WriterScreen(
             }
 
         if (!focusMode) {
-            val minorVisible = !minorCollapsed && selectedMajorTool != WriterMajorTool.READING
             // 记住最近非空页签:退出动画期间继续渲染旧内容,不做空切
             var lastRailMode by remember { mutableStateOf(WriterRailMode.PAGES) }
             LaunchedEffect(railMode) { railMode?.let { lastRailMode = it } }
@@ -738,6 +767,7 @@ fun WriterScreen(
                     dock = dock,
                     maxWidth = contentMaxWidth,
                     maxHeight = contentMaxHeight,
+                    shortSplit = shortSplit,
                     onDockDrag = onDockDrag,
                     onDockDrop = onDockDrop,
                     onDockCancel = onDockCancel,
@@ -838,6 +868,7 @@ fun WriterScreen(
                     availableWidth = maxWidth,
                     availableHeight = maxHeight,
                     chromeHeight = chromeHeight,
+                    shortSplit = shortSplit,
                     dock = minorDock,
                     preview = dockPreview,
                     showDock = minorVisible,
@@ -848,16 +879,20 @@ fun WriterScreen(
             }
             val isReading = selectedMajorTool == WriterMajorTool.READING
             val showRestoreMinor = minorCollapsed && !isReading
-            val showPagePill = railMode == null
+            val showPagePill = railMode == null && !splitVisible
             if (isReading || showRestoreMinor || showPagePill) {
-                val bottomInset = if (minorVisible && minorDock == MinorDock.BOTTOM) WriterMinorToolbarHeight + 22.dp else 12.dp
+                val bottomInset = if (minorVisible && minorDock == MinorDock.BOTTOM) {
+                    writerDockThickness(writerDockAvailableWidth(maxWidth, railWidth(), studioInset()), shortSplit) + 14.dp
+                } else 12.dp
                 Row(
                     Modifier
                         .align(Alignment.BottomStart)
                         // 左栏宽只在布局期读取:页面栏开合不会让这排胶囊触发重组
                         .offset { IntOffset(railWidth().roundToPx(), 0) }
                         .padding(
-                            start = 12.dp + if (minorVisible && minorDock == MinorDock.LEFT) WriterMinorBarThickness else 0.dp,
+                            start = 12.dp + if (minorVisible && minorDock == MinorDock.LEFT) {
+                                writerDockThickness(writerDockAvailableHeight(maxHeight, chromeHeight))
+                            } else 0.dp,
                             bottom = bottomInset,
                         ),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -939,7 +974,8 @@ fun WriterScreen(
             // 顶部悬浮笔匣可见时，首次打开默认落在笔匣下方避免遮挡（仍可自由拖至顶栏下方）
             val defaultTopOffsetPx = with(density) {
                 if (!focusMode && !minorCollapsed && selectedMajorTool != WriterMajorTool.READING && minorDock == MinorDock.TOP) {
-                    (WriterMinorToolbarHeight + 18.dp).toPx()
+                    val dockThickness = writerDockThickness(writerDockAvailableWidth(maxWidth, railWidth(), studioInset()), shortSplit)
+                    (dockThickness + 10.dp).toPx()
                 } else {
                     0f
                 }
@@ -1361,6 +1397,8 @@ private fun PaperCanvas(
     penHoldActions: Set<PenHoldAction>,
     swipeNewPage: Boolean = true,
 ) {
+    val workspace = LocalMilkCanvas.current.toArgb()
+    val themedPaper = LocalMilkWriterPaper.current.toArgb()
     AndroidView(
         factory = { ctx ->
             InkSurfaceView(ctx).apply {
@@ -1391,11 +1429,7 @@ private fun PaperCanvas(
             view.imageDir = state.notebook?.id?.let { ServiceLocator.repository.notebookDir(it) }
             view.frontBufferEnabled = state.frontBufferEnabled
             view.readingMode = readingMode
-            view.darkTheme = dark
-            if (!dark && spec != null) {
-                view.paperColor = runCatching { android.graphics.Color.parseColor(spec.paperColor) }
-                    .getOrDefault(0xFFFFFFFF.toInt())
-            }
+            view.applyWriterPaper(dark, workspace, themedPaper, spec?.paperColor)
             view.penConnected = penConnected
             view.canTurnPrevious = state.canPreviousPage
             view.canTurnNext = state.canNextPage
@@ -1419,6 +1453,8 @@ private fun SplitPaperCanvas(
     penHoldActions: Set<PenHoldAction>,
 ) {
     val splitNb = state.splitNotebook ?: return
+    val workspace = LocalMilkCanvas.current.toArgb()
+    val themedPaper = LocalMilkWriterPaper.current.toArgb()
     AndroidView(
         factory = { ctx ->
             InkSurfaceView(ctx).apply {
@@ -1435,19 +1471,26 @@ private fun SplitPaperCanvas(
             view.imageDir = ServiceLocator.repository.notebookDir(splitNb.id)
             view.frontBufferEnabled = state.frontBufferEnabled
             view.readingMode = readingMode
-            view.darkTheme = dark
-            if (!dark) {
-                view.paperColor = runCatching { android.graphics.Color.parseColor(spec.paperColor) }
-                    .getOrDefault(0xFFFFFFFF.toInt())
-            }
+            view.applyWriterPaper(dark, workspace, themedPaper, spec.paperColor)
             view.penConnected = penConnected
             view.canTurnPrevious = state.splitPageIndex > 0
             view.canTurnNext = state.splitPageIndex >= 0 && state.splitPageIndex < state.splitPages.lastIndex
             val (pw, ph) = splitNb.pageMm(state.splitPageId, view.mmToPx)
             view.setPageSizePx(pw, ph)
         },
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().testTag("writer-split-paper"),
     )
+}
+
+private fun InkSurfaceView.applyWriterPaper(dark: Boolean, workspace: Int, themedPaper: Int, savedColor: String?) {
+    darkTheme = dark
+    backdropColor = workspace
+    val savedPaperColor = savedColor?.let { runCatching { android.graphics.Color.parseColor(it) }.getOrNull() }
+        ?: android.graphics.Color.WHITE
+    if (!dark) paperColor = savedPaperColor
+    editorDarkPaperColor = themedPaper
+    editorPaperPatternOpacity = 0.62f
+    preservePdfInkColors = true
 }
 
 /** 顶栏 Agent / ⌥A:直接开 ⑤ 抽屉(当前页上下文,无选区;AGENT-BACKEND §8.3) */
@@ -1467,6 +1510,12 @@ private fun quickAgentIntent(vm: WriterViewModel, intent: com.milknote.agent.Int
     }
 }
 
+private fun writerDockAvailableWidth(width: Dp, rail: Dp, studio: Dp): Dp =
+    (width - rail - studio - 24.dp).coerceAtLeast(0.dp)
+
+private fun writerDockAvailableHeight(height: Dp, chrome: Dp): Dp =
+    (height - chrome - 24.dp).coerceAtLeast(0.dp)
+
 /**
  * 悬浮笔匣与拖拽落位预览的独立层:页面栏宽 / Studio 抽屉宽的读取全部收在这里,
  * 抽屉开合与调宽只重组这一小块,纸面画布、顶栏、选区条不再跟着整树重组。
@@ -1476,6 +1525,7 @@ private fun BoxScope.WriterMinorDockLayer(
     availableWidth: Dp,
     availableHeight: Dp,
     chromeHeight: Dp,
+    shortSplit: Boolean,
     dock: MinorDock,
     preview: MinorDock?,
     showDock: Boolean,
@@ -1484,8 +1534,8 @@ private fun BoxScope.WriterMinorDockLayer(
     dockContent: @Composable (MinorDock, Dp, Dp) -> Unit,
 ) {
     // 笔匣可用宽度随两侧栏宽收缩;顶/底停靠的居中偏移走布局期,动画期间零重组
-    val contentMaxWidth = (availableWidth - railWidth() - studioInset() - 24.dp).coerceAtLeast(160.dp)
-    val contentMaxHeight = availableHeight - chromeHeight - 24.dp
+    val contentMaxWidth = writerDockAvailableWidth(availableWidth, railWidth(), studioInset())
+    val contentMaxHeight = writerDockAvailableHeight(availableHeight, chromeHeight)
     if (showDock) {
         val dockModifier = when (dock) {
             MinorDock.TOP -> Modifier
@@ -1498,10 +1548,10 @@ private fun BoxScope.WriterMinorDockLayer(
                 .padding(bottom = 14.dp)
             MinorDock.LEFT -> Modifier
                 .align(Alignment.CenterStart)
-                .padding(start = railWidth() + 10.dp, top = chromeHeight + 12.dp, bottom = 60.dp)
+                .padding(start = railWidth() + 10.dp, top = chromeHeight + 12.dp, bottom = 12.dp)
             MinorDock.RIGHT -> Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = studioInset() + 10.dp, top = chromeHeight + 12.dp, bottom = 60.dp)
+                .padding(end = studioInset() + 10.dp, top = chromeHeight + 12.dp, bottom = 12.dp)
         }
         Box(dockModifier) { dockContent(dock, contentMaxWidth, contentMaxHeight) }
     }
@@ -1514,22 +1564,22 @@ private fun BoxScope.WriterMinorDockLayer(
                 .offset { IntOffset(((railWidth() - studioInset()) / 2).roundToPx(), 0) }
                 .padding(top = chromeHeight + 10.dp)
                 .width(320.dp)
-                .height(WriterMinorToolbarHeight + 8.dp)
+                .height(writerDockThickness(contentMaxWidth, shortSplit))
             MinorDock.BOTTOM -> Modifier
                 .align(Alignment.BottomCenter)
                 .offset { IntOffset(((railWidth() - studioInset()) / 2).roundToPx(), 0) }
                 .padding(bottom = 14.dp)
                 .width(320.dp)
-                .height(WriterMinorToolbarHeight + 8.dp)
+                .height(writerDockThickness(contentMaxWidth, shortSplit))
             MinorDock.LEFT -> Modifier
                 .align(Alignment.CenterStart)
                 .padding(start = railWidth() + 10.dp, top = chromeHeight + 12.dp)
-                .width(WriterMinorBarThickness)
+                .width(writerDockThickness(contentMaxHeight))
                 .height(220.dp)
             MinorDock.RIGHT -> Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = studioInset() + 10.dp, top = chromeHeight + 12.dp)
-                .width(WriterMinorBarThickness)
+                .width(writerDockThickness(contentMaxHeight))
                 .height(220.dp)
         }
         Box(
