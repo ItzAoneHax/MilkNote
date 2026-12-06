@@ -1,5 +1,7 @@
 package com.milknote.app.ui.writer
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.ParcelFileDescriptor
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
@@ -28,6 +30,7 @@ import com.milknote.agent.FunctionGraphSpec
 import com.milknote.agent.GraphCrop
 import com.milknote.agent.GraphViewport
 import com.milknote.app.graph.FunctionGraphRenderer
+import com.milknote.app.graph.GraphPlot
 import com.milknote.app.ui.theme.MilkTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -357,6 +360,50 @@ class FunctionGraphPanelTest {
             runCatching { !viewportState().contains("panning:true") }.getOrDefault(false)
         }
         assertEquals(during.substringBefore('|'), viewportState().substringBefore('|'))
+    }
+
+    @Test
+    fun `点选读取最近曲线函数值并可清除`() {
+        rule.setContent {
+            MilkTheme { FunctionGraphPanel(onDismiss = {}, onInsert = { _, _, _ -> }) }
+        }
+        rule.onNodeWithTag("function-graph-add").performClick()
+        val preview = rule.onNodeWithTag("function-graph-preview").performScrollTo().assertIsDisplayed()
+        rule.waitUntil(5_000) { renderCount(viewportState()) > 0 }
+        val size = preview.fetchSemanticsNode().size
+        val plot = GraphPlot(GraphViewport(), size.width.toFloat(), size.height.toFloat())
+        val readout = rule.onNodeWithTag("function-graph-point-value")
+        val viewport = viewportState().substringBefore('|')
+
+        preview.performTouchInput { click(Offset(plot.pixelX(2.0), plot.pixelY(4.0))) }
+        val first = readout.assertIsDisplayed().fetchSemanticsNode().config[SemanticsProperties.Text].single().text
+        assertTrue(first.startsWith("曲线 1"))
+        assertEquals(2.0, first.substringAfter("x = ").substringBefore("  ·").toDouble(), 0.001)
+        assertEquals(4.0, first.substringAfter("y = ").toDouble(), 0.001)
+        val renders = renderCount(viewportState())
+
+        preview.performTouchInput { click(Offset(plot.pixelX(2.0), plot.pixelY(2.0))) }
+        val second = readout.assertIsDisplayed().fetchSemanticsNode().config[SemanticsProperties.Text].single().text
+        assertTrue(second.startsWith("曲线 2"))
+        assertEquals(2.0, second.substringAfter("y = ").toDouble(), 0.001)
+        assertEquals(viewport, viewportState().substringBefore('|'))
+        assertEquals(renders, renderCount(viewportState()))
+        rule.onNodeWithText("清除取值").performScrollTo().performClick()
+        readout.assertDoesNotExist()
+    }
+
+    @Test
+    fun `向量预览保留同尺寸位图的像素`() {
+        val spec = FunctionGraph.build(listOf("sin(2*x)", "1/x", "sqrt(x)", "x^2"))
+        val bitmap = FunctionGraphRenderer.render(spec, 1080, 720)
+        val preview = Bitmap.createBitmap(1080, 720, Bitmap.Config.ARGB_8888)
+        try {
+            Canvas(preview).drawPicture(FunctionGraphRenderer.recordPreview(spec, 1080, 720))
+            assertTrue("预览应保留网格、线条、刻度和图例", bitmap.sameAs(preview))
+        } finally {
+            bitmap.recycle()
+            preview.recycle()
+        }
     }
 
     @Test

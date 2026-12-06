@@ -353,6 +353,12 @@ object FunctionGraphSampler {
 
     private const val DEFAULT_SAMPLES = 900
 
+    fun valueAt(curve: FunctionGraphCurve, x: Double): Double? = try {
+        MathEvaluator.evaluateAt(curve.expression, "x", x).value
+    } catch (_: RuntimeException) {
+        null
+    }
+
     /**
      * 采样并断段:定义域错误/NaN/Infinity 立即断开;
      * 相邻点 y 跳变超过视口高度的 1.5 倍也断开,避免渐近线被竖线连起来。
@@ -363,6 +369,11 @@ object FunctionGraphSampler {
         samples: Int = DEFAULT_SAMPLES,
     ): List<List<GraphSamplePoint>> {
         val curve = spec.curves.getOrNull(curveIndex) ?: return emptyList()
+        val evaluate = try {
+            MathEvaluator.prepareGraphExpression(curve.expression)
+        } catch (_: MathEvaluator.EvaluationException) {
+            return emptyList()
+        }
         val viewport = spec.viewport
         val steps = samples.coerceIn(2, 8000)
         val dx = (viewport.xMax - viewport.xMin) / steps
@@ -380,9 +391,7 @@ object FunctionGraphSampler {
         for (i in 0..steps) {
             val x = viewport.xMin + dx * i
             val y = try {
-                MathEvaluator.evaluateAt(curve.expression, "x", x).value
-            } catch (_: MathEvaluator.EvaluationException) {
-                Double.NaN
+                evaluate(x)
             } catch (_: RuntimeException) {
                 Double.NaN
             }

@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Picture
 import android.graphics.RectF
 import android.graphics.Typeface
 import com.milknote.agent.FunctionGraphSampler
@@ -56,6 +57,18 @@ object FunctionGraphRenderer {
         bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
     }.toByteArray()
 
+    /** Preview records the same draw operations for the hardware canvas at native size. */
+    internal fun recordPreview(spec: FunctionGraphSpec, width: Int, height: Int): Picture {
+        val picture = Picture()
+        val canvas = picture.beginRecording(width, height)
+        try {
+            drawFull(canvas, width, height, spec)
+        } finally {
+            picture.endRecording()
+        }
+        return picture
+    }
+
     internal fun plotBounds(width: Float, height: Float): RectF =
         RectF(width * 0.075f, height * 0.07f, width * 0.96f, height * 0.9f)
 
@@ -63,16 +76,14 @@ object FunctionGraphRenderer {
         val vp = spec.viewport
         canvas.drawColor(PAPER)
 
-        val plot = plotBounds(width.toFloat(), height.toFloat())
+        val coordinates = GraphPlot(spec.viewport, width.toFloat(), height.toFloat())
+        val plot = coordinates.bounds
         val left = plot.left
         val right = plot.right
         val top = plot.top
         val bottom = plot.bottom
-        val xSpan = (vp.xMax - vp.xMin).coerceAtLeast(1e-9)
-        val ySpan = (vp.yMax - vp.yMin).coerceAtLeast(1e-9)
-
-        fun sx(x: Double): Float = (left + ((x - vp.xMin) / xSpan * (right - left))).toFloat()
-        fun sy(y: Double): Float = (bottom - ((y - vp.yMin) / ySpan * (bottom - top))).toFloat()
+        fun sx(x: Double): Float = coordinates.pixelX(x)
+        fun sy(y: Double): Float = coordinates.pixelY(y)
 
         val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = GRID
@@ -89,8 +100,8 @@ object FunctionGraphRenderer {
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         }
 
-        val xStep = niceStep(xSpan)
-        val yStep = niceStep(ySpan)
+        val xStep = niceStep(coordinates.xSpan)
+        val yStep = niceStep(coordinates.ySpan)
 
         // 网格
         var x = ceil(vp.xMin / xStep) * xStep
@@ -244,6 +255,16 @@ object FunctionGraphRenderer {
         }
         return nice * base
     }
+}
+
+internal class GraphPlot(private val viewport: GraphViewport, width: Float, height: Float) {
+    val bounds = FunctionGraphRenderer.plotBounds(width, height)
+    val xSpan = (viewport.xMax - viewport.xMin).coerceAtLeast(1e-9)
+    val ySpan = (viewport.yMax - viewport.yMin).coerceAtLeast(1e-9)
+
+    fun pixelX(x: Double): Float = (bounds.left + (x - viewport.xMin) / xSpan * bounds.width()).toFloat()
+    fun pixelY(y: Double): Float = (bounds.bottom - (y - viewport.yMin) / ySpan * bounds.height()).toFloat()
+    fun graphX(px: Float): Double = viewport.xMin + (px.toDouble() - bounds.left) / bounds.width() * xSpan
 }
 
 /** 函数图像 PNG 资产:内容 hash 命名,写入 notebook 的 images/ 下 */

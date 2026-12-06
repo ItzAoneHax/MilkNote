@@ -28,7 +28,7 @@ object MathEvaluator {
     /** precision:保留的最大有效小数位(0..15) */
     fun evaluate(expression: String, precision: Int = 10): MathEvalResult {
         if (expression.isBlank()) throw EvaluationException("表达式为空")
-        return Parser(expression, precision.coerceIn(0, 15)).parseProgram()
+        return Parser(tokenize(expression), precision.coerceIn(0, 15)).parseProgram()
     }
 
     /** 以给定变量值求值(函数图像采样用;避免拼接 "x = ..." 产生额外语句) */
@@ -44,11 +44,15 @@ object MathEvaluator {
         }
         if (!value.isFinite()) throw EvaluationException("变量 $variable 必须是有限数值")
         return Parser(
-            expression,
+            tokenize(expression),
             precision.coerceIn(0, 15),
             mapOf(variable to value),
         ).parseProgram()
     }
+
+    /** Tokenize a normalized graph expression once and reuse its parser within one sample pass. */
+    internal fun prepareGraphExpression(expression: String): (Double) -> Double =
+        Parser(tokenize(expression), precision = 0)::parseGraphValue
 
     /** 表达式中的标识符(函数/常量/变量);tokenize 失败会抛 EvaluationException */
     internal fun identifiers(expression: String): List<String> =
@@ -121,13 +125,20 @@ object MathEvaluator {
     // ---- parser ----
 
     private class Parser(
-        private val src: String,
+        private val tokens: List<Token>,
         private val precision: Int,
         initialVars: Map<String, Double> = emptyMap(),
     ) {
-        private val tokens = tokenize(src)
         private var pos = 0
         private val vars = LinkedHashMap<String, Double>().apply { putAll(initialVars) }
+
+        fun parseGraphValue(x: Double): Double {
+            pos = 0
+            vars["x"] = x
+            val value = parseExpression()
+            if (peek().kind != Kind.END) throw EvaluationException("非法记号:${peek().text}")
+            return value
+        }
 
         fun parseProgram(): MathEvalResult {
             var result: MathEvalResult? = null

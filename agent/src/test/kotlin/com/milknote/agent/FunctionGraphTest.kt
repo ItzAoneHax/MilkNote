@@ -128,6 +128,21 @@ class FunctionGraphTest {
     }
 
     @Test
+    fun `复用解析器的采样值与逐点代入一致且保留定义域断点`() {
+        val spec = FunctionGraph.build(listOf("sqrt(x)", "1/x", "sin(x)^2+cos(x)^2", "max(abs(x),2x)"))
+        spec.curves.forEachIndexed { index, curve ->
+            val samples = FunctionGraphSampler.segments(spec, index, samples = 400).flatten()
+            assertTrue(samples.isNotEmpty())
+            samples.forEach { point ->
+                assertEquals(MathEvaluator.evaluateAt(curve.expression, "x", point.x).value, point.y, 0.0)
+            }
+        }
+        assertEquals(null, FunctionGraphSampler.valueAt(spec.curves[0], -1.0))
+        assertEquals(null, FunctionGraphSampler.valueAt(spec.curves[1], 0.0))
+        assertEquals(2.0, FunctionGraphSampler.valueAt(spec.curves[0], 4.0)!!, 0.0)
+    }
+
+    @Test
     fun `归一化裁剪与最小尺寸`() {
         val crop = GraphCrop.fromDrag(0.8, 0.7, 0.2, 0.1)
         assertEquals(0.2, crop.left, 1e-9)

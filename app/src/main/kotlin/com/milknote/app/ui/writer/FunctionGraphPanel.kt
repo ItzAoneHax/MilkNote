@@ -1,7 +1,8 @@
 package com.milknote.app.ui.writer
 
-import android.graphics.Bitmap
-import androidx.compose.foundation.Image
+import android.graphics.Picture
+import android.graphics.RectF
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,6 +44,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,15 +52,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isFinite
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -67,10 +69,12 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.milknote.agent.FunctionGraph
+import com.milknote.agent.FunctionGraphSampler
 import com.milknote.agent.FunctionGraphSpec
 import com.milknote.agent.GraphCrop
 import com.milknote.agent.GraphViewport
 import com.milknote.app.graph.FunctionGraphRenderer
+import com.milknote.app.graph.GraphPlot
 import com.milknote.app.ui.agent.LatexNativeFormula
 import com.milknote.app.ui.common.MilkButton
 import com.milknote.app.ui.common.MilkButtonVariant
@@ -87,7 +91,10 @@ import com.milknote.app.ui.theme.MilkText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.withContext
+import java.math.BigDecimal
+import java.math.MathContext
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.log10
@@ -121,6 +128,9 @@ private fun formatGraphViewportRange(min: Double, max: Double): List<String> {
     return if (minText.toDouble() < maxText.toDouble()) listOf(minText, maxText)
     else listOf(min.toString(), max.toString())
 }
+
+private fun GraphViewport.toFieldValues(): List<String> =
+    formatGraphViewportRange(xMin, xMax) + formatGraphViewportRange(yMin, yMax)
 
 /** 让上一个触点中心下的坐标随手势移到新的触点中心。 */
 internal fun transformGraphViewport(
@@ -186,10 +196,14 @@ fun FunctionGraphPanel(
             ),
         )
     }
-    var buildError by remember { mutableStateOf<String?>(null) }
-    var viewportError by remember { mutableStateOf<String?>(null) }
-    var spec by remember { mutableStateOf<FunctionGraphSpec?>(null) }
-    var preview by remember { mutableStateOf<Bitmap?>(null) }
+    val graphResult = remember(expressions, colors) { runCatching { FunctionGraph.build(expressions, colors) } }
+    val graph = graphResult.getOrNull()
+    val viewportResult = remember(viewportText) { parseGraphViewport(viewportText) }
+    val editedViewport = viewportResult.getOrNull()
+    var liveViewport by remember { mutableStateOf<GraphViewport?>(null) }
+    var insertError by remember { mutableStateOf<String?>(null) }
+    var preview by remember { mutableStateOf<GraphPreviewFrame?>(null) }
+    var selection by remember { mutableStateOf<GraphSelection?>(null) }
     var crop by remember { mutableStateOf<GraphCrop?>(null) }
     var cropMode by remember { mutableStateOf(false) }
     var activeCrop by remember { mutableStateOf<GraphCrop?>(null) }
@@ -200,20 +214,16 @@ fun FunctionGraphPanel(
     var renderRevision by remember { mutableIntStateOf(0) }
     var panRenderCount by remember { mutableIntStateOf(0) }
     val contentScroll = rememberScrollState()
-    val renderQueue = remember { PreviewRenderQueue() }
     val renderRequests = remember { Channel<PreviewRenderRequest>(Channel.CONFLATED) }
 
     LaunchedEffect(Unit) {
         for (request in renderRequests) {
             val rendered = withContext(Dispatchers.Default) {
-                FunctionGraphRenderer.render(request.spec, request.width, request.height)
+                FunctionGraphRenderer.recordPreview(request.spec, request.size.width, request.size.height)
             }
-            // 只有比当前画面更新的渲染可以落到预览;合并队列保证拖动中也能连续出图。
-            if (renderQueue.shouldDisplay(request.revision)) {
-                preview = rendered
-                renderRevision += 1
-                if (request.panning) panRenderCount += 1
-            }
+            preview = GraphPreviewFrame(request.spec, rendered)
+            renderRevision += 1
+            if (request.panning) panRenderCount += 1
         }
     }
     DisposableEffect(Unit) {
@@ -243,6 +253,13 @@ fun FunctionGraphPanel(
         val wasSelected = selected
         expressions = expressions.toMutableList().also { it.removeAt(index) }
         colors = colors.toMutableList().also { it.removeAt(index) }
+        selection = selection?.let { point ->
+            when {
+                point.curveIndex == index -> null
+                point.curveIndex > index -> point.copy(curveIndex = point.curveIndex - 1)
+                else -> point
+            }
+        }
         val nextSelected = when {
             wasSelected == index -> index.coerceAtMost(expressions.lastIndex)
             wasSelected > index -> wasSelected - 1
@@ -251,48 +268,26 @@ fun FunctionGraphPanel(
         select(nextSelected)
     }
 
-    LaunchedEffect(expressions, colors, viewportText, previewSize, panning) {
-        val vp = parseGraphViewport(viewportText).getOrElse {
-            viewportError = it.message ?: "视口范围不合法"
-            return@LaunchedEffect
+    LaunchedEffect(graph, editedViewport, previewSize, panning) {
+        if (graph == null || editedViewport == null || previewSize == IntSize.Zero) return@LaunchedEffect
+        val size = previewSize
+        if (panning) {
+            snapshotFlow { liveViewport }.filterNotNull().collect { viewport ->
+                renderRequests.trySend(PreviewRenderRequest(graph.copy(viewport = viewport), size, panning = true))
+            }
+        } else {
+            delay(EDIT_RENDER_DEBOUNCE_MS)
+            renderRequests.trySend(PreviewRenderRequest(graph.copy(viewport = editedViewport), size, panning = false))
         }
-        viewportError = null
-        val built = runCatching { FunctionGraph.build(expressions, colors, vp) }
-        if (built.isFailure) {
-            buildError = built.exceptionOrNull()?.message ?: "函数表达式不合法"
-            return@LaunchedEffect
-        }
-        buildError = null
-        val value = built.getOrThrow()
-        spec = value
-        val rasterSize = previewSize
-        if (rasterSize.width <= 0 || rasterSize.height <= 0) return@LaunchedEffect
-        val fromPan = panning
-        // 按预览的实际像素尺寸绘制，平移期间也使用相同分辨率。
-        if (!fromPan) delay(EDIT_RENDER_DEBOUNCE_MS)
-        renderRequests.trySend(
-            PreviewRenderRequest(
-                spec = value,
-                width = rasterSize.width,
-                height = rasterSize.height,
-                revision = renderQueue.nextRevision(),
-                panning = fromPan,
-            ),
-        )
     }
 
     fun doInsert(cropToUse: GraphCrop?) {
-        val vp = parseGraphViewport(viewportText).getOrElse {
-            viewportError = it.message ?: "视口范围不合法"
-            return
-        }
-        val current = runCatching { FunctionGraph.build(expressions, colors, vp) }.getOrElse {
-            buildError = it.message ?: "函数表达式不合法"
-            return
-        }
+        val vp = liveViewport ?: editedViewport ?: return
+        val current = graph?.copy(viewport = vp) ?: return
+        insertError = null
         if (cropToUse != null) {
             runCatching { FunctionGraph.validateCrop(cropToUse) }.onFailure {
-                buildError = it.message ?: "框选区域太小"
+                insertError = it.message ?: "框选区域太小"
                 return
             }
         }
@@ -315,7 +310,7 @@ fun FunctionGraphPanel(
                 MilkInlineAction(
                     label = "插入整图",
                     onClick = { doInsert(null) },
-                    enabled = spec != null && buildError == null && !inserting,
+                    enabled = graph != null && editedViewport != null && !inserting,
                     tone = MilkInlineTone.NEUTRAL,
                 )
                 Spacer(Modifier.width(MilkSpace.sm))
@@ -330,7 +325,7 @@ fun FunctionGraphPanel(
             MilkButton(
                 label = if (crop != null) "将选区加入笔记" else "将图像加入笔记",
                 onClick = { doInsert(crop) },
-                enabled = spec != null && buildError == null && viewportError == null && !inserting,
+                enabled = graph != null && editedViewport != null && !inserting,
                 busy = inserting,
                 modifier = Modifier.testTag("function-graph-insert"),
             )
@@ -506,6 +501,10 @@ fun FunctionGraphPanel(
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 MilkSectionLabel("预览", Modifier.weight(1f))
+                if (selection != null && !cropMode) {
+                    MilkInlineAction(label = "清除取值", onClick = { selection = null })
+                    Spacer(Modifier.width(MilkSpace.sm))
+                }
                 MilkChip(
                     label = if (cropMode) "拖拽框选" else "框选",
                     selected = cropMode,
@@ -595,7 +594,7 @@ fun FunctionGraphPanel(
                         } else {
                             Modifier.pointerInput(previewSize) {
                                 awaitEachGesture {
-                                    awaitFirstDown(requireUnconsumed = false)
+                                    val down = awaitFirstDown(requireUnconsumed = false)
                                     var viewport = parseGraphViewport(viewportText).getOrNull()
                                         ?: return@awaitEachGesture
                                     val plot = FunctionGraphRenderer.plotBounds(size.width.toFloat(), size.height.toFloat())
@@ -603,10 +602,12 @@ fun FunctionGraphPanel(
                                     val plotOrigin = Offset(plot.left, plot.top)
                                     var totalPan = Offset.Zero
                                     var totalZoom = 1f
+                                    var singlePointer = true
                                     try {
                                         do {
                                             val event = awaitPointerEvent()
                                             if (event.changes.any { it.isConsumed }) break
+                                            singlePointer = singlePointer && event.changes.all { it.id == down.id }
                                             val pan = event.calculatePan()
                                             val zoom = event.calculateZoom()
                                             if (pan != Offset.Zero || zoom != 1f) {
@@ -621,15 +622,23 @@ fun FunctionGraphPanel(
                                                     panning = totalPan.getDistance() > slop || zoomMotion > slop
                                                 }
                                                 if (panning) {
-                                                    viewportText = formatGraphViewportRange(viewport.xMin, viewport.xMax) +
-                                                        formatGraphViewportRange(viewport.yMin, viewport.yMax)
+                                                    liveViewport = viewport
                                                 }
                                             }
                                             if (panning) {
                                                 event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                            } else if (singlePointer && event.changes.none { it.pressed }) {
+                                                val position = event.changes.first().position
+                                                if ((position - down.position).getDistance() <= viewConfiguration.touchSlop) {
+                                                    preview?.let { frame ->
+                                                        pickGraphPoint(frame.spec, size, position, selected)?.let { selection = it }
+                                                    }
+                                                }
                                             }
                                         } while (event.changes.any { it.pressed })
                                     } finally {
+                                        liveViewport?.let { viewportText = it.toFieldValues() }
+                                        liveViewport = null
                                         panning = false
                                     }
                                 }
@@ -637,25 +646,16 @@ fun FunctionGraphPanel(
                         },
                     )
                     .semantics {
-                        stateDescription = "viewport:" + viewportText.joinToString(",") +
+                        val values = liveViewport?.toFieldValues() ?: viewportText
+                        stateDescription = "viewport:" + values.joinToString(",") +
                             "|panning:$panning|renders:$renderRevision|panRenders:$panRenderCount" +
-                            "|raster:${preview?.width ?: 0}x${preview?.height ?: 0}"
+                            "|raster:${preview?.picture?.width ?: 0}x${preview?.picture?.height ?: 0}"
                     }
                     .testTag("function-graph-preview"),
                 contentAlignment = Alignment.Center,
             ) {
-                val bitmap = preview
-                if (bitmap != null) {
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = "函数图像预览",
-                        contentScale = ContentScale.FillBounds,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Text("正在生成预览…", style = MilkText.caption, color = cs.onSurfaceVariant)
-                }
-                if (panning) {
+                GraphPreview({ preview }, selection.takeUnless { cropMode }, Modifier.fillMaxSize())
+                if (panning && selection == null) {
                     Text(
                         "正在调整视图",
                         style = MilkText.caption,
@@ -699,7 +699,7 @@ fun FunctionGraphPanel(
                 )
             }
 
-            val error = viewportError ?: buildError
+            val error = viewportResult.exceptionOrNull()?.message ?: graphResult.exceptionOrNull()?.message ?: insertError
             if (error != null) {
                 Text(error, style = MilkText.caption, color = cs.error)
             }
@@ -745,25 +745,69 @@ internal fun FunctionGraphColorRow(
 
 private data class PreviewRenderRequest(
     val spec: FunctionGraphSpec,
-    val width: Int,
-    val height: Int,
-    val revision: Int,
+    val size: IntSize,
     val panning: Boolean,
 )
 
-/**
- * 预览渲染版本:入队序号单调递增,渲染循环串行执行,
- * 只接受比已显示更新的结果 —— 拖动中连续出图,旧渲染也不会覆盖新预览。
- */
-private class PreviewRenderQueue {
-    private var issued = 0
-    private var displayed = 0
+private data class GraphPreviewFrame(val spec: FunctionGraphSpec, val picture: Picture)
 
-    fun nextRevision(): Int = ++issued
+private data class GraphSelection(val x: Double, val curveIndex: Int)
 
-    fun shouldDisplay(revision: Int): Boolean {
-        if (revision <= displayed) return false
-        displayed = revision
-        return true
+private fun pickGraphPoint(spec: FunctionGraphSpec, size: IntSize, position: Offset, selected: Int): GraphSelection? {
+    val plot = GraphPlot(spec.viewport, size.width.toFloat(), size.height.toFloat())
+    if (!plot.bounds.contains(position.x, position.y)) return null
+    val x = plot.graphX(position.x)
+    val nearest = spec.curves.indices.mapNotNull { index ->
+        val value = FunctionGraphSampler.valueAt(spec.curves[index], x) ?: return@mapNotNull null
+        val y = plot.pixelY(value)
+        if (y in plot.bounds.top..plot.bounds.bottom) index to abs(y - position.y) else null
+    }.minByOrNull { it.second }
+    return GraphSelection(x, nearest?.first ?: selected.coerceIn(spec.curves.indices))
+}
+
+@Composable
+private fun GraphPreview(currentFrame: () -> GraphPreviewFrame?, selection: GraphSelection?, modifier: Modifier) {
+    val frame = currentFrame()
+    if (frame == null) {
+        Text("正在生成预览…", style = MilkText.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    val curve = selection?.let { frame.spec.curves.getOrNull(it.curveIndex) }
+    val y = remember(selection, curve) {
+        if (selection != null && curve != null) FunctionGraphSampler.valueAt(curve, selection.x) else null
+    }
+    Box(modifier) {
+        Canvas(Modifier.fillMaxSize().semantics { contentDescription = "函数图像预览" }) {
+            val nativeCanvas = drawContext.canvas.nativeCanvas
+            nativeCanvas.drawPicture(frame.picture, RectF(0f, 0f, size.width, size.height))
+            if (selection != null && curve != null && y != null) {
+                val plot = GraphPlot(frame.spec.viewport, size.width, size.height)
+                val center = Offset(plot.pixelX(selection.x), plot.pixelY(y))
+                if (plot.bounds.contains(center.x, center.y)) {
+                    val color = Color(curve.color.toInt())
+                    drawLine(color.copy(alpha = 0.45f), Offset(center.x, plot.bounds.top), Offset(center.x, plot.bounds.bottom), 1.dp.toPx())
+                    drawCircle(Color.White, radius = 6.dp.toPx(), center = center)
+                    drawCircle(color, radius = 4.dp.toPx(), center = center)
+                }
+            }
+        }
+        if (selection != null && curve != null) {
+            val cs = MaterialTheme.colorScheme
+            val xText = remember(selection.x) { formatGraphPointValue(selection.x) }
+            val yText = remember(y) { y?.let(::formatGraphPointValue) ?: "未定义" }
+            Text(
+                "曲线 ${selection.curveIndex + 1}  ·  x = $xText  ·  y = $yText",
+                style = MilkText.caption,
+                color = cs.onSurface,
+                maxLines = 2,
+                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+                    .background(cs.surface.copy(alpha = 0.94f), RoundedCornerShape(MilkRadius.sm))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .testTag("function-graph-point-value"),
+            )
+        }
     }
 }
+
+private fun formatGraphPointValue(value: Double): String =
+    BigDecimal.valueOf(value).round(MathContext(8)).stripTrailingZeros().toString()
