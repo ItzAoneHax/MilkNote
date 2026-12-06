@@ -193,6 +193,69 @@ class WriterInputInterruptionTest {
     }
 
     @Test
+    fun eraserHandlesDenseOverlappingPenStrokesAndKeepsOneUndoStep() = withSurface { surface, controller ->
+        val strokes = List(18) { index ->
+            Stroke(
+                "loop-$index", InkTool.PEN, 0xFF121212, 1.2f,
+                List(1_201) { step ->
+                    val angle = step * Math.PI / 12
+                    val radius = 32f + (step / 24) % 5
+                    InkPoint(
+                        250f + index + radius * kotlin.math.cos(angle).toFloat(),
+                        250f + radius * kotlin.math.sin(angle).toFloat(),
+                        0.5f, 0f, 0f, step * 8L,
+                    )
+                },
+            )
+        }
+        controller.loadStrokes(strokes)
+        controller.tool = ToolConfig(tool = InkTool.ERASER, baseWidthMm = 4f)
+        fun event(action: Int, x: Float) {
+            val (vx, vy) = surface.pageToView(x, 250f)
+            surface.send(action, vx, vy, MotionEvent.TOOL_TYPE_STYLUS)
+        }
+
+        val start = SystemClock.elapsedRealtime()
+        event(MotionEvent.ACTION_DOWN, 250f)
+        repeat(5) { event(MotionEvent.ACTION_MOVE, 251f + it) }
+        event(MotionEvent.ACTION_UP, 255f)
+        val missTime = SystemClock.elapsedRealtime() - start
+        assertEquals(strokes, controller.page.strokes)
+
+        val hitStart = SystemClock.elapsedRealtime()
+        event(MotionEvent.ACTION_DOWN, 250f)
+        event(MotionEvent.ACTION_MOVE, 312f)
+        event(MotionEvent.ACTION_UP, 312f)
+        val hitTime = SystemClock.elapsedRealtime() - hitStart
+        assertTrue(controller.page.strokes.isEmpty())
+        controller.undo()
+        assertEquals(strokes, controller.page.strokes)
+        val timings = "miss=${missTime}ms, hit=${hitTime}ms"
+        android.util.Log.i("EraserRegression", timings)
+        assertTrue("Eraser blocked the UI thread ($timings)", missTime < 600 && hitTime < 600)
+    }
+
+    @Test
+    fun eraserHitsTheRenderedInkOfAPageSpanningStroke() = withSurface { surface, controller ->
+        surface.setPageSizePx(1600f, 600f)
+        val stroke = Stroke(
+            "across-page", InkTool.PEN, 0xFF121212, 1.2f,
+            List(141) { step -> InkPoint(100f + step * 10, 300f, 0.5f, 0f, 0f, step * 8L) },
+        )
+        controller.loadStrokes(listOf(stroke))
+        controller.tool = ToolConfig(tool = InkTool.ERASER, baseWidthMm = 4f)
+        fun tap(pageY: Float) {
+            val (x, y) = surface.pageToView(800f, pageY)
+            surface.send(MotionEvent.ACTION_DOWN, x, y, MotionEvent.TOOL_TYPE_STYLUS)
+            surface.send(MotionEvent.ACTION_UP, x, y, MotionEvent.TOOL_TYPE_STYLUS)
+        }
+        tap(320f)
+        assertEquals(listOf(stroke), controller.page.strokes)
+        tap(300f)
+        assertTrue(controller.page.strokes.isEmpty())
+    }
+
+    @Test
     fun invertedEraserHitsVisibleDashButSkipsGap() = withSurface { surface, controller ->
         val stroke = Stroke(
             "dash", InkTool.DASHED_LINE, 0xFF121212, 4f,
