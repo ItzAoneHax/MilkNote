@@ -6,6 +6,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -42,17 +48,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isFinite
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,16 +88,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.log10
 import kotlin.math.roundToInt
 
-/** 预览尺寸:双指拖动期间低分辨率快出图,松手后输出完整分辨率。 */
-private const val PAN_PREVIEW_WIDTH = 480
-private const val PAN_PREVIEW_HEIGHT = 320
-private const val PREVIEW_WIDTH = 720
-private const val PREVIEW_HEIGHT = 480
-
-/** 表达式编辑的防抖;平移期间不等待,保证拖动时持续重采样。 */
+/** 表达式编辑防抖。平移和缩放期间持续重采样。 */
 private const val EDIT_RENDER_DEBOUNCE_MS = 120L
+private const val PREVIEW_ASPECT_RATIO = 1.5f
+private const val MIN_GRAPH_GESTURE_SPAN = 1e-6
 
 /** 视口文本 → 模型(纯逻辑,便于 JVM 单测) */
 internal fun parseGraphViewport(values: List<String>): Result<GraphViewport> = runCatching {
@@ -98,36 +107,55 @@ internal fun parseGraphViewport(values: List<String>): Result<GraphViewport> = r
     vp
 }
 
-internal fun formatGraphViewportValue(v: Double): String =
+internal fun formatGraphViewportValue(v: Double, fractionDigits: Int = 4): String =
     if (v == v.roundToInt().toDouble()) {
         v.roundToInt().toString()
     } else {
-        String.format(java.util.Locale.US, "%.4f", v).trimEnd('0').trimEnd('.')
+        String.format(java.util.Locale.US, "%.${fractionDigits}f", v).trimEnd('0').trimEnd('.')
     }
 
-/**
- * 拖拽平移视口(纯 Kotlin):图向右拖 → x 同时减小;图向下拖 → y 同时增大。
- * 跨度不变;零位移/无效尺寸返回原视口。
- */
-internal fun panGraphViewport(
+private fun formatGraphViewportRange(min: Double, max: Double): List<String> {
+    val digits = (ceil(-log10(max - min)).toInt() + 4).coerceIn(4, 15)
+    val minText = formatGraphViewportValue(min, digits)
+    val maxText = formatGraphViewportValue(max, digits)
+    return if (minText.toDouble() < maxText.toDouble()) listOf(minText, maxText)
+    else listOf(min.toString(), max.toString())
+}
+
+/** 让上一个触点中心下的坐标随手势移到新的触点中心。 */
+internal fun transformGraphViewport(
     viewport: GraphViewport,
-    dxPx: Float,
-    dyPx: Float,
-    widthPx: Float,
-    heightPx: Float,
+    plotSize: Size,
+    pan: Offset,
+    zoom: Float = 1f,
+    anchor: Offset = Offset.Zero,
 ): GraphViewport {
-    if (!dxPx.isFinite() || !dyPx.isFinite() || widthPx <= 0f || heightPx <= 0f) return viewport
+    if (!pan.isFinite || !anchor.isFinite || !zoom.isFinite() || zoom <= 0f ||
+        !plotSize.width.isFinite() || !plotSize.height.isFinite() || plotSize.isEmpty() ||
+        (pan == Offset.Zero && zoom == 1f)
+    ) return viewport
+
     val xSpan = viewport.xMax - viewport.xMin
     val ySpan = viewport.yMax - viewport.yMin
     if (xSpan <= 0.0 || ySpan <= 0.0) return viewport
-    val dx = dxPx / widthPx * xSpan
-    val dy = dyPx / heightPx * ySpan
-    return GraphViewport(
-        xMin = viewport.xMin - dx,
-        xMax = viewport.xMax - dx,
-        yMin = viewport.yMin + dy,
-        yMax = viewport.yMax + dy,
+    val limit = FunctionGraph.MAX_VIEWPORT_ABS
+    val maxSpan = 2 * limit
+    val spanScale = (1.0 / zoom).coerceIn(
+        // 手动输入的更小范围仍可保留，并可通过手势缩小图像。
+        minOf(1.0, MIN_GRAPH_GESTURE_SPAN / minOf(xSpan, ySpan)),
+        maxSpan / maxOf(xSpan, ySpan),
     )
+    val nextXSpan = (xSpan * spanScale).coerceAtMost(maxSpan)
+    val nextYSpan = (ySpan * spanScale).coerceAtMost(maxSpan)
+    val xAnchor = anchor.x.toDouble() / plotSize.width
+    val yAnchor = 1.0 - anchor.y.toDouble() / plotSize.height
+    val xMin = (viewport.xMin + (xSpan - nextXSpan) * xAnchor - nextXSpan * pan.x / plotSize.width)
+        .coerceIn(-limit, limit - nextXSpan)
+    val yMin = (viewport.yMin + (ySpan - nextYSpan) * yAnchor + nextYSpan * pan.y / plotSize.height)
+        .coerceIn(-limit, limit - nextYSpan)
+    val xMax = (xMin + nextXSpan).coerceAtMost(limit)
+    val yMax = (yMin + nextYSpan).coerceAtMost(limit)
+    return if (xMax > xMin && yMax > yMin) GraphViewport(xMin, xMax, yMin, yMax) else viewport
 }
 
 /**
@@ -223,7 +251,7 @@ fun FunctionGraphPanel(
         select(nextSelected)
     }
 
-    LaunchedEffect(expressions, colors, viewportText, panning) {
+    LaunchedEffect(expressions, colors, viewportText, previewSize, panning) {
         val vp = parseGraphViewport(viewportText).getOrElse {
             viewportError = it.message ?: "视口范围不合法"
             return@LaunchedEffect
@@ -237,14 +265,16 @@ fun FunctionGraphPanel(
         buildError = null
         val value = built.getOrThrow()
         spec = value
+        val rasterSize = previewSize
+        if (rasterSize.width <= 0 || rasterSize.height <= 0) return@LaunchedEffect
         val fromPan = panning
-        // 表达式编辑保留 120ms 防抖;双指拖动立即在后台重采样,主线程不采样。
+        // 按预览的实际像素尺寸绘制，平移期间也使用相同分辨率。
         if (!fromPan) delay(EDIT_RENDER_DEBOUNCE_MS)
         renderRequests.trySend(
             PreviewRenderRequest(
                 spec = value,
-                width = if (fromPan) PAN_PREVIEW_WIDTH else PREVIEW_WIDTH,
-                height = if (fromPan) PAN_PREVIEW_HEIGHT else PREVIEW_HEIGHT,
+                width = rasterSize.width,
+                height = rasterSize.height,
                 revision = renderQueue.nextRevision(),
                 panning = fromPan,
             ),
@@ -512,10 +542,17 @@ fun FunctionGraphPanel(
                 }
             }
 
+            val scrollHeight = with(LocalDensity.current) { contentScroll.viewportSize.toDp() }
+            // 矮屏上为图外的滚动手势留出空间。
+            val maxPreviewWidth = if (scrollHeight > 0.dp) {
+                (scrollHeight - 48.dp).coerceAtLeast(scrollHeight / 2) * PREVIEW_ASPECT_RATIO
+            } else Dp.Unspecified
             Box(
                 Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .widthIn(max = maxPreviewWidth)
                     .fillMaxWidth()
-                    .aspectRatio(1.5f)
+                    .aspectRatio(PREVIEW_ASPECT_RATIO)
                     .clip(RoundedCornerShape(MilkRadius.md))
                     .background(cs.surface)
                     .border(1.dp, cs.outline, RoundedCornerShape(MilkRadius.md))
@@ -556,57 +593,44 @@ fun FunctionGraphPanel(
                                 )
                             }
                         } else {
-                            Modifier.pointerInput(Unit) {
-                                // 单指不消费 → 外层仍可上下滚动;≥2 指才平移视口。
+                            Modifier.pointerInput(previewSize) {
                                 awaitEachGesture {
-                                    val widthPx = size.width.toFloat()
-                                    val heightPx = size.height.toFloat()
-                                    var baseViewport: GraphViewport? = null
-                                    var lastCentroid = Offset.Zero
-                                    var totalDrag = Offset.Zero
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        val pressed = event.changes.filter { it.pressed }
-                                        if (pressed.size >= 2) {
-                                            val centroid = pressed.fold(Offset.Zero) { acc, change ->
-                                                acc + change.position
-                                            } / pressed.size.toFloat()
-                                            val base = baseViewport
-                                            if (base == null) {
-                                                baseViewport = parseGraphViewport(viewportText).getOrNull()
-                                                totalDrag = Offset.Zero
-                                                lastCentroid = centroid
-                                                panning = baseViewport != null
-                                            } else {
-                                                totalDrag += centroid - lastCentroid
-                                                lastCentroid = centroid
-                                                if (widthPx > 0f && heightPx > 0f) {
-                                                    val next = panGraphViewport(
-                                                        base,
-                                                        totalDrag.x,
-                                                        totalDrag.y,
-                                                        widthPx,
-                                                        heightPx,
-                                                    )
-                                                    viewportText = listOf(
-                                                        formatGraphViewportValue(next.xMin),
-                                                        formatGraphViewportValue(next.xMax),
-                                                        formatGraphViewportValue(next.yMin),
-                                                        formatGraphViewportValue(next.yMax),
-                                                    )
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    var viewport = parseGraphViewport(viewportText).getOrNull()
+                                        ?: return@awaitEachGesture
+                                    val plot = FunctionGraphRenderer.plotBounds(size.width.toFloat(), size.height.toFloat())
+                                    val plotSize = Size(plot.width(), plot.height())
+                                    val plotOrigin = Offset(plot.left, plot.top)
+                                    var totalPan = Offset.Zero
+                                    var totalZoom = 1f
+                                    try {
+                                        do {
+                                            val event = awaitPointerEvent()
+                                            if (event.changes.any { it.isConsumed }) break
+                                            val pan = event.calculatePan()
+                                            val zoom = event.calculateZoom()
+                                            if (pan != Offset.Zero || zoom != 1f) {
+                                                val anchor = event.calculateCentroid(useCurrent = false) - plotOrigin
+                                                viewport = transformGraphViewport(viewport, plotSize, pan, zoom, anchor)
+                                                if (!panning) {
+                                                    totalPan += pan
+                                                    totalZoom *= zoom
+                                                    val zoomMotion = abs(1f - totalZoom) *
+                                                        event.calculateCentroidSize(useCurrent = false)
+                                                    val slop = viewConfiguration.touchSlop
+                                                    panning = totalPan.getDistance() > slop || zoomMotion > slop
+                                                }
+                                                if (panning) {
+                                                    viewportText = formatGraphViewportRange(viewport.xMin, viewport.xMax) +
+                                                        formatGraphViewportRange(viewport.yMin, viewport.yMax)
                                                 }
                                             }
-                                            pressed.forEach { it.consume() }
-                                        } else {
-                                            // 双指变单指/抬起:显式结束平移,单指重新交还外层滚动。
-                                            if (baseViewport != null || panning) {
-                                                baseViewport = null
-                                                lastCentroid = Offset.Zero
-                                                totalDrag = Offset.Zero
-                                                panning = false
+                                            if (panning) {
+                                                event.changes.forEach { if (it.positionChanged()) it.consume() }
                                             }
-                                            if (pressed.isEmpty()) break
-                                        }
+                                        } while (event.changes.any { it.pressed })
+                                    } finally {
+                                        panning = false
                                     }
                                 }
                             }
@@ -614,7 +638,8 @@ fun FunctionGraphPanel(
                     )
                     .semantics {
                         stateDescription = "viewport:" + viewportText.joinToString(",") +
-                            "|panning:$panning|renders:$renderRevision|panRenders:$panRenderCount"
+                            "|panning:$panning|renders:$renderRevision|panRenders:$panRenderCount" +
+                            "|raster:${preview?.width ?: 0}x${preview?.height ?: 0}"
                     }
                     .testTag("function-graph-preview"),
                 contentAlignment = Alignment.Center,
@@ -624,7 +649,7 @@ fun FunctionGraphPanel(
                     Image(
                         bitmap = bitmap.asImageBitmap(),
                         contentDescription = "函数图像预览",
-                        contentScale = ContentScale.Fit,
+                        contentScale = ContentScale.FillBounds,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
@@ -632,7 +657,7 @@ fun FunctionGraphPanel(
                 }
                 if (panning) {
                     Text(
-                        "正在平移视图",
+                        "正在调整视图",
                         style = MilkText.caption,
                         color = cs.onSurface,
                         modifier = Modifier

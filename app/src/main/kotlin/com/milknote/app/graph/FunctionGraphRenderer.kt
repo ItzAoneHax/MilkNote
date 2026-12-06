@@ -56,15 +56,18 @@ object FunctionGraphRenderer {
         bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
     }.toByteArray()
 
+    internal fun plotBounds(width: Float, height: Float): RectF =
+        RectF(width * 0.075f, height * 0.07f, width * 0.96f, height * 0.9f)
+
     private fun drawFull(canvas: Canvas, width: Int, height: Int, spec: FunctionGraphSpec) {
         val vp = spec.viewport
         canvas.drawColor(PAPER)
 
-        val left = width * 0.075f
-        val right = width * 0.96f
-        val top = height * 0.07f
-        val bottom = height * 0.9f
-        val plot = RectF(left, top, right, bottom)
+        val plot = plotBounds(width.toFloat(), height.toFloat())
+        val left = plot.left
+        val right = plot.right
+        val top = plot.top
+        val bottom = plot.bottom
         val xSpan = (vp.xMax - vp.xMin).coerceAtLeast(1e-9)
         val ySpan = (vp.yMax - vp.yMin).coerceAtLeast(1e-9)
 
@@ -113,8 +116,7 @@ object FunctionGraphRenderer {
 
         // 刻度标签(每 2 格一个,避免拥挤)
         fun labelNumber(v: Double, step: Double): String =
-            if (step >= 1.0) String.format(Locale.US, "%.0f", v)
-            else String.format(Locale.US, "%.1f", v)
+            String.format(Locale.US, "%.${ceil(-log10(step)).toInt().coerceAtLeast(0)}f", v)
 
         val labelY = (axisY ?: bottom).coerceAtMost(bottom - 4f)
         x = ceil(vp.xMin / xStep) * xStep

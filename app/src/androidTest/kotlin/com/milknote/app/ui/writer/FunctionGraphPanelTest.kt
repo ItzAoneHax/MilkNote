@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -24,6 +25,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.click
 import com.milknote.agent.FunctionGraph
 import com.milknote.agent.FunctionGraphSpec
+import com.milknote.agent.GraphCrop
+import com.milknote.agent.GraphViewport
+import com.milknote.app.graph.FunctionGraphRenderer
 import com.milknote.app.ui.theme.MilkTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -67,25 +71,35 @@ class FunctionGraphPanelTest {
 
     @Test
     fun `添加曲线-颜色与框选仍可用`() {
+        var insertedCrop: GraphCrop? = null
         rule.setContent {
             MilkTheme {
-                FunctionGraphPanel(onDismiss = {}, onInsert = { _, _, _ -> })
+                FunctionGraphPanel(onDismiss = {}, onInsert = { _, crop, done ->
+                    insertedCrop = crop
+                    done(true)
+                })
             }
         }
         rule.onNodeWithTag("function-graph-add").performClick()
         rule.onNodeWithTag("function-graph-row-1").assertIsDisplayed()
         rule.onNodeWithTag("function-graph-color-3").performClick()
-        rule.onNodeWithTag("function-graph-crop").performClick()
+        rule.onNodeWithTag("function-graph-crop").performScrollTo().assertIsDisplayed()
+            .performTouchInput { click(center) }
+            .assertTextEquals("拖拽框选")
         val preview = rule.onNodeWithTag("function-graph-preview").performScrollTo()
         preview.assertIsDisplayed()
+        val before = viewportState().substringBefore('|')
         preview.performTouchInput {
             swipe(
-                start = Offset(width * 0.2f, height * 0.2f),
-                end = Offset(width * 0.7f, height * 0.7f),
+                start = center - Offset(width * 0.15f, height * 0.15f),
+                end = center + Offset(width * 0.15f, height * 0.15f),
                 durationMillis = 320,
             )
         }
+        assertEquals(before, viewportState().substringBefore('|'))
         rule.onNodeWithText("已选择区域", substring = true).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("function-graph-insert").performClick()
+        rule.runOnIdle { assertNotNull(insertedCrop) }
     }
 
     @Test
@@ -230,7 +244,7 @@ class FunctionGraphPanelTest {
     }
 
     @Test
-    fun `单指拖动预览时视口不变且交还面板滚动`() {
+    fun `默认函数可单指平移且面板不滚动`() {
         rule.setContent {
             MilkTheme {
                 FunctionGraphPanel(onDismiss = {}, onInsert = { _, _, _ -> })
@@ -238,7 +252,13 @@ class FunctionGraphPanelTest {
         }
         val preview = rule.onNodeWithTag("function-graph-preview").performScrollTo()
         preview.assertIsDisplayed()
+        rule.waitUntil(5_000) { renderCount(viewportState()) > 0 }
         val before = viewportState()
+        val size = preview.fetchSemanticsNode().size
+        val contentHeight = rule.onNodeWithTag("function-graph-content").fetchSemanticsNode().size.height
+        assertTrue("图外应保留可滚动的区域", size.height < contentHeight)
+        val expectedRaster = "${size.width}x${size.height}"
+        assertEquals("预览应按实际像素尺寸渲染", expectedRaster, rasterSize(before))
 
         preview.performTouchInput { click(center) }
         rule.waitForIdle()
@@ -246,26 +266,38 @@ class FunctionGraphPanelTest {
         assertFalse("轻点不应进入平移", viewportState().contains("panning:true"))
 
         val scrollBefore = scrollValue()
-        assertTrue("预览滚入可视区后应仍有可滚动余量: $scrollBefore", scrollBefore > 0f)
-        // 单指向下拖:内容向上滚,预览跟随面板移动,视口必须保持不变。
         preview.performTouchInput {
-            swipe(
-                start = center,
-                end = center + Offset(0f, 220f),
-                durationMillis = 320,
-            )
+            down(center)
+            advanceEventTime(16)
+            moveTo(0, center + Offset(20f, 30f))
+            advanceEventTime(16)
+            moveTo(0, center + Offset(40f, 60f))
         }
-        rule.waitForIdle()
-        assertEquals(
-            "单指拖动不得平移视口",
-            before.substringBefore("|panning"),
-            viewportState().substringBefore("|panning"),
-        )
-        assertFalse("单指拖动不应进入平移", viewportState().contains("panning:true"))
+        val during = viewportState()
         assertTrue(
-            "单指拖动应滚动外层内容: $scrollBefore -> ${scrollValue()}",
-            scrollValue() < scrollBefore,
+            "单指拖动应改变视口并保持平移状态: before=$before now=$during",
+            before.substringBefore('|') != during.substringBefore('|') && during.contains("panning:true"),
         )
+        assertEquals("图内拖动应保持面板位置", scrollBefore, scrollValue(), 0f)
+        rule.waitUntil(5_000) { panRenderCount(viewportState()) > panRenderCount(before) }
+        assertEquals("拖动期间应维持实际像素尺寸", expectedRaster, rasterSize(viewportState()))
+
+        val rendersDuringDrag = renderCount(viewportState())
+        preview.performTouchInput { up() }
+        rule.waitUntil(5_000) {
+            val released = viewportState()
+            !released.contains("panning:true") && renderCount(released) > rendersDuringDrag
+        }
+        assertEquals(during.substringBefore('|'), viewportState().substringBefore('|'))
+        assertEquals(expectedRaster, rasterSize(viewportState()))
+
+        val heading = rule.onNodeWithText("预览").performScrollTo().assertIsDisplayed()
+        val beforeOutsideDrag = scrollValue()
+        heading.performTouchInput {
+            swipe(start = center, end = center + Offset(0f, height * 3f), durationMillis = 320)
+        }
+        assertTrue("图外拖动应滚动面板", scrollValue() < beforeOutsideDrag)
+        assertEquals(during.substringBefore('|'), viewportState().substringBefore('|'))
     }
 
     @Test
@@ -286,12 +318,12 @@ class FunctionGraphPanelTest {
         preview.performTouchInput {
             down(0, center + Offset(-40f, 0f))
             down(1, center + Offset(40f, 0f))
-            advanceEventTime(16)
-            moveTo(0, center + Offset(-10f, 0f))
-            moveTo(1, center + Offset(70f, 0f))
-            advanceEventTime(16)
-            moveTo(0, center + Offset(40f, 0f))
-            moveTo(1, center + Offset(120f, 0f))
+            updatePointerTo(0, center + Offset(-10f, 0f))
+            updatePointerTo(1, center + Offset(70f, 0f))
+            move()
+            updatePointerTo(0, center + Offset(40f, 0f))
+            updatePointerTo(1, center + Offset(120f, 0f))
+            move()
         }
         try {
             rule.waitUntil(6_000) {
@@ -310,24 +342,75 @@ class FunctionGraphPanelTest {
             before.substringBefore("|panning"),
             during.substringBefore("|panning"),
         )
+        val (xMin, xMax, yMin, yMax) = viewportValues(during)
+        assertEquals(20.0, xMax - xMin, 0.001)
+        assertEquals(14.0, yMax - yMin, 0.001)
 
-        // 抬起一指立即结束平移,不把半途状态留给外层。
+        // 抬起一指时，剩余手指保持平移手势，视口不能跳动。
         preview.performTouchInput { up(0) }
+        val oneFingerLeft = viewportState()
+        assertTrue(oneFingerLeft.contains("panning:true"))
+        assertEquals(during.substringBefore('|'), oneFingerLeft.substringBefore('|'))
+
+        preview.performTouchInput { up(1) }
         rule.waitUntil(5_000) {
             runCatching { !viewportState().contains("panning:true") }.getOrDefault(false)
         }
-        val released = viewportState()
-        assertNotEquals(
-            "抬起一指后视口保持双指结果",
-            before.substringBefore("|panning"),
-            released.substringBefore("|panning"),
-        )
-        preview.performTouchInput { up(1) }
-        // 松手后输出完整分辨率,渲染计数继续增加。
-        val rendersOnRelease = renderCount(released)
-        rule.waitUntil(5_000) {
-            runCatching { renderCount(viewportState()) > rendersOnRelease }.getOrDefault(false)
+        assertEquals(during.substringBefore('|'), viewportState().substringBefore('|'))
+    }
+
+    @Test
+    fun `双指张开和捏合围绕触点中心缩放并持续重绘`() {
+        rule.setContent {
+            MilkTheme {
+                FunctionGraphPanel(onDismiss = {}, onInsert = { _, _, _ -> })
+            }
         }
+        val preview = rule.onNodeWithTag("function-graph-preview").performScrollTo().assertIsDisplayed()
+        rule.waitUntil(5_000) { renderCount(viewportState()) > 0 }
+        val before = viewportState()
+        val size = preview.fetchSemanticsNode().size
+        val focus = Offset(size.width * 0.65f, size.height * 0.40f)
+        val initialRadius = Offset(size.width * 0.08f, 0f)
+        val expandedRadius = initialRadius * 2f
+        val scrollBefore = scrollValue()
+        preview.performTouchInput {
+            down(0, focus - initialRadius)
+            down(1, focus + initialRadius)
+            updatePointerTo(0, focus - expandedRadius)
+            updatePointerTo(1, focus + expandedRadius)
+            move()
+        }
+        rule.waitUntil(5_000) { panRenderCount(viewportState()) > panRenderCount(before) }
+        val enlarged = viewportState()
+        assertEquals(rasterSize(before), rasterSize(enlarged))
+        assertEquals(scrollBefore, scrollValue(), 0f)
+
+        val plot = FunctionGraphRenderer.plotBounds(size.width.toFloat(), size.height.toFloat())
+        val anchorX = (focus.x - plot.left) / plot.width()
+        val anchorY = (plot.bottom - focus.y) / plot.height()
+        val (xMin, xMax, yMin, yMax) = viewportValues(enlarged)
+        val initial = GraphViewport()
+        assertEquals(10.0, xMax - xMin, 0.001)
+        assertEquals(7.0, yMax - yMin, 0.001)
+        assertEquals(initial.xMin + 20.0 * anchorX, xMin + (xMax - xMin) * anchorX, 0.001)
+        assertEquals(initial.yMin + 14.0 * anchorY, yMin + (yMax - yMin) * anchorY, 0.001)
+
+        preview.performTouchInput {
+            updatePointerTo(0, focus - initialRadius)
+            updatePointerTo(1, focus + initialRadius)
+            move()
+        }
+        rule.waitUntil(5_000) { panRenderCount(viewportState()) > panRenderCount(enlarged) }
+        val restored = viewportState()
+        viewportValues(before).zip(viewportValues(restored)).forEach { (expected, actual) ->
+            assertEquals(expected, actual, 0.001)
+        }
+        preview.performTouchInput {
+            up(0)
+            up(1)
+        }
+        assertEquals(restored.substringBefore('|'), viewportState().substringBefore('|'))
     }
 
     @Test
@@ -379,10 +462,7 @@ class FunctionGraphPanelTest {
 
         rule.onNodeWithTag("function-graph-color-3").performClick()
         assertEquals(FunctionGraph.colorAt(3), picked)
-        rule.onNodeWithTag("function-graph-color-3")
-            .fetchSemanticsNode()
-            .config[SemanticsProperties.ContentDescription]
-            .let { assertTrue("点击后应标为当前颜色: $it", it.any { d -> d.contains("当前颜色") }) }
+        rule.onNodeWithTag("function-graph-color-3").assertIsSelected()
     }
 
     private fun waitForEditorReady() {
@@ -402,6 +482,11 @@ class FunctionGraphPanelTest {
 
     private fun panRenderCount(state: String): Int =
         state.substringAfter("|panRenders:").substringBefore('|').toInt()
+
+    private fun rasterSize(state: String): String = state.substringAfter("|raster:")
+
+    private fun viewportValues(state: String): List<Double> =
+        state.substringAfter("viewport:").substringBefore('|').split(',').map(String::toDouble)
 
     private fun inputState(): String =
         rule.onNodeWithTag("function-graph-input")

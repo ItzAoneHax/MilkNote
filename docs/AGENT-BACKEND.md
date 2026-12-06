@@ -457,17 +457,12 @@ data class IntentSpec(
   1–6 条曲线与颜色、视口设置、实时预览;键盘 `/` 与分数按钮都生成真分数,符号按钮在当前光标处插入。
   - 该版本包含 MathQuill 对 Android 软键盘 keypress 缺失的 keyup 回落修复(issue #643 / PR #694),
     真实输入通道与 DOM 几何分别由 `FunctionGraphPanelTest`、`MathQuillEditorGeometryTest` 覆盖。
-- 预览手势为非框选态「单指滚动、双指平移」:单指不消费事件,面板内容照常上下滚动,视口不变;
-  两根手指同时按下并移动才平移,以双指 centroid 累计位移调用 `panGraphViewport`(向右拖 x 同时减小、
-  向下拖 y 同时增大、跨度不变),双指变单指/抬起立即结束平移并交还滚动,外层不会跳变。
-- 平移期间按最新视口持续重采样:panning 中 480×320、松手后 720×480,渲染在 `Dispatchers.Default` 执行;
-  表达式编辑保留 120ms 防抖。渲染请求走合并队列并串行执行,只接受比当前画面更新的结果,
-  拖动中连续出图、旧渲染不会回退画面。
+- 在预览图内拖动可平移视口，双指张开或捏合可围绕触点中心缩放，图外继续滚动面板。手指数变化时按持续按下的触点计算位移和缩放。
+- 预览按组件实际像素尺寸渲染，平移和缩放期间持续按最新视口重采样。渲染请求在 `Dispatchers.Default` 合并并串行执行，
+  表达式编辑保留 120ms 防抖。
   整图/选区插入始终使用当前最新视口。框选模式与平移互斥、保持单指拖框;`GraphCrop` 使用 0..1 归一化坐标,
   插入整图或选区时只导出 PNG 图像本身,选择框/遮罩不进入笔记。
-  - 预览节点语义:`viewport:<4 值>|panning:<bool>|renders:<次数>|panRenders:<平移中重采样次数>`
-    (仅用于设备测试,不进入笔记内容);面板滚动沿用 Compose `verticalScroll` 自带语义,
-    单指滚动测试读取 `ScrollAxisRange`,不额外暴露调试字符串。
+  - 设备测试读取预览节点的视口、平移状态、渲染计数和位图尺寸。面板滚动沿用 Compose `verticalScroll` 自带语义。
   - 曲线颜色固定 6 色、44dp 命中区,用 `FlowRow` 在窄屏换行,不裁切最后一颗。
 - MathQuill/jQuery 的 JS/CSS/字体及许可证全部 vendor 在 `app/src/main/assets/mathquill/`;WebView 只加载本地
   asset,禁网络与跨域,不使用 CDN。
