@@ -2,8 +2,10 @@ package com.milknote.app.agent
 
 import android.graphics.Bitmap
 import com.milknote.agent.AnnotationSink
+import com.milknote.agent.DiagramInsertRequest
 import com.milknote.agent.FunctionGraphSpec
 import com.milknote.agent.ImageBudget
+import com.milknote.agent.MiniSvgSanitizer
 import com.milknote.agent.NotebookWorkspacePort
 import com.milknote.agent.PageDimensions
 import com.milknote.agent.PageElementSummary
@@ -13,6 +15,8 @@ import com.milknote.agent.Rect4
 import com.milknote.agent.SnipResult
 import com.milknote.agent.SnipSource
 import com.milknote.app.di.ServiceLocator
+import com.milknote.app.diagram.DiagramAsset
+import com.milknote.app.diagram.MiniSvgRenderer
 import com.milknote.app.graph.FunctionGraphAsset
 import com.milknote.app.graph.FunctionGraphRenderer
 import com.milknote.ink.input.InkController
@@ -174,6 +178,66 @@ class AppNotebookWorkspacePort : NotebookWorkspacePort {
         val height = (width * imgH / imgW).coerceAtLeast(1f)
         val x = xPx.coerceIn(0f, (dims.widthPx - width).coerceAtLeast(0f))
         val y = yPx.coerceIn(0f, (dims.heightPx - height).coerceAtLeast(0f))
+        val image = ImageElement(
+            id = UUID.randomUUID().toString().substring(0, 12),
+            src = rel,
+            x = x,
+            y = y,
+            width = width,
+            height = height,
+            createdAt = System.currentTimeMillis(),
+        )
+        val inserted = editOffscreen(page) {
+            it.addImageElement(image)
+            true
+        } ?: false
+        return if (inserted) image.id else null
+    }
+
+    override suspend fun insertDiagram(page: PageRef, request: DiagramInsertRequest): String? {
+        handler?.let { return it.insertDiagram(page, request) }
+        val repo = repository ?: return null
+        val style = if (request.style.equals("ink", ignoreCase = true)) "ink" else "print"
+        val validation = withContext(Dispatchers.Default) {
+            MiniSvgSanitizer.sanitize(request.svg)
+        }
+        val document = validation.document ?: return null
+        val normalized = validation.normalizedSvg ?: return null
+        val pages = withContext(Dispatchers.IO) { repo.listPages(page.notebookId) }
+        if (pages.none { it.pageId == page.pageId }) return null
+        val dims = pageDimensions(page) ?: return null
+        val rendered = withContext(Dispatchers.Default) {
+            runCatching {
+                MiniSvgRenderer.render(document, style, MiniSvgRenderer.DEFAULT_LONG_EDGE_PX)
+            }.getOrNull()
+        } ?: return null
+        val rel = withContext(Dispatchers.IO) {
+            runCatching {
+                DiagramAsset.save(
+                    imagesDir = File(repo.notebookDir(page.notebookId), "images"),
+                    png = rendered.png,
+                    svg = normalized,
+                    title = request.title,
+                    style = style,
+                    widthPx = rendered.widthPx,
+                    heightPx = rendered.heightPx,
+                )
+            }.getOrNull()
+        } ?: return null
+
+        var width = request.widthPx
+            ?.takeIf { it.isFinite() && it > 0f }
+            ?.coerceIn(minOf(40f, dims.widthPx), dims.widthPx) ?: (dims.widthPx * 0.55f)
+        var height = width * rendered.heightPx / rendered.widthPx
+        val maxHeight = dims.heightPx * 0.86f
+        if (height > maxHeight) {
+            width *= maxHeight / height
+            height = maxHeight
+        }
+        val x = (request.xPx?.takeIf { it.isFinite() } ?: (dims.widthPx * 0.08f))
+            .coerceIn(0f, (dims.widthPx - width).coerceAtLeast(0f))
+        val y = (request.yPx?.takeIf { it.isFinite() } ?: (dims.heightPx * 0.12f))
+            .coerceIn(0f, (dims.heightPx - height).coerceAtLeast(0f))
         val image = ImageElement(
             id = UUID.randomUUID().toString().substring(0, 12),
             src = rel,

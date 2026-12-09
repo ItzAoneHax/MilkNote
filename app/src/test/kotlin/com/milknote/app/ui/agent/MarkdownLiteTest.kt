@@ -9,6 +9,144 @@ import org.junit.Test
 class MarkdownLiteTest {
 
     @Test
+    fun `示意图围栏解析属性且未闭合降级为代码块`() {
+        val block = MarkdownLite.parse(
+            """
+            ```milkdiagram title="斜面上的物块" style="ink" caption="图 1"
+            <svg viewBox="0 0 640 420" xmlns="http://www.w3.org/2000/svg">
+              <text x="1" y="1">N</text>
+            </svg>
+            ```
+            """.trimIndent(),
+        ).single() as MarkdownLite.Block.Diagram
+
+        assertEquals("斜面上的物块", block.title)
+        assertEquals("ink", block.style)
+        assertEquals("图 1", block.caption)
+        assertTrue(block.svg.contains("<svg"))
+        assertEquals("斜面上的物块", block.plainText())
+        assertTrue("纯文本兜底不得泄漏 SVG 源码", !block.plainText().contains("<svg"))
+
+        val open = MarkdownLite.parse(
+            """
+            ```milkdiagram title="半截"
+            <svg viewBox="0 0 10 10">
+            """.trimIndent(),
+        ).single()
+        val pending = open as MarkdownLite.Block.PendingVisual
+        assertEquals(MarkdownLite.VisualKind.DIAGRAM, pending.kind)
+        assertEquals("半截", pending.title)
+        assertTrue("骨架不得泄漏 SVG 源码", !open.plainText().contains("<svg"))
+    }
+
+    @Test
+    fun `测验分步图表围栏解析与未闭合骨架`() {
+        val blocks = MarkdownLite.parse(
+            """
+            ```milkquiz title="自测" total="20"
+            ### 1. [单选][4分] 题干
+            A. 甲
+            ::: answer
+            A
+            :::
+            ```
+            ```milksteps title="对应"
+            ::: step 第 1 组
+            <svg viewBox="0 0 10 10"><text x="1" y="5">A</text></svg>
+            :::
+            ```
+            ```milkchart type="line" title="成绩" yMin="0" yMax="100"
+            集合 | 80
+            ```
+            """.trimIndent(),
+        )
+
+        val quiz = blocks[0] as MarkdownLite.Block.Quiz
+        assertEquals("自测", quiz.title)
+        assertEquals(20, quiz.total)
+        assertTrue(quiz.source.contains("[单选]"))
+
+        val steps = blocks[1] as MarkdownLite.Block.Steps
+        assertEquals("对应", steps.title)
+        assertTrue(steps.source.contains("::: step"))
+
+        val chart = blocks[2] as MarkdownLite.Block.Chart
+        assertEquals("成绩", chart.title)
+        assertEquals("line", chart.type)
+        assertEquals("0", chart.yMin)
+        assertEquals("100", chart.yMax)
+        assertTrue(chart.source.contains("集合 | 80"))
+
+        val open = MarkdownLite.parse(
+            """
+            ```milkquiz title="半截"
+            ### 1. [单选] 不能提前显示答案
+            ::: answer
+            A
+            """.trimIndent(),
+        ).single() as MarkdownLite.Block.PendingVisual
+        assertEquals(MarkdownLite.VisualKind.QUIZ, open.kind)
+        assertTrue(!open.plainText().contains("答案"))
+
+        val openSteps = MarkdownLite.parse("```milksteps title=\"半截\"\n::: step 第 1 组\n<svg")
+            .single() as MarkdownLite.Block.PendingVisual
+        assertEquals(MarkdownLite.VisualKind.STEPS, openSteps.kind)
+
+        val openChart = MarkdownLite.parse("```milkchart title=\"半截\"\n甲 | 1")
+            .single() as MarkdownLite.Block.PendingVisual
+        assertEquals(MarkdownLite.VisualKind.CHART, openChart.kind)
+    }
+
+    @Test
+    fun `测验解析内的代码围栏不提前结束外层`() {
+        val blocks = MarkdownLite.parse(
+            """
+            ```milkquiz title="编程题"
+            ### 1. [单选][2分] 题干
+            A. 甲
+            B. 乙
+            ::: answer
+            A
+            :::
+            ::: analysis
+            ```kotlin
+            val x = 1
+            ```
+            :::
+            ### 2. [判断][2分] 第二题
+            ::: answer
+            正确
+            :::
+            ```
+            """.trimIndent(),
+        )
+        val quiz = blocks.single() as MarkdownLite.Block.Quiz
+        assertTrue(quiz.source.contains("val x = 1"))
+        assertTrue(quiz.source.contains("### 2."))
+    }
+
+    @Test
+    fun `一条消息可含多个示意图块`() {
+        val blocks = MarkdownLite.parse(
+            """
+            前文
+            ```milkdiagram
+            <svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg"/>
+            ```
+            中间
+            ~~~milkdiagram title="第二张"
+            <svg viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg"/>
+            ~~~
+            """.trimIndent(),
+        )
+
+        assertEquals(4, blocks.size)
+        assertTrue(blocks[1] is MarkdownLite.Block.Diagram)
+        assertTrue(blocks[3] is MarkdownLite.Block.Diagram)
+        assertEquals("第二张", (blocks[3] as MarkdownLite.Block.Diagram).title)
+    }
+
+    @Test
     fun `标题列表标签`() {
         val blocks = MarkdownLite.parse(
             """

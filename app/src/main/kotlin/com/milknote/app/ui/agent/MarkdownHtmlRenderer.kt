@@ -179,6 +179,31 @@ internal object MarkdownHtmlRenderer {
                 sb.append("</blockquote>")
             }
             Block.HorizontalRule -> sb.append("<hr>")
+            is Block.Diagram -> {
+                sb.append("<p class=\"diagram-note\">［示意图］")
+                    .append(escapeHtml(block.title?.takeIf { it.isNotBlank() } ?: ""))
+                    .append("</p>")
+            }
+            is Block.Quiz -> {
+                sb.append("<p class=\"diagram-note\">［测验］")
+                    .append(escapeHtml(block.title?.takeIf { it.isNotBlank() } ?: ""))
+                    .append("</p>")
+            }
+            is Block.Steps -> {
+                sb.append("<p class=\"diagram-note\">［分步图］")
+                    .append(escapeHtml(block.title?.takeIf { it.isNotBlank() } ?: ""))
+                    .append("</p>")
+            }
+            is Block.Chart -> {
+                sb.append("<p class=\"diagram-note\">［图表］")
+                    .append(escapeHtml(block.title?.takeIf { it.isNotBlank() } ?: ""))
+                    .append("</p>")
+            }
+            is Block.PendingVisual -> {
+                sb.append("<p class=\"diagram-note\">")
+                    .append(escapeHtml(block.plainText()))
+                    .append("…</p>")
+            }
             is Block.TaskItem, is Block.ListItem -> {
                 // 已在 renderBlocks 的列表聚合里处理;单独出现时退化成单行
                 val spans = if (block is Block.TaskItem) block.spans else (block as Block.ListItem).spans

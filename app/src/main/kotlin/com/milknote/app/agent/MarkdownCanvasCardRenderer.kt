@@ -491,6 +491,42 @@ private class CardLayoutBuilder(
                 4f,
             )
             is MarkdownLite.Block.TagLine -> addSpaced(tagLinePainter(block, width), PARAGRAPH_GAP)
+            is MarkdownLite.Block.Diagram -> {
+                // 卡片文本不承载 SVG 源码;示意图只在 AI 面板的 DiagramCard 里渲染
+                val label = block.title?.takeIf { it.isNotBlank() }?.let { "［示意图］$it" } ?: "［示意图］"
+                addSpaced(
+                    textPainter(SpannableStringBuilder(label), width, basePx, bodyColor()),
+                    PARAGRAPH_GAP,
+                )
+            }
+            is MarkdownLite.Block.Quiz -> addSpaced(
+                textPainter(
+                    SpannableStringBuilder("［测验］" + (block.title?.takeIf { it.isNotBlank() } ?: "")),
+                    width, basePx, bodyColor(),
+                ),
+                PARAGRAPH_GAP,
+            )
+            is MarkdownLite.Block.Steps -> addSpaced(
+                textPainter(
+                    SpannableStringBuilder("［分步图］" + (block.title?.takeIf { it.isNotBlank() } ?: "")),
+                    width, basePx, bodyColor(),
+                ),
+                PARAGRAPH_GAP,
+            )
+            is MarkdownLite.Block.Chart -> addSpaced(
+                textPainter(
+                    SpannableStringBuilder("［图表］" + (block.title?.takeIf { it.isNotBlank() } ?: "")),
+                    width, basePx, bodyColor(),
+                ),
+                PARAGRAPH_GAP,
+            )
+            is MarkdownLite.Block.PendingVisual -> addSpaced(
+                textPainter(
+                    SpannableStringBuilder(block.plainText()),
+                    width, basePx, bodyColor(),
+                ),
+                PARAGRAPH_GAP,
+            )
             is MarkdownLite.Block.GeneratedDocument -> {
                 if (depth >= MAX_NESTING) return
                 addSpaced(documentHeaderPainter(block, width), BLOCK_GAP)

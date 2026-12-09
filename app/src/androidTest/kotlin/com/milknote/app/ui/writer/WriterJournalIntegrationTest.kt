@@ -14,11 +14,13 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.milknote.agent.DiagramInsertRequest
 import com.milknote.agent.PageRef
 import com.milknote.agent.Rect4
 import com.milknote.app.agent.AgentBridge
 import com.milknote.app.agent.AppNotebookWorkspacePort
 import com.milknote.app.di.ServiceLocator
+import com.milknote.app.diagram.DiagramAsset
 import com.milknote.ink.input.InkController
 import com.milknote.ink.model.ElementRef
 import com.milknote.ink.model.ImageElement
@@ -99,6 +101,68 @@ class WriterJournalIntegrationTest {
 
         journalController(reopen(), nb.id, page).redo()
         assertEquals(1, awaitDrawing(nb.id, page) { it.strokes.size == 1 }.strokes.size)
+    }
+
+    @Test
+    fun diagramInsert_writesPngAndSidecarToPage() {
+        val nb = createAppNotebook("示意图落纸")
+        val page = ServiceLocator.repository.listPages(nb).first().pageId
+        val svg = """
+            <svg viewBox="0 0 640 420" xmlns="http://www.w3.org/2000/svg">
+              <polygon points="90,340 590,340 430,150 230,150" fill="#F3F0E8" stroke="#1F2328" stroke-width="2.5"/>
+              <line x1="330" y1="255" x2="330" y2="90" stroke="#2563EB" stroke-width="3" marker-end="url(#arrow)"/>
+              <text x="345" y="95" font-size="22">N</text>
+            </svg>
+        """.trimIndent()
+
+        val imageId = runBlocking {
+            AppNotebookWorkspacePort().insertDiagram(
+                PageRef(nb, page),
+                DiagramInsertRequest(svg = svg, title = "斜面上的物块", style = "print"),
+            )
+        }
+        assertNotNull("示意图应插入成功", imageId)
+        val id = checkNotNull(imageId)
+
+        val state = awaitDrawing(nb, page, ServiceLocator.repository) { drawing ->
+            drawing.images.any { it.id == id }
+        }
+        val image = state.images.first { it.id == id }
+        val notebookDir = ServiceLocator.repository.notebookDir(nb)
+        val png = File(notebookDir, image.src)
+        assertTrue("透明 PNG 应落盘", png.isFile && png.length() > 0)
+        val sidecar = DiagramAsset.sidecarFor(notebookDir, image.src)
+        assertNotNull("sidecar 应可查找", sidecar)
+        assertTrue("sidecar 应落盘", sidecar!!.isFile)
+        val restored = DiagramAsset.readSidecar(notebookDir, image.src)
+        assertEquals("斜面上的物块", restored?.title)
+        assertTrue("图片尺寸应大于零", image.width > 0f && image.height > 0f)
+    }
+
+    @Test
+    fun diagramInsert_intoCurrentPage_isUndoable() {
+        val nb = createAppNotebook("示意图撤销")
+        val page = ServiceLocator.repository.listPages(nb).first().pageId
+        val vm = newWriterViewModel()
+        onMain { vm.open(nb) }
+        awaitCondition("书写页未打开") {
+            vm.state.value.notebook?.id == nb && vm.state.value.currentPageId == page
+        }
+
+        val imageId = runBlocking {
+            AppNotebookWorkspacePort().insertDiagram(
+                PageRef(nb, page),
+                DiagramInsertRequest(
+                    svg = """<svg viewBox="0 0 640 420" xmlns="http://www.w3.org/2000/svg"><circle cx="320" cy="210" r="80" fill="none" stroke="#1F2328" stroke-width="3"/></svg>""",
+                ),
+            )
+        }
+        assertNotNull("示意图应插入当前页", imageId)
+        val id = checkNotNull(imageId)
+        awaitCondition("图片未进入当前页内存") { vm.controller.page.images.any { it.id == id } }
+
+        onMain { vm.controller.undo() }
+        awaitCondition("撤销后图片应消失") { vm.controller.page.images.none { it.id == id } }
     }
 
     // ---------------------------------------------------------------- 工作区端口(同帧内存优先)

@@ -73,5 +73,291 @@ object BuiltinSkills {
         builtin = true,
     )
 
-    val all: List<AgentSkill> = listOf(mathSolutionSteps, cornellNotes, formulaSheet)
+    val diagramAuthoring = AgentSkill(
+        id = "diagram_authoring",
+        name = "示意图绘制规范",
+        summary = "受控 SVG 示意图的坐标系、白名单、箭头与五类示例;先预览,明确要求才落纸",
+        content = """
+            # 示意图绘制规范
+
+            示意图用围栏块输出,由 App 本地校验并渲染;先给用户看预览,不要直接改纸。
+
+            ```milkdiagram title="斜面上的物块" style="print"
+            <svg viewBox="0 0 640 420" xmlns="http://www.w3.org/2000/svg">
+              <polygon points="90,340 590,340 430,150 230,150" fill="#F3F0E8" stroke="#1F2328" stroke-width="2.5"/>
+              <line x1="330" y1="255" x2="330" y2="90" stroke="#2563EB" stroke-width="3" marker-end="url(#arrow)"/>
+              <text x="345" y="95" font-size="22">N</text>
+            </svg>
+            ```
+
+            ## 1. 坐标系与 viewBox
+
+            - 根元素必须是唯一的 `<svg>`,必须写 `viewBox="minX minY 宽 高"`;宽高必须大于 0。
+            - 推荐 `0 0 640 420` 或 `0 0 640 400`;原点在左上角,x 向右,y 向下。
+            - 所有坐标都用 viewBox 单位,不要混用像素、百分比、`em`。
+            - 画面四周至少留 24 单位空白,避免文字贴边或箭头被裁掉。
+
+            ## 2. 允许的元素与属性
+
+            元素:`svg`、`g`、`path`、`line`、`polyline`、`polygon`、`rect`、`circle`、`ellipse`、`text`、`title`、`desc`。
+
+            属性:`viewBox`、`x/y/x1/y1/x2/y2`、`points`、`cx/cy/r/rx/ry`、`d`、`width/height`、`fill`、`fill-opacity`、`fill-rule`、`stroke`、`stroke-width`、`stroke-opacity`、`stroke-dasharray`、`stroke-linecap`、`stroke-linejoin`、`opacity`、`transform`、`font-size`、`font-family`、`font-weight`、`font-style`、`text-anchor`、`dominant-baseline`、`marker-start`、`marker-end`、`id`、`class`。
+
+            禁止:`script`、`foreignObject`、`image`、`a`、`use`、`style`、`defs`、`marker`、`filter`、`mask`、`clipPath`、`pattern`、渐变、外部 `href`、CSS `url()`。
+
+            颜色只写 `#RGB`、`#RRGGBB`、`none`、`currentColor`;不要写 `rgb()`、`hsl()`、颜色名。
+
+            ## 3. 箭头、文字与样式
+
+            - 箭头只用内置 id:`marker-end="url(#arrow)"`、`marker-start="url(#arrow-start)"`、`marker-end="url(#arrow-open)"`;不要自定义 marker/defs。
+            - 文字只能放在 `<text>` 内,不支持 `tspan`;一条文字不超过 256 字。
+            - 常用:`font-size="22"`、`text-anchor="middle"`、`dominant-baseline="middle"`;中文不要旋转。
+            - 数学符号用 Unicode:`θ α β ⊥ ∥ ∠ Δ → × · ≈ ≤ ≥`。
+            - 线宽:印刷线稿 `stroke-width="2.5"`,墨线 `stroke-width="2.8"`。
+            - 颜色 token:墨色 `#1F2328`、弱化 `#5A5F68`、强调 `#2563EB`、警示 `#D2483C`、浅填充 `#F3F0E8`。
+            - 线不要穿过文字;文字与线段至少留 8 单位间距。
+
+            ## 4. 五类示例
+
+            ### 4.1 几何
+
+            ```milkdiagram title="直角三角形" style="print"
+            <svg viewBox="0 0 640 400" xmlns="http://www.w3.org/2000/svg">
+              <polygon points="80,320 560,320 560,120" fill="none" stroke="#1F2328" stroke-width="2.5"/>
+              <path d="M 560 280 L 520 280 L 520 320" fill="none" stroke="#1F2328" stroke-width="2"/>
+              <text x="300" y="355" font-size="22" text-anchor="middle">a</text>
+              <text x="585" y="230" font-size="22">b</text>
+              <text x="300" y="205" font-size="22" text-anchor="middle">c</text>
+            </svg>
+            ```
+
+            ### 4.2 受力分析
+
+            ```milkdiagram title="斜面上的物块" style="print"
+            <svg viewBox="0 0 640 420" xmlns="http://www.w3.org/2000/svg">
+              <polygon points="90,340 590,340 430,150 230,150" fill="#F3F0E8" stroke="#1F2328" stroke-width="2.5"/>
+              <line x1="330" y1="255" x2="330" y2="90" stroke="#2563EB" stroke-width="3" marker-end="url(#arrow)"/>
+              <line x1="330" y1="255" x2="330" y2="390" stroke="#D2483C" stroke-width="3" marker-end="url(#arrow)"/>
+              <line x1="330" y1="255" x2="470" y2="185" stroke="#5A5F68" stroke-width="3" marker-end="url(#arrow)"/>
+              <text x="345" y="100" font-size="22">N</text>
+              <text x="345" y="385" font-size="22">G</text>
+              <text x="475" y="185" font-size="22">f</text>
+              <text x="360" y="300" font-size="20" fill="#5A5F68">θ</text>
+            </svg>
+            ```
+
+            ### 4.3 电路
+
+            ```milkdiagram title="串联电路" style="print"
+            <svg viewBox="0 0 640 400" xmlns="http://www.w3.org/2000/svg">
+              <line x1="140" y1="110" x2="500" y2="110" stroke="#1F2328" stroke-width="2.5"/>
+              <line x1="140" y1="290" x2="500" y2="290" stroke="#1F2328" stroke-width="2.5"/>
+              <line x1="140" y1="110" x2="140" y2="180" stroke="#1F2328" stroke-width="2.5"/>
+              <line x1="140" y1="220" x2="140" y2="290" stroke="#1F2328" stroke-width="2.5"/>
+              <line x1="120" y1="180" x2="160" y2="180" stroke="#1F2328" stroke-width="3"/>
+              <line x1="130" y1="220" x2="150" y2="220" stroke="#1F2328" stroke-width="3"/>
+              <rect x="270" y="85" width="100" height="50" fill="none" stroke="#1F2328" stroke-width="2.5"/>
+              <text x="320" y="72" font-size="20" text-anchor="middle">R</text>
+              <text x="125" y="165" font-size="20" text-anchor="middle">+</text>
+              <text x="125" y="245" font-size="20" text-anchor="middle">−</text>
+              <circle cx="500" cy="200" r="8" fill="#2563EB"/>
+              <text x="520" y="205" font-size="20">I</text>
+            </svg>
+            ```
+
+            ### 4.4 流程图
+
+            ```milkdiagram title="判断流程" style="print"
+            <svg viewBox="0 0 640 420" xmlns="http://www.w3.org/2000/svg">
+              <rect x="80" y="50" width="180" height="70" rx="10" fill="#F3F0E8" stroke="#1F2328" stroke-width="2"/>
+              <text x="170" y="93" font-size="20" text-anchor="middle">开始</text>
+              <line x1="170" y1="120" x2="170" y2="175" stroke="#1F2328" stroke-width="2" marker-end="url(#arrow)"/>
+              <rect x="80" y="180" width="180" height="70" rx="10" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+              <text x="170" y="223" font-size="20" text-anchor="middle">条件成立?</text>
+              <line x1="260" y1="215" x2="370" y2="215" stroke="#1F2328" stroke-width="2" marker-end="url(#arrow)"/>
+              <text x="315" y="203" font-size="18" text-anchor="middle">是</text>
+              <line x1="170" y1="250" x2="170" y2="310" stroke="#1F2328" stroke-width="2" marker-end="url(#arrow)"/>
+              <text x="185" y="285" font-size="18">否</text>
+              <rect x="80" y="315" width="180" height="60" rx="10" fill="#F3F0E8" stroke="#1F2328" stroke-width="2"/>
+              <text x="170" y="352" font-size="20" text-anchor="middle">结束</text>
+              <rect x="370" y="180" width="180" height="70" rx="10" fill="#F3F0E8" stroke="#1F2328" stroke-width="2"/>
+              <text x="460" y="223" font-size="20" text-anchor="middle">执行</text>
+            </svg>
+            ```
+
+            ### 4.5 统计图
+
+            ```milkdiagram title="月度销量" style="print"
+            <svg viewBox="0 0 640 400" xmlns="http://www.w3.org/2000/svg">
+              <line x1="100" y1="330" x2="590" y2="330" stroke="#5A5F68" stroke-width="2"/>
+              <line x1="100" y1="330" x2="100" y2="60" stroke="#5A5F68" stroke-width="2"/>
+              <rect x="150" y="230" width="60" height="100" fill="#2563EB" fill-opacity="0.8"/>
+              <rect x="260" y="170" width="60" height="160" fill="#2563EB" fill-opacity="0.8"/>
+              <rect x="370" y="120" width="60" height="210" fill="#2563EB" fill-opacity="0.8"/>
+              <rect x="480" y="200" width="60" height="130" fill="#2563EB" fill-opacity="0.8"/>
+              <text x="180" y="360" font-size="18" text-anchor="middle">一月</text>
+              <text x="290" y="360" font-size="18" text-anchor="middle">二月</text>
+              <text x="400" y="360" font-size="18" text-anchor="middle">三月</text>
+              <text x="510" y="360" font-size="18" text-anchor="middle">四月</text>
+              <text x="80" y="60" font-size="18" text-anchor="end">件</text>
+            </svg>
+            ```
+
+            ## 5. 落纸规则
+
+            - 默认只输出围栏块供预览;用户明确说“画到这一页/插到纸上”时才建议插入。
+            - 插入由用户点卡片上的「插入当前页」完成;不要声称已经改纸。
+            - 一张图只表达一个主题;元素过多时先简化,不要超过 1500 个元素或 12 层嵌套。
+
+            ## 6. 自检清单
+
+            - [ ] 有 viewBox,内容不越界,四周留白足够。
+            - [ ] 只用了白名单元素/属性;没有 script/foreignObject/style/defs/外部图片。
+            - [ ] 箭头方向与线段方向一致;只用了内置箭头 id。
+            - [ ] 文字不重叠、不穿过线、中文没有旋转。
+            - [ ] 力的方向、坐标轴方向、电路正负号与题目一致。
+            - [ ] 颜色只用 token 或 #RGB/#RRGGBB;线宽在 2–3 之间。
+        """.trimIndent(),
+        enabled = true,
+        builtin = true,
+    )
+
+    val quizAuthoring = AgentSkill(
+        id = "quiz_authoring",
+        name = "测验命题规范",
+        summary = "milkquiz 的题型、分值、答案、解析、知识点与自检清单",
+        content = """
+            # 测验命题规范
+
+            需要用户自测/练习时,输出 ```milkquiz 围栏块;App 会渲染成可作答、可判分的测验卡,
+            不要在正文里重复题目,也不要输出 HTML/JS/网页。
+
+            ## 1. 基本结构
+
+            ```milkquiz title="1.2 综合自测" total="20"
+            ### 1. [单选][4分] 题干
+            A. 选项一
+            B. 选项二
+            C. 选项三
+            D. 选项四
+            ::: answer
+            D
+            :::
+            ::: analysis
+            解析文字。
+            :::
+            ::: knowledge 知识点甲, 知识点乙
+            :::
+
+            ### 2. [多选][4分] 题干
+            A. 选项一
+            B. 选项二
+            C. 选项三
+            D. 选项四
+            ::: answer
+            A,B,D
+            :::
+
+            ### 3. [判断][2分] 题干
+            ::: answer
+            正确
+            :::
+
+            ### 4. [填空][4分] 题干 ____。
+            ::: answer
+            可接受答案一|可接受答案二
+            :::
+            ```
+
+            ## 2. 规则
+
+            - 题型只能是 [单选] [多选] [判断] [填空];分值写 [N分]。
+            - answer 必填;analysis 与 knowledge 可选。判断题答案写「正确」或「错误」,不需要 A/B 选项。
+            - 多选答案用逗号分隔,判题要求完全一致,不许多选或少选。
+            - 填空答案会做空白归一与大小写忽略;多个可接受答案用 | 分隔。
+            - total 可选;有 total 时,各题分值之和必须等于 total,否则卡片会提示 warning。
+            - 题干可以用行内公式 $...$,但不要在外层再套 Markdown 标题层级;题号必须连续。
+            - 只根据用户提供的内容命题,不编造未给章节;难度按用户要求递进。
+
+            ## 3. 自检清单
+
+            - [ ] 每题都有题型与分值,题号连续。
+            - [ ] 选择题至少 2 个选项,答案字母与选项一一对应。
+            - [ ] 多选答案完整,没有多写/漏写。
+            - [ ] 判断/填空答案格式正确;填空已列出所有可接受写法。
+            - [ ] 分值与 total 自洽;每题有解析或明确说明不需要。
+            - [ ] 没有 HTML/JS/脚本,没有把答案写进页面。
+        """.trimIndent(),
+        enabled = true,
+        builtin = true,
+    )
+
+    val interactiveVisuals = AgentSkill(
+        id = "interactive_visuals",
+        name = "分步演示与数据图表",
+        summary = "milksteps / milkchart 的 DSL、示例、边界与自检",
+        content = """
+            # 分步演示与数据图表
+
+            这两种内容都由 App 本地校验并渲染为卡片;先给预览,用户明确要求才插入当前页。
+            不要输出 HTML/JS/脚本,也不要自己写任意 SVG 图表。
+
+            ## 1. milksteps 分步演示
+
+            每个 ::: step 标题 内必须恰好一个受控 SVG;一帧只表达一个步骤。
+
+            ```milksteps title="自然数与正偶数的一一对应"
+            ::: step 第 1 组
+            <svg viewBox="0 0 640 220" xmlns="http://www.w3.org/2000/svg">
+              <text x="40" y="40" font-size="20">自然数 1 2 3 4</text>
+              <text x="40" y="120" font-size="20">正偶数 2 4 6 8</text>
+            </svg>
+            :::
+
+            ::: step 第 2 组
+            <svg viewBox="0 0 640 220" xmlns="http://www.w3.org/2000/svg">
+              <text x="40" y="40" font-size="20">n → 2n</text>
+            </svg>
+            :::
+            ```
+
+            SVG 规范见 diagram_authoring:必须带 viewBox;只用白名单元素/属性;
+            箭头只用 url(#arrow);文字用简体中文与 Unicode 数学符号。
+            帧失败只影响该帧,但不要故意输出坏帧;每帧都要能独立看懂。
+
+            ## 2. milkchart 数据图表
+
+            ```milkchart type="bar" title="历次成绩" yMin="0" yMax="100"
+            集合基础 | 80
+            专项强化 | 80
+            运算卷一 | 80
+            运算卷二 | 100
+            ```
+
+            - type 只支持 bar / line。
+            - 每行「标签 | 数值」;标签可含中文与空格,最后一段必须是数值。
+            - yMin/yMax 可选;省略时由数据自动留白。yMin 必须小于 yMax。
+            - 不要自己计算坐标或输出 SVG;App 会生成坐标轴、刻度、网格与图例。
+            - 数据必须来自用户提供的内容或明确计算;不要编造样本。
+
+            ## 3. 自检清单
+
+            - [ ] milksteps 每帧只有一个 <svg>,viewBox 合法,文字不越界。
+            - [ ] 帧标题能说明本步在做什么;帧数不超过实际需要。
+            - [ ] milkchart 类型正确,每行都有标签与数值,没有空数据。
+            - [ ] 轴范围合理,标签没有长到无法阅读。
+            - [ ] 没有 HTML/JS/脚本;没有把 SVG 原文贴到页面。
+        """.trimIndent(),
+        enabled = true,
+        builtin = true,
+    )
+
+    val all: List<AgentSkill> = listOf(
+        mathSolutionSteps,
+        cornellNotes,
+        formulaSheet,
+        diagramAuthoring,
+        quizAuthoring,
+        interactiveVisuals,
+    )
 }

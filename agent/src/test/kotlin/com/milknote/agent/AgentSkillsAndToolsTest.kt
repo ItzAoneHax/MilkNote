@@ -187,7 +187,7 @@ class AgentStoreSkillsToolsTest {
         assertEquals(BuiltinSkills.mathSolutionSteps.content, math.content)
         assertTrue(math.enabled)
         assertTrue(math.builtin)
-        assertEquals(3, reopened.count { it.builtin })
+        assertEquals(BuiltinSkills.all.size, reopened.count { it.builtin })
         val stored = json.decodeFromString<AgentStore.SkillBook>(
             File(files, "agent/skills.json").readText(),
         ).skills
@@ -234,7 +234,7 @@ class AgentStoreSkillsToolsTest {
         val configs = reopened.loadToolConfigs()
 
         assertTrue(skills.any { it.id == "my_skill" && !it.builtin })
-        assertEquals(4, skills.size)
+        assertEquals(BuiltinSkills.all.size + 1, skills.size)
         assertFalse("内置工具覆盖不落盘", configs.containsKey("calculate"))
         assertFalse(configs["my_tool"]!!.enabled)
         assertEquals("我的工具", configs["my_tool"]!!.displayName)
@@ -1202,7 +1202,7 @@ class AgentControllerToolLoopTest {
         }
         val controller = rig.controller
 
-        assertEquals(3, controller.state.value.skills.size)
+        assertEquals(BuiltinSkills.all.size, controller.state.value.skills.size)
         assertEquals(11, controller.state.value.toolSpecs.size)
 
         // 内置:关闭/改名/改正文/删除一律无效

@@ -55,7 +55,7 @@ class BuiltinCapabilityReadOnlyTest {
         assertEquals(BuiltinSkills.cornellNotes.content, cornell.content)
         assertTrue("内置技能不可关闭", cornell.enabled)
         assertTrue(cornell.builtin)
-        assertEquals(3, skills.count { it.builtin })
+        assertEquals(BuiltinSkills.all.size, skills.count { it.builtin })
         val mine = skills.first { it.id == "my_skill" }
         assertFalse("自定义技能不得伪装成内置", mine.builtin)
         assertEquals("正文", mine.content)

@@ -963,6 +963,12 @@ object MilkIcons {
         }
     }
 
+    val Pause: ImageVector by lazy {
+        icon("Pause") {
+            svgStroke("M8 5v14M16 5v14")
+        }
+    }
+
     val Mic: ImageVector by lazy {
         icon("Mic") {
             svgStroke("M12 19v3m7-12v2a7 7 0 0 1-14 0v-2")

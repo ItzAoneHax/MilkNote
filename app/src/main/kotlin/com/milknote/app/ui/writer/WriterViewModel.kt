@@ -8,9 +8,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.milknote.agent.DiagramInsertRequest
 import com.milknote.agent.FunctionGraphSpec
 import com.milknote.agent.GraphCrop
 import com.milknote.agent.Intents
+import com.milknote.agent.MiniSvgSanitizer
 import com.milknote.agent.NotebookWorkspacePort
 import com.milknote.agent.PageDimensions
 import com.milknote.agent.PageElementSummary
@@ -24,6 +26,8 @@ import com.milknote.app.graph.FunctionGraphRenderer
 import com.milknote.app.agent.WorkspaceElementSummaries
 import com.milknote.app.agent.WorkspaceElementTimestamps
 import com.milknote.app.di.ServiceLocator
+import com.milknote.app.diagram.DiagramAsset
+import com.milknote.app.diagram.MiniSvgRenderer
 import com.milknote.app.ui.settings.AppSettings
 import com.milknote.app.ui.settings.AppSettingsStore
 import com.milknote.ink.input.InkAction
@@ -400,6 +404,51 @@ class WriterViewModel(
             placement = GraphPlacement(xPx, yPx, widthPx),
         )
 
+        override suspend fun insertDiagram(page: PageRef, request: DiagramInsertRequest): String? {
+            val style = if (request.style.equals("ink", ignoreCase = true)) "ink" else "print"
+            val validation = withContext(Dispatchers.Default) {
+                MiniSvgSanitizer.sanitize(request.svg)
+            }
+            val document = validation.document ?: return null
+            val normalized = validation.normalizedSvg ?: return null
+            val rendered = withContext(Dispatchers.Default) {
+                runCatching {
+                    MiniSvgRenderer.render(document, style, MiniSvgRenderer.DEFAULT_LONG_EDGE_PX)
+                }.getOrNull()
+            } ?: return null
+            return insertPngAsImage(
+                page = page,
+                png = rendered.png,
+                box = { pageW, pageH ->
+                    var width = request.widthPx
+                        ?.takeIf { it.isFinite() && it > 0f }
+                        ?.coerceIn(minOf(40f, pageW), pageW) ?: (pageW * 0.55f)
+                    var height = width * rendered.heightPx / rendered.widthPx
+                    val maxHeight = pageH * 0.86f
+                    if (height > maxHeight) {
+                        width *= maxHeight / height
+                        height = maxHeight
+                    }
+                    val x = (request.xPx?.takeIf { it.isFinite() } ?: (pageW * 0.08f))
+                        .coerceIn(0f, (pageW - width).coerceAtLeast(0f))
+                    val y = (request.yPx?.takeIf { it.isFinite() } ?: (pageH * 0.12f))
+                        .coerceIn(0f, (pageH - height).coerceAtLeast(0f))
+                    ImageBox(x, y, width, height)
+                },
+                saveAsset = { imagesDir, png ->
+                    DiagramAsset.save(
+                        imagesDir = imagesDir,
+                        png = png,
+                        svg = normalized,
+                        title = request.title,
+                        style = style,
+                        widthPx = rendered.widthPx,
+                        heightPx = rendered.heightPx,
+                    )
+                },
+            )
+        }
+
         override suspend fun listElements(page: PageRef): List<PageElementSummary> {
             val dims = pageDimensions(page) ?: return emptyList()
             val snapshot = capturePageSnapshot(page) ?: return emptyList()
@@ -524,9 +573,12 @@ class WriterViewModel(
 
     private data class GraphPlacement(val xPx: Float, val yPx: Float, val widthPx: Float)
 
+    /** 页面内的最终像素框(已夹在页面范围内) */
+    private data class ImageBox(val x: Float, val y: Float, val width: Float, val height: Float)
+
     /**
-     * 函数图像插入共用链路:渲染(可裁剪)→ 内容 hash PNG → images/ → ImageElement → 当前/分屏/离屏。
-     * 用户入口走居中默认尺寸,AI 工具走明确 x/y/width;两条路径共用同一份资产与元素语义。
+     * 函数图像插入:渲染(可裁剪)→ 共用「PNG → 内容寻址资产 → ImageElement → 撤销栈」链路。
+     * 用户入口走居中默认尺寸,AI 工具走明确 x/y/width。
      */
     private suspend fun insertFunctionGraphInternal(
         page: PageRef,
@@ -537,10 +589,6 @@ class WriterViewModel(
         if (crop != null && runCatching { com.milknote.agent.FunctionGraph.validateCrop(crop) }.isFailure) {
             return null
         }
-        val nb = withContext(Dispatchers.IO) { repo.getNotebook(page.notebookId) } ?: return null
-        val pages = withContext(Dispatchers.IO) { repo.listPages(page.notebookId) }
-        if (pages.none { it.pageId == page.pageId }) return null
-        val (pageW, pageH) = nb.pageMm(page.pageId, PageRenderer.MM_TO_PX)
         val bitmap = withContext(Dispatchers.Default) {
             FunctionGraphRenderer.render(spec, 1200, 800, crop)
         }
@@ -548,42 +596,56 @@ class WriterViewModel(
         val imgW = bitmap.width.coerceAtLeast(1)
         val imgH = bitmap.height.coerceAtLeast(1)
         bitmap.recycle()
+        return insertPngAsImage(
+            page = page,
+            png = png,
+            box = { pageW, pageH ->
+                if (placement != null) {
+                    var width = placement.widthPx.coerceIn(40f, pageW)
+                    val rawHeight = width * imgH / imgW
+                    if (rawHeight > pageH) width *= pageH / rawHeight
+                    val height = (width * imgH / imgW).coerceAtMost(pageH)
+                    val x = placement.xPx.coerceIn(0f, (pageW - width).coerceAtLeast(0f))
+                    val y = placement.yPx.coerceIn(0f, (pageH - height).coerceAtLeast(0f))
+                    ImageBox(x, y, width, height)
+                } else {
+                    val scale = minOf(pageW * 0.82f / imgW, pageH * 0.55f / imgH, 1f)
+                    val width = (imgW * scale).coerceAtLeast(minOf(40f, pageW))
+                    val height = (imgH * scale).coerceAtLeast(1f)
+                    ImageBox((pageW - width) / 2f, (pageH - height) / 2f, width, height)
+                }
+            },
+            saveAsset = { imagesDir, bytes -> FunctionGraphAsset.savePng(imagesDir, bytes) },
+        )
+    }
+
+    /**
+     * 示意图插入共用链路的一部分:内容寻址存图 → ImageElement → 当前/分屏/离屏 → 缩略图。
+     * 渲染与布局由调用方决定,这里只负责资产与页面元素,保证与函数图同一套撤销语义。
+     */
+    private suspend fun insertPngAsImage(
+        page: PageRef,
+        png: ByteArray,
+        box: (pageW: Float, pageH: Float) -> ImageBox,
+        saveAsset: suspend (imagesDir: File, png: ByteArray) -> String,
+    ): String? {
+        val nb = withContext(Dispatchers.IO) { repo.getNotebook(page.notebookId) } ?: return null
+        val pages = withContext(Dispatchers.IO) { repo.listPages(page.notebookId) }
+        if (pages.none { it.pageId == page.pageId }) return null
+        val (pageW, pageH) = nb.pageMm(page.pageId, PageRenderer.MM_TO_PX)
         val rel = withContext(Dispatchers.IO) {
-            FunctionGraphAsset.savePng(File(repo.notebookDir(page.notebookId), "images"), png)
-        }
-
-        var width: Float
-        var height: Float
-        val x: Float
-        val y: Float
-        if (placement != null) {
-            width = placement.widthPx.coerceIn(40f, pageW)
-            height = width * imgH / imgW
-            if (height > pageH) {
-                width *= pageH / height
-                height = pageH
-            }
-            x = placement.xPx.coerceIn(0f, (pageW - width).coerceAtLeast(0f))
-            y = placement.yPx.coerceIn(0f, (pageH - height).coerceAtLeast(0f))
-        } else {
-            val scale = minOf(
-                pageW * 0.82f / imgW,
-                pageH * 0.55f / imgH,
-                1f,
-            )
-            width = (imgW * scale).coerceAtLeast(minOf(40f, pageW))
-            height = (imgH * scale).coerceAtLeast(1f)
-            x = (pageW - width) / 2f
-            y = (pageH - height) / 2f
-        }
-
+            runCatching {
+                saveAsset(File(repo.notebookDir(page.notebookId), "images"), png)
+            }.getOrNull()
+        } ?: return null
+        val placed = box(pageW, pageH)
         val image = ImageElement(
             id = UUID.randomUUID().toString().substring(0, 12),
             src = rel,
-            x = x,
-            y = y,
-            width = width,
-            height = height,
+            x = placed.x,
+            y = placed.y,
+            width = placed.width.coerceAtLeast(1f),
+            height = placed.height.coerceAtLeast(1f),
             createdAt = System.currentTimeMillis(),
         )
         val inserted = insertImageElementToPage(page, image)

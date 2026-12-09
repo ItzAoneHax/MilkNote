@@ -4,12 +4,13 @@ package com.milknote.app.ui.agent
  * Markdown 全量解析(AI 回复与生成文档的唯一解析入口):
  * 标题 H1–H6 / 段落 / 无序·有序·任务列表(含缩进嵌套)/ 引用 / 分隔线 /
  * GFM 表格(列对齐)/ 围栏代码块 / `$$…$$` 与 `\[…\]` 公式块 / `#标签` 行 /
- * AI 生成文档块(`milkdoc` / `document:` / `doc:` / `md:` / `markdown:` / `txt:` / `latex:`)。
+ * AI 生成文档块(`milkdoc` / `document:` / `doc:` / `md:` / `markdown:` / `txt:` / `latex:`)/
+ * 受控内容块(`milkdiagram` / `milkquiz` / `milksteps` / `milkchart`,未闭合显示 Pending 骨架)。
  *
  * 行内:`***粗斜***` `**粗**` `__粗__` `*斜*` `_斜_` `~~删除~~` `` `代码` `` `$公式$` `\(公式\)`
  * `[文本](链接)` `![图](链接)` `[[双链]]` `@提及`。
  *
- * 流式友好:任何未闭合的标记按纯文本降级,新 chunk 到达后整体重解析即可。
+ * 流式友好:普通标记按纯文本降级;受控内容围栏未闭合时显示 Pending 骨架,新 chunk 到达后整体重解析。
  * 所有历史类型与字段保持不变(Block.ListItem 新增带默认值的 indent),老渲染路径不受影响。
  */
 object MarkdownLite {
@@ -60,7 +61,45 @@ object MarkdownLite {
             val type: GeneratedDocType,
             val content: String,
         ) : Block
+
+        /** 受控 SVG 示意图(AGENT-VISUAL §5.1/§7.1);内容原样保存,校验与渲染在 app 层 */
+        data class Diagram(
+            val svg: String,
+            val title: String? = null,
+            val style: String? = null,
+            val caption: String? = null,
+        ) : Block
+
+        /** 交互测验卡;source 为 `milkquiz` 正文,解析与判题在 [QuizDsl] */
+        data class Quiz(
+            val source: String,
+            val title: String? = null,
+            val total: Int? = null,
+        ) : Block
+
+        /** 分步 SVG 演示卡;source 为 `milksteps` 正文,逐帧解析在 [StepsDsl] */
+        data class Steps(
+            val source: String,
+            val title: String? = null,
+        ) : Block
+
+        /** 数据图表卡;source 为 `milkchart` 正文,受控 SVG 由 [MiniChartSvgBuilder] 生成 */
+        data class Chart(
+            val source: String,
+            val title: String? = null,
+            val type: String? = null,
+            val yMin: String? = null,
+            val yMax: String? = null,
+        ) : Block
+
+        /** 流式未闭合的受控块:只显示骨架,不暴露半截 DSL/SVG */
+        data class PendingVisual(
+            val kind: VisualKind,
+            val title: String? = null,
+        ) : Block
     }
+
+    enum class VisualKind { QUIZ, STEPS, CHART, DIAGRAM }
 
     fun parse(text: String): List<Block> {
         val blocks = ArrayList<Block>()
@@ -378,10 +417,85 @@ object MarkdownLite {
         val ch = marker[0]
         val minLen = marker.length
         val info = fence.groupValues[2].trim()
-        val docHeader = parseDocumentHeader(info)
+        val visualHeader = parseVisualHeader(info)
+        val docHeader = if (visualHeader == null) parseDocumentHeader(info) else null
 
         val body = ArrayList<String>()
         var i = start + 1
+        if (visualHeader != null) {
+            var closed = false
+            // 测验解析里可能包含代码围栏;只有平衡状态下才认测验的外层收尾,避免半截卡
+            val nestedFences = visualHeader is VisualHeader.Quiz
+            var innerChar: Char? = null
+            var innerLen = 0
+            while (i < lines.size) {
+                val current = lines[i].trimEnd()
+                val inner = innerChar
+                if (inner == null) {
+                    if (closesFence(current, ch, minLen)) {
+                        closed = true
+                        i++
+                        break
+                    }
+                    if (nestedFences) {
+                        val trimmed = current.trim()
+                        if (trimmed.length >= 3 &&
+                            (trimmed.startsWith("```") || trimmed.startsWith("~~~"))
+                        ) {
+                            innerChar = trimmed[0]
+                            innerLen = trimmed.takeWhile { it == trimmed[0] }.length
+                        }
+                    }
+                    body.add(current)
+                    i++
+                } else {
+                    body.add(current)
+                    if (closesFence(current, inner, innerLen)) innerChar = null
+                    i++
+                }
+            }
+            val content = body.joinToString("\n").trim()
+            // 流式半截:骨架占位,不把半截 DSL/SVG 当代码块展示(§4 流式与错误)
+            out.add(
+                when (visualHeader) {
+                    is VisualHeader.Diagram -> if (closed) {
+                        Block.Diagram(
+                            svg = content,
+                            title = visualHeader.title,
+                            style = visualHeader.style,
+                            caption = visualHeader.caption,
+                        )
+                    } else {
+                        Block.PendingVisual(VisualKind.DIAGRAM, visualHeader.title)
+                    }
+
+                    is VisualHeader.Quiz -> if (closed) {
+                        Block.Quiz(content, visualHeader.title, visualHeader.total)
+                    } else {
+                        Block.PendingVisual(VisualKind.QUIZ, visualHeader.title)
+                    }
+
+                    is VisualHeader.Steps -> if (closed) {
+                        Block.Steps(content, visualHeader.title)
+                    } else {
+                        Block.PendingVisual(VisualKind.STEPS, visualHeader.title)
+                    }
+
+                    is VisualHeader.Chart -> if (closed) {
+                        Block.Chart(
+                            source = content,
+                            title = visualHeader.title,
+                            type = visualHeader.type,
+                            yMin = visualHeader.yMin,
+                            yMax = visualHeader.yMax,
+                        )
+                    } else {
+                        Block.PendingVisual(VisualKind.CHART, visualHeader.title)
+                    }
+                },
+            )
+            return i
+        }
         if (docHeader == null) {
             while (i < lines.size) {
                 if (closesFence(lines[i], ch, minLen)) {
@@ -425,6 +539,66 @@ object MarkdownLite {
 
     private fun languageOf(info: String): String =
         info.trim().takeWhile { !it.isWhitespace() }.trim('.', '{', '}').lowercase()
+
+    private sealed interface VisualHeader {
+        val title: String?
+
+        data class Diagram(
+            override val title: String?,
+            val style: String?,
+            val caption: String?,
+        ) : VisualHeader
+
+        data class Quiz(override val title: String?, val total: Int?) : VisualHeader
+
+        data class Steps(override val title: String?) : VisualHeader
+
+        data class Chart(
+            override val title: String?,
+            val type: String?,
+            val yMin: String?,
+            val yMax: String?,
+        ) : VisualHeader
+    }
+
+    /**
+     * 识别受控内容围栏头:
+     * `milkdiagram title style caption` / `milkquiz title total` /
+     * `milksteps title` / `milkchart type title yMin yMax`。
+     * 属性名大小写不敏感,未知属性忽略(不阻塞流式输出)。
+     */
+    private fun parseVisualHeader(info: String): VisualHeader? {
+        if (info.isEmpty()) return null
+        val keyword = info.takeWhile { !it.isWhitespace() }.lowercase()
+        if (keyword !in setOf("milkdiagram", "milkquiz", "milksteps", "milkchart")) return null
+        val attrs = attributePattern.findAll(info).associate { m ->
+            m.groupValues[1].lowercase() to m.groupValues[3].ifEmpty {
+                m.groupValues[4].ifEmpty { m.groupValues[5] }
+            }
+        }
+        val title = attrs["title"]?.trim()?.takeIf { it.isNotEmpty() }
+        return when (keyword) {
+            "milkdiagram" -> VisualHeader.Diagram(
+                title = title,
+                style = attrs["style"]?.trim()?.takeIf { it.isNotEmpty() },
+                caption = attrs["caption"]?.trim()?.takeIf { it.isNotEmpty() },
+            )
+
+            "milkquiz" -> VisualHeader.Quiz(
+                title = title,
+                total = attrs["total"]?.trim()?.toIntOrNull(),
+            )
+
+            "milksteps" -> VisualHeader.Steps(title)
+
+            else -> VisualHeader.Chart(
+                title = title,
+                type = attrs["type"]?.trim()?.takeIf { it.isNotEmpty() },
+                yMin = attrs["ymin"]?.trim()?.takeIf { it.isNotEmpty() },
+                yMax = attrs["ymax"]?.trim()?.takeIf { it.isNotEmpty() },
+            )
+        }
+    }
 
     private data class DocumentHeader(val title: String, val type: GeneratedDocType)
 
@@ -715,4 +889,14 @@ fun MarkdownLite.Block.plainText(): String = when (this) {
     MarkdownLite.Block.HorizontalRule -> "———"
     is MarkdownLite.Block.TaskItem -> (if (checked) "☑ " else "☐ ") + spans.joinToString("") { it.plainText() }
     is MarkdownLite.Block.GeneratedDocument -> content.ifBlank { title }
+    is MarkdownLite.Block.Diagram -> title?.takeIf { it.isNotBlank() } ?: "示意图"
+    is MarkdownLite.Block.Quiz -> title?.takeIf { it.isNotBlank() } ?: "测验"
+    is MarkdownLite.Block.Steps -> title?.takeIf { it.isNotBlank() } ?: "分步图"
+    is MarkdownLite.Block.Chart -> title?.takeIf { it.isNotBlank() } ?: "图表"
+    is MarkdownLite.Block.PendingVisual -> when (kind) {
+        MarkdownLite.VisualKind.QUIZ -> "正在生成测验"
+        MarkdownLite.VisualKind.STEPS -> "正在生成分步图"
+        MarkdownLite.VisualKind.CHART -> "正在生成图表"
+        MarkdownLite.VisualKind.DIAGRAM -> "正在生成示意图"
+    }
 }

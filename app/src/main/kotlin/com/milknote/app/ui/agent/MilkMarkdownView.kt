@@ -18,9 +18,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.ClickableText
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -36,18 +38,26 @@ import androidx.compose.ui.Modifier
 import com.milknote.app.ui.common.MilkIcons
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.milknote.app.ui.common.MilkInlineAction
 import com.milknote.app.ui.common.MilkInlineTone
 import com.milknote.app.ui.common.MilkStatusBadge
@@ -81,6 +91,13 @@ fun MilkMarkdownView(
     onSaveDocumentToNotes: ((MarkdownLite.Block.GeneratedDocument) -> Unit)? = null,
     onSaveDocumentCard: ((MarkdownLite.Block.GeneratedDocument) -> Unit)? = null,
     onExportDocument: ((MarkdownLite.Block.GeneratedDocument) -> Unit)? = null,
+    onPreviewDiagram: ((MarkdownLite.Block.Diagram) -> Unit)? = null,
+    onInsertDiagram: ((MarkdownLite.Block.Diagram) -> Unit)? = null,
+    sessionId: String? = null,
+    notebookId: String? = null,
+    onPreviewVisualImage: ((title: String, subtitle: String, bytes: ByteArray) -> Unit)? = null,
+    onInsertSvg: ((svg: String, title: String?, style: String) -> Unit)? = null,
+    onQuizSubmitted: ((summary: String) -> Unit)? = null,
 ) {
     val blocks = remember(text) { MarkdownLite.parse(text) }
     val actions = MarkdownActions(
@@ -91,12 +108,19 @@ fun MilkMarkdownView(
         onSaveDocumentToNotes = onSaveDocumentToNotes,
         onSaveDocumentCard = onSaveDocumentCard,
         onExportDocument = onExportDocument,
+        onPreviewDiagram = onPreviewDiagram,
+        onInsertDiagram = onInsertDiagram,
+        sessionId = sessionId,
+        notebookId = notebookId,
+        onPreviewVisualImage = onPreviewVisualImage,
+        onInsertSvg = onInsertSvg,
+        onQuizSubmitted = onQuizSubmitted,
     )
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(MilkSpace.xs),
     ) {
-        blocks.forEach { block -> MilkMarkdownBlock(block, streaming, actions) }
+        blocks.forEachIndexed { index, block -> MilkMarkdownBlock(block, streaming, actions, index) }
     }
 }
 
@@ -108,6 +132,13 @@ private class MarkdownActions(
     val onSaveDocumentToNotes: ((MarkdownLite.Block.GeneratedDocument) -> Unit)? = null,
     val onSaveDocumentCard: ((MarkdownLite.Block.GeneratedDocument) -> Unit)? = null,
     val onExportDocument: ((MarkdownLite.Block.GeneratedDocument) -> Unit)? = null,
+    val onPreviewDiagram: ((MarkdownLite.Block.Diagram) -> Unit)? = null,
+    val onInsertDiagram: ((MarkdownLite.Block.Diagram) -> Unit)? = null,
+    val sessionId: String? = null,
+    val notebookId: String? = null,
+    val onPreviewVisualImage: ((title: String, subtitle: String, bytes: ByteArray) -> Unit)? = null,
+    val onInsertSvg: ((svg: String, title: String?, style: String) -> Unit)? = null,
+    val onQuizSubmitted: ((summary: String) -> Unit)? = null,
 )
 
 @Composable
@@ -115,6 +146,7 @@ private fun MilkMarkdownBlock(
     block: MarkdownLite.Block,
     streaming: Boolean,
     actions: MarkdownActions,
+    blockIndex: Int = 0,
 ) {
     when (block) {
         is MarkdownLite.Block.Heading -> HeadingBlock(block, actions)
@@ -135,6 +167,73 @@ private fun MilkMarkdownBlock(
             color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
         )
         is MarkdownLite.Block.GeneratedDocument -> GeneratedDocumentCard(block, actions)
+        is MarkdownLite.Block.Diagram -> DiagramCard(
+            block = block,
+            onPreview = actions.onPreviewDiagram,
+            onInsert = actions.onInsertDiagram,
+        )
+        is MarkdownLite.Block.Quiz -> QuizCard(
+            block = block,
+            blockIndex = blockIndex,
+            sessionId = actions.sessionId,
+            notebookId = actions.notebookId,
+            onSubmitSummary = actions.onQuizSubmitted,
+        )
+        is MarkdownLite.Block.Steps -> StepsCard(
+            block = block,
+            onPreviewFrame = actions.onPreviewVisualImage,
+            onInsertFrame = actions.onInsertSvg?.let { insert ->
+                { svg, title -> insert(svg, title, "print") }
+            },
+        )
+        is MarkdownLite.Block.Chart -> ChartCard(
+            block = block,
+            onPreview = actions.onPreviewVisualImage,
+            onInsert = actions.onInsertSvg?.let { insert ->
+                { svg, title -> insert(svg, title, "print") }
+            },
+        )
+        is MarkdownLite.Block.PendingVisual -> PendingVisualCard(block)
+    }
+}
+
+@Composable
+private fun PendingVisualCard(block: MarkdownLite.Block.PendingVisual) {
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(MilkRadius.lg)
+    val label = when (block.kind) {
+        MarkdownLite.VisualKind.QUIZ -> "正在生成测验…"
+        MarkdownLite.VisualKind.STEPS -> "正在生成分步图…"
+        MarkdownLite.VisualKind.CHART -> "正在生成图表…"
+        MarkdownLite.VisualKind.DIAGRAM -> "正在生成示意图…"
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .border(1.dp, cs.outline.copy(alpha = 0.55f), shape)
+            .background(cs.surfaceVariant.copy(alpha = 0.35f))
+            .padding(MilkSpace.md),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = MilkIcons.Shapes,
+            contentDescription = null,
+            tint = cs.primary,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(MilkSpace.sm))
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MilkText.label, color = cs.onSurface)
+            Text(
+                text = block.title?.takeIf { it.isNotBlank() } ?: "内容生成完成后显示交互卡片",
+                style = MilkText.monoMicro,
+                color = cs.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        MilkStatusBadge(text = "生成中", tone = MilkStatusTone.ACCENT, mono = true)
     }
 }
 
@@ -213,8 +312,9 @@ private fun TagLineBlock(tags: List<String>) {
 }
 
 /**
- * 行内富文本:一次性拼 AnnotatedString(双链/链接/提及带注解并可点),`$…$` 转成 Unicode 数学体,
- * 保证段落内不会出现 `\frac{a}{b}` 这类未渲染源码。
+ * 行内富文本:一次性拼 AnnotatedString(双链/链接/提及带注解并可点)。
+ * `$…$` 公式不再折叠成 Unicode,而是把 [LatexInlineTypeset] 作为 `InlineTextContent` 嵌进文本流,
+ * 与块级公式共用 AST 排版引擎,`\overline` / `\frac` / 上下标都能按真实数学结构绘制。
  */
 @Composable
 private fun InlineRichText(
@@ -228,9 +328,14 @@ private fun InlineRichText(
     val cs = MaterialTheme.colorScheme
     val codeBg = cs.onSurface.copy(alpha = if (LocalMilkDark.current) 0.10f else 0.06f)
     val uriHandler = LocalUriHandler.current
-    val annotated = remember(spans, cs.primary, cs.onSurface, codeBg, strike) {
-        buildInlineAnnotated(spans, cs.primary, cs.onSurface, codeBg, strike)
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val mathSize = if (style.fontSize.isSp) style.fontSize else 13.5.sp
+    val mathSizePx = with(density) { mathSize.toPx() }
+    val rendered = remember(spans, cs.primary, cs.onSurface, codeBg, strike, measurer, density, mathSizePx) {
+        buildInlineAnnotated(spans, cs.primary, cs.onSurface, codeBg, strike, measurer, density, mathSizePx)
     }
+    val annotated = rendered.text
     val interactive = remember(annotated) {
         annotated.getStringAnnotations("wiki", 0, annotated.length).isNotEmpty() ||
             annotated.getStringAnnotations("mention", 0, annotated.length).isNotEmpty() ||
@@ -238,23 +343,39 @@ private fun InlineRichText(
     }
     val resolvedStyle = style.copy(color = color)
     if (!interactive) {
-        Text(text = annotated, modifier = modifier, style = resolvedStyle)
+        Text(
+            text = annotated,
+            inlineContent = rendered.inlineContent,
+            modifier = modifier,
+            style = resolvedStyle,
+        )
         return
     }
-    ClickableText(
+    // ClickableText 不支持 inlineContent,改用 Text + 命中测试手动分发注解点击
+    var layout by remember(annotated) { mutableStateOf<TextLayoutResult?>(null) }
+    Text(
         text = annotated,
-        modifier = modifier,
-        style = resolvedStyle,
-        onClick = { offset ->
-            annotated.getStringAnnotations("wiki", offset, offset).firstOrNull()
-                ?.let { actions.onWikilink?.invoke(it.item) }
-                ?: annotated.getStringAnnotations("mention", offset, offset).firstOrNull()
-                    ?.let { actions.onMentionClick?.invoke(it.item) }
-                ?: annotated.getStringAnnotations("url", offset, offset).firstOrNull()
-                    ?.let { runCatching { uriHandler.openUri(it.item) } }
+        inlineContent = rendered.inlineContent,
+        modifier = modifier.pointerInput(annotated) {
+            detectTapGestures { position ->
+                val offset = layout?.getOffsetForPosition(position) ?: return@detectTapGestures
+                annotated.getStringAnnotations("wiki", offset, offset).firstOrNull()
+                    ?.let { actions.onWikilink?.invoke(it.item) }
+                    ?: annotated.getStringAnnotations("mention", offset, offset).firstOrNull()
+                        ?.let { actions.onMentionClick?.invoke(it.item) }
+                    ?: annotated.getStringAnnotations("url", offset, offset).firstOrNull()
+                        ?.let { runCatching { uriHandler.openUri(it.item) } }
+            }
         },
+        style = resolvedStyle,
+        onTextLayout = { layout = it },
     )
 }
+
+private class RenderedInline(
+    val text: AnnotatedString,
+    val inlineContent: Map<String, InlineTextContent>,
+)
 
 private fun buildInlineAnnotated(
     spans: List<MarkdownLite.Span>,
@@ -262,9 +383,14 @@ private fun buildInlineAnnotated(
     ink: Color,
     codeBg: Color,
     strike: Boolean,
-): AnnotatedString {
+    measurer: TextMeasurer,
+    density: Density,
+    mathSizePx: Float,
+): RenderedInline {
     val builder = AnnotatedString.Builder()
-    spans.forEach { span ->
+    val inlineContent = LinkedHashMap<String, InlineTextContent>()
+    if (strike) builder.pushStyle(SpanStyle(textDecoration = TextDecoration.LineThrough))
+    spans.forEachIndexed { index, span ->
         when (span) {
             is MarkdownLite.Span.Plain -> builder.append(span.text)
             is MarkdownLite.Span.Bold -> builder.styled(SpanStyle(fontWeight = FontWeight.SemiBold)) {
@@ -282,9 +408,20 @@ private fun buildInlineAnnotated(
             is MarkdownLite.Span.Code -> builder.styled(
                 SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg),
             ) { append(span.text) }
-            is MarkdownLite.Span.Math -> builder.styled(
-                SpanStyle(fontFamily = FontFamily.Serif, color = accent),
-            ) { append(LatexUnicode.inline(span.latex)) }
+            is MarkdownLite.Span.Math -> {
+                val id = "math-$index"
+                val typeset = typesetLatexInline(span.latex, measurer, density, accent, mathSizePx)
+                inlineContent[id] = InlineTextContent(
+                    placeholder = Placeholder(
+                        width = with(density) { typeset.widthPx.toSp() },
+                        height = with(density) { typeset.ascentPx.toSp() },
+                        placeholderVerticalAlign = PlaceholderVerticalAlign.AboveBaseline,
+                    ),
+                    children = { LatexInlineFormula(typeset) },
+                )
+                // 读屏/复制兜底仍用 Unicode 折叠;视觉渲染走上面的原生排版
+                builder.appendInlineContent(id, LatexUnicode.inline(span.latex))
+            }
             is MarkdownLite.Span.Link -> {
                 builder.pushStyle(
                     SpanStyle(color = accent, textDecoration = TextDecoration.Underline),
@@ -321,13 +458,8 @@ private fun buildInlineAnnotated(
             }
         }
     }
-    val raw = builder.toAnnotatedString()
-    if (!strike) return raw
-    return buildAnnotatedString {
-        pushStyle(SpanStyle(textDecoration = TextDecoration.LineThrough))
-        append(raw)
-        pop()
-    }
+    if (strike) builder.pop()
+    return RenderedInline(builder.toAnnotatedString(), inlineContent)
 }
 
 private inline fun AnnotatedString.Builder.styled(style: SpanStyle, block: AnnotatedString.Builder.() -> Unit) {

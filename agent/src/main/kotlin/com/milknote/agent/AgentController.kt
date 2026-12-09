@@ -113,6 +113,8 @@ class AgentController(
     private val summaryJobs = HashMap<String, Job>()  // sessionId → 在途摘要任务
     private var generationStartedAt = 0L              // 本轮请求开始时刻(手停也可算耗时)
     private var generationFirstTokenAt = 0L
+    /** 用户最近一次提交测验的摘要(分数/错题号,不含题目与答案);换页/换会话即清空 */
+    @Volatile private var lastQuizSummary: String? = null
 
     /** 待确认工具调用:等待 UI 批准/拒绝 */
     @Volatile private var confirmDeferred: CompletableDeferred<Boolean>? = null
@@ -629,6 +631,11 @@ class AgentController(
         update { it.copy(drawerOpen = false) }
     }
 
+    /** 测验卡提交后记录「上次测验 8/20,错题 2、4」;只注入下一轮 system,不进消息 schema。 */
+    fun recordQuizSummary(summary: String?) {
+        lastQuizSummary = summary?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
     /** /清空:开新会话(旧会话落盘保留可回看;离开旧会话时补一次摘要) */
     fun clearSession() {
         val p = _state.value.boundPage ?: session?.let { PageRef(it.notebookId, it.pageId) } ?: return
@@ -636,6 +643,7 @@ class AgentController(
         var departing: AgentSession? = null
         synchronized(bindingLock) {
             // 旧会话落盘与换绑同临界区:避免在途写入被旧快照覆盖或反向
+            lastQuizSummary = null
             departing = session?.takeIf { it.messages.isNotEmpty() }
             departing?.let { store.saveSession(it) }
             bindingEpoch++
@@ -1355,6 +1363,7 @@ class AgentController(
         synchronized(bindingLock) {
             bindingEpoch++
             session = target
+            lastQuizSummary = null
             cancelPendingTimestampsLocked()
         }
     }
@@ -1496,9 +1505,13 @@ class AgentController(
             val enabledSkills = _state.value.skills.filter { it.enabled }
             val requestedIntent = safeIntent ?: lastIntent() ?: Intents.Id.EXPLAIN
             val promptSpec = Intents.byId(requestedIntent)
+            val baseSystem = PromptEngine.systemPrompt(promptSpec, enabledSkills, wireTools)
+            val system = lastQuizSummary?.let { summary ->
+                "$baseSystem\n\n【上次测验】$summary。只用于判断复习重点,不要复述完整题目或答案。"
+            } ?: baseSystem
             val req = ChatRequest(
                 model = model.id,
-                system = PromptEngine.systemPrompt(promptSpec, enabledSkills, wireTools),
+                system = system,
                 history = history,
                 newUserText = PromptEngine.assembleRichUserContent(userWire, labels, docBlocks),
                 images = finalVisuals.map { java.util.Base64.getEncoder().encodeToString(it.bytes) },

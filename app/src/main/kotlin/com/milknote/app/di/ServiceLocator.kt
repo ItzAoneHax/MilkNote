@@ -5,6 +5,7 @@ import com.milknote.app.agent.AppAnnotationSink
 import com.milknote.app.agent.AppNotebookWorkspacePort
 import com.milknote.app.agent.AppSnipSource
 import com.milknote.app.agent.MarkdownCanvasCardRenderer
+import com.milknote.app.agent.QuizAnswerStore
 import com.milknote.app.ui.settings.AppSettingsStore
 import com.milknote.app.ui.settings.UpdateController
 import com.milknote.agent.AgentController
@@ -63,6 +64,14 @@ object ServiceLocator {
 
     /** 会话/附件存储(抽屉展示真实缩略图时直接读取) */
     val agentStore: AgentStore by lazy { AgentStore(appContext.filesDir, notebooksRoot()) }
+
+    /** 测验答题记录:优先随笔记本 `.milk/agent/quizzes`,无笔记本时落应用目录 */
+    val quizAnswerStore: QuizAnswerStore by lazy {
+        QuizAnswerStore(
+            appFilesDir = { appContext.filesDir },
+            notebookDir = { notebookId -> runCatching { repository.notebookDir(notebookId) }.getOrNull() },
+        )
+    }
 
     val agentController: AgentController by lazy {
         val vault = KeyVault(appContext)

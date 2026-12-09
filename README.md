@@ -36,7 +36,7 @@ Windows 下使用 `gradlew.bat` 执行相同任务。构建生成的 APK 位于 
 | [`device-mi`](device-mi/) | 小米触控笔输入、按键映射与诊断 |
 | [`agent`](agent/) | 模型服务、会话与工具调用 |
 
-开发文档见 [初版设计](docs/DESIGN-V0.md)、[触控笔适配](docs/PEN-ADAPTATION.md)、[AI 教师实现](docs/AGENT-BACKEND.md) 和 [PenEngine 集成调研](docs/PENENGINE-APPLY.md)。
+开发文档见 [初版设计](docs/DESIGN-V0.md)、[触控笔适配](docs/PEN-ADAPTATION.md)、[AI 教师实现](docs/AGENT-BACKEND.md)、[AI 视觉创作(示意图/出卷)](docs/AGENT-VISUAL.md) 和 [PenEngine 集成调研](docs/PENENGINE-APPLY.md)。
 
 ## 反馈
 

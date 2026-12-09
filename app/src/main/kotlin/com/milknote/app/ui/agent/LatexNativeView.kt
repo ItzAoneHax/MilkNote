@@ -502,6 +502,50 @@ fun LatexNativeFormula(
 }
 
 /**
+ * 行内公式的排版结果:像素宽 + 基线上/下高度 + 绘制入口,与 [LatexNativeFormula] 共用同一套 AST 引擎。
+ * 供 Compose 文本流通过 `InlineTextContent` 内联排版,不再把 LaTeX 折叠成 Unicode。
+ */
+internal class LatexInlineTypeset(
+    val widthPx: Float,
+    val ascentPx: Float,
+    val descentPx: Float,
+    private val drawBox: (DrawScope, Float, Float) -> Unit,
+) {
+    fun draw(scope: DrawScope, x: Float, baseline: Float) = drawBox(scope, x, baseline)
+}
+
+/** 按正文实际字号量一段行内公式;解析失败时退回等宽源码,保证永远有可见内容 */
+internal fun typesetLatexInline(
+    latex: String,
+    measurer: TextMeasurer,
+    density: Density,
+    color: Color,
+    sizePx: Float,
+): LatexInlineTypeset {
+    val engine = MathEngine(measurer, density, color, sizePx, display = false)
+    val box = runCatching { engine.box(LatexAstParser.parse(latex)) }
+        .getOrElse { engine.fallback(latex) }
+    return LatexInlineTypeset(box.width, box.ascent, box.descent, box.draw)
+}
+
+/**
+ * 行内公式画布:占位高度只取基线以上部分,由 `PlaceholderVerticalAlign.AboveBaseline` 把画布底边
+ * 对齐正文基线;下伸部(括号/下标/分式分母)用绘制溢出的方式保留,不额外撑高行距。
+ */
+@Composable
+internal fun LatexInlineFormula(
+    typeset: LatexInlineTypeset,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val width = with(density) { typeset.widthPx.toDp() }
+    val ascent = with(density) { typeset.ascentPx.toDp() }
+    Canvas(modifier.size(width.coerceAtLeast(1.dp), ascent.coerceAtLeast(1.dp))) {
+        typeset.draw(this, 0f, typeset.ascentPx)
+    }
+}
+
+/**
  * 块级公式:流式期间走原生(零闪烁),稳定后交给 KaTeX WebView 精修;
  * WebView 就绪前 / 渲染失败 / 无 WebView 时始终显示原生排版,永不留白。
  */
@@ -854,11 +898,14 @@ private class MathEngine(
         val accentHeight = sizePx * 0.24f
         val ascent = body.ascent + accentHeight
         val width = max(body.width, sizePx * 0.5f)
+        // bar/overline 要盖住整个参数(与 KaTeX 一致);其余重音符仍按 80% 宽度居中
+        val wideAccent = node.accent == "bar" || node.accent == "overline"
+        val lineWidth = if (wideAccent) body.width else body.width * 0.8f
         return MathBox(width, ascent, body.descent) { scope, x, y ->
             body.draw(scope, x + (width - body.width) / 2f, y)
             val topY = y - body.ascent - accentHeight * 0.55f
-            val left = x + (width - body.width * 0.8f) / 2f
-            val right = left + body.width * 0.8f
+            val left = x + (width - lineWidth) / 2f
+            val right = left + lineWidth
             val center = (left + right) / 2f
             when (node.accent) {
                 "bar", "overline" -> scope.drawLine(
@@ -1053,7 +1100,8 @@ private class MathEngine(
 }
 
 /**
- * 行内 LaTeX → Unicode 排版文本(正文段落里内联显示,零 WebView 依赖)。
+ * LaTeX → Unicode 折叠文本:用于纯文本场景(读屏 alt、Canvas 卡片渲染等)。
+ * Compose 正文里的行内公式已改走 [LatexInlineTypeset] 的原生排版,不再经过这里。
  * 只做“不会更难读”的折叠:`\frac{a}{b}` → `a/b`,`\sqrt{x}` → `√x`,`x^2` → `x²`。
  */
 internal object LatexUnicode {

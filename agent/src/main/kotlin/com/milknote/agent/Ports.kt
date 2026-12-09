@@ -62,6 +62,19 @@ data class PageInfo(val pageId: String, val index: Int, val isCurrent: Boolean)
 data class PageDimensions(val widthPx: Float, val heightPx: Float)
 
 /**
+ * 示意图插入请求(AGENT-VISUAL §5.6):svg 为受控 SVG 源;x/y/width 为页面像素,
+ * null 表示按默认留白(0.08/0.12 比例、0.55 页宽)。端口侧必须重新校验,不信任调用方。
+ */
+data class DiagramInsertRequest(
+    val svg: String,
+    val title: String? = null,
+    val style: String = "print",
+    val xPx: Float? = null,
+    val yPx: Float? = null,
+    val widthPx: Float? = null,
+)
+
+/**
  * 页面元素时间摘要(熟练度分析专用):只给时序元数据,不含笔记正文/资产路径。
  * - [createdAtMs] 未知为 null(旧数据或非笔迹);
  * - [durationMs] 仅笔迹可算,其余为 null;
@@ -111,6 +124,12 @@ interface NotebookWorkspacePort {
         yPx: Float,
         widthPx: Float,
     ): String? = null
+
+    /**
+     * 插入一张受控 SVG 示意图(渲染为透明 PNG 落纸);返回 ImageElement id(null = 失败)。
+     * 默认 null 保持旧测试 Fake 源码兼容;装配层必须实现校验/渲染/资产/元素插入。
+     */
+    suspend fun insertDiagram(page: PageRef, request: DiagramInsertRequest): String? = null
 
     suspend fun listElements(page: PageRef): List<PageElementSummary>
 

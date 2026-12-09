@@ -128,11 +128,16 @@ import com.milknote.agent.AgentError
 import com.milknote.agent.AgentMessage
 import com.milknote.agent.AgentUiState
 import com.milknote.agent.Attachment
+import com.milknote.agent.DiagramInsertRequest
 import com.milknote.agent.DraftAttachment
 import com.milknote.agent.Intents
+import com.milknote.agent.PageRef
 import com.milknote.agent.ReasoningEffort
 import com.milknote.agent.UiMessage
+import com.milknote.app.agent.AgentBridge
+import com.milknote.app.agent.AppNotebookWorkspacePort
 import com.milknote.app.di.ServiceLocator
+import com.milknote.app.diagram.DiagramPreview
 import com.milknote.app.ui.cards.cardPreviewText
 import com.milknote.app.ui.common.MilkButton
 import com.milknote.app.ui.common.MilkButtonSize
@@ -1858,6 +1863,11 @@ private fun AssistantMessage(
     var copied by remember(msg.id) { mutableStateOf(false) }
     var menuOpen by remember(msg.id) { mutableStateOf(false) }
     var menuOffset by remember(msg.id) { mutableStateOf(DpOffset.Zero) }
+    // 含受控内容块的消息不走「贴回纸面」:那会把 DSL/SVG 源码当 Markdown 贴到页面(§7.2 关键)
+    val hasVisualBlock = remember(msg.text) {
+        listOf("milkdiagram", "milkquiz", "milksteps", "milkchart")
+            .any { keyword -> msg.text.contains(keyword, ignoreCase = true) }
+    }
     LaunchedEffect(copied) {
         if (copied) {
             delay(1500)
@@ -1914,6 +1924,46 @@ private fun AssistantMessage(
                                     if (!ok) onToast("导出失败")
                                 }
                             },
+                            onPreviewDiagram = { block ->
+                                scope.launch {
+                                    val target = diagramPreviewTarget(block)
+                                    if (target != null) onPreview(target) else onToast("示意图预览失败")
+                                }
+                            },
+                            onInsertDiagram = { block ->
+                                scope.launch {
+                                    val result = insertDiagramToPage(block, state.boundPage)
+                                    onToast(
+                                        result.fold(
+                                            onSuccess = { "已插入示意图" },
+                                            onFailure = { it.message ?: "插入示意图失败" },
+                                        ),
+                                    )
+                                }
+                            },
+                            sessionId = state.currentSessionId,
+                            notebookId = state.boundPage?.notebookId,
+                            onPreviewVisualImage = { title, subtitle, bytes ->
+                                onPreview(
+                                    AgentPreviewTarget.Image(
+                                        title = title,
+                                        subtitle = subtitle,
+                                        bytes = bytes,
+                                    ),
+                                )
+                            },
+                            onInsertSvg = { svg, title, style ->
+                                scope.launch {
+                                    val result = insertSvgToPage(svg, title, style, state.boundPage)
+                                    onToast(
+                                        result.fold(
+                                            onSuccess = { "已插入当前页" },
+                                            onFailure = { it.message ?: "插入失败" },
+                                        ),
+                                    )
+                                }
+                            },
+                            onQuizSubmitted = { summary -> agent.recordQuizSummary(summary) },
                         )
                         MessageActionMenu(
                             expanded = menuOpen,
@@ -1981,7 +2031,7 @@ private fun AssistantMessage(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
-                    if (msg.insertedAnnotationId == null) {
+                    if (msg.insertedAnnotationId == null && !hasVisualBlock) {
                         // 与「已贴回」同宽同高:贴回前后相邻控件不移动
                         MilkInlineAction(
                             label = "贴回纸面",
@@ -1990,7 +2040,7 @@ private fun AssistantMessage(
                             tone = MilkInlineTone.ACCENT,
                             minWidth = 86.dp,
                         )
-                    } else {
+                    } else if (msg.insertedAnnotationId != null) {
                         // 已贴回是状态不是操作:同一几何的无点击状态胶囊
                         MilkInlineStatus(
                             label = "已贴回",
@@ -2002,23 +2052,34 @@ private fun AssistantMessage(
                     MilkInlineAction(
                         label = "预览",
                         onClick = {
-                            onPreview(
-                                AgentPreviewTarget.Markdown(
-                                    title = "AI 回复",
-                                    content = msg.text,
-                                    canSaveToNotes = true,
-                                ),
-                            )
+                            scope.launch {
+                                val visual = withContext(Dispatchers.Default) {
+                                    visualPreviewTarget(msg.text)
+                                }
+                                when {
+                                    visual != null -> onPreview(visual)
+                                    hasVisualBlock -> onToast("暂无可预览的图表或分步帧")
+                                    else -> onPreview(
+                                        AgentPreviewTarget.Markdown(
+                                            title = "AI 回复",
+                                            content = msg.text,
+                                            canSaveToNotes = true,
+                                        ),
+                                    )
+                                }
+                            }
                         },
                         icon = MilkIcons.Article,
                         enabled = msg.text.isNotBlank(),
                     )
-                    MilkInlineAction(
-                        label = "存卡片",
-                        onClick = { onSaveCard(msg.text) },
-                        icon = MilkIcons.Bookmark,
-                        enabled = msg.text.isNotBlank(),
-                    )
+                    if (!hasVisualBlock) {
+                        MilkInlineAction(
+                            label = "存卡片",
+                            onClick = { onSaveCard(msg.text) },
+                            icon = MilkIcons.Bookmark,
+                            enabled = msg.text.isNotBlank(),
+                        )
+                    }
                     MilkInlineAction(
                         label = if (copied) "已复制" else "复制",
                         onClick = {
@@ -2144,6 +2205,101 @@ private fun errorTitle(e: AgentError): String = when (e) {
 
 // ---------------- 输入区(追问 / 附件 / slash / @ 提及) ----------------
 
+private suspend fun diagramPreviewTarget(block: MarkdownLite.Block.Diagram): AgentPreviewTarget? {
+    val result = withContext(Dispatchers.Default) {
+        DiagramPreview.load(block.svg, block.style)
+    }
+    val rendered = result.rendered ?: return null
+    return AgentPreviewTarget.Image(
+        title = block.title?.takeIf { it.isNotBlank() } ?: "示意图",
+        subtitle = "${rendered.widthPx}×${rendered.heightPx} · 透明底",
+        bytes = rendered.png,
+    )
+}
+
+/** 消息级预览优先打开第一条图表/分步帧,避免把完整 DSL 当 Markdown 展示。 */
+private fun visualPreviewTarget(text: String): AgentPreviewTarget? {
+    for (block in MarkdownLite.parse(text)) {
+        when (block) {
+            is MarkdownLite.Block.Chart -> {
+                val doc = ChartDsl.parse(
+                    source = block.source,
+                    fallbackTitle = block.title,
+                    typeHint = block.type,
+                    yMinHint = block.yMin,
+                    yMaxHint = block.yMax,
+                )
+                val svg = MiniChartSvgBuilder.build(doc).svg ?: continue
+                val rendered = DiagramPreview.load(svg, "print").rendered ?: continue
+                return AgentPreviewTarget.Image(
+                    title = doc.title,
+                    subtitle = "${doc.points.size} 项 · ${doc.type.label}",
+                    bytes = rendered.png,
+                )
+            }
+
+            is MarkdownLite.Block.Steps -> {
+                val doc = StepsDsl.parse(block.source, block.title)
+                for (frame in doc.frames) {
+                    if (frame.error != null) continue
+                    val rendered = DiagramPreview.load(frame.svg, "print").rendered ?: continue
+                    return AgentPreviewTarget.Image(
+                        title = frame.title,
+                        subtitle = "第 ${frame.index} / ${doc.frames.size} 帧",
+                        bytes = rendered.png,
+                    )
+                }
+            }
+
+            is MarkdownLite.Block.Diagram -> {
+                val rendered = DiagramPreview.load(block.svg, block.style).rendered ?: continue
+                return AgentPreviewTarget.Image(
+                    title = block.title?.takeIf { it.isNotBlank() } ?: "示意图",
+                    subtitle = "${rendered.widthPx}×${rendered.heightPx} · 透明底",
+                    bytes = rendered.png,
+                )
+            }
+
+            else -> Unit
+        }
+    }
+    return null
+}
+
+/** UI 侧插纸:复用工作区端口的校验/渲染/资产/撤销链路。 */
+private suspend fun insertSvgToPage(
+    svg: String,
+    title: String?,
+    style: String,
+    page: PageRef?,
+): Result<String> {
+    if (page == null) return Result.failure(IllegalStateException("请先打开一页笔记"))
+    val port = AgentBridge.workspaceHandler ?: AppNotebookWorkspacePort()
+    val id = runCatching {
+        port.insertDiagram(
+            page = page,
+            request = DiagramInsertRequest(
+                svg = svg,
+                title = title,
+                style = style,
+            ),
+        )
+    }.getOrNull() ?: return Result.failure(
+        IllegalStateException("插入失败:校验或渲染未通过,页面未改动"),
+    )
+    return Result.success(id)
+}
+
+private suspend fun insertDiagramToPage(
+    block: MarkdownLite.Block.Diagram,
+    page: PageRef?,
+): Result<String> = insertSvgToPage(
+    svg = block.svg,
+    title = block.title,
+    style = block.style ?: "print",
+    page = page,
+)
+
 @Composable
 private fun Composer(
     state: AgentUiState,
@@ -2155,6 +2311,7 @@ private fun Composer(
     val cs = MaterialTheme.colorScheme
     val text = state.draftText
     var attachOpen by remember { mutableStateOf(false) }
+    var studioOpen by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<AgentPreviewTarget?>(null) }
     var editingDraft by remember { mutableStateOf<DraftAttachment?>(null) }
     var editingBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -2165,6 +2322,37 @@ private fun Composer(
     val streaming = state.isAgentStreaming()
     // 无文字且无附件 → 发送禁用(hairline 灰底弱图标、disabled 语义),不产生空请求
     val canSend = text.isNotBlank() || state.draftAttachments.isNotEmpty()
+    val studioActions = remember {
+        listOf(
+            StudioAction(
+                icon = MilkIcons.Shapes,
+                title = "画示意图",
+                subtitle = "先生成预览,确认后再插入当前页",
+                draft = "请画一张示意图。先用 milkdiagram 块给出可预览的受控 SVG,不要直接改纸。",
+            ),
+            StudioAction(
+                icon = MilkIcons.CheckBoxChecked,
+                title = "出测验",
+                subtitle = "单选/多选/判断/填空,提交后判题",
+                draft = "请根据当前内容出一份测验:用 milkquiz 块,包含单选/多选/判断/填空," +
+                    "每题写清分值、答案和解析。先给卡片预览,不要直接改纸。",
+            ),
+            StudioAction(
+                icon = MilkIcons.Play,
+                title = "分步实验",
+                subtitle = "逐帧播放受控 SVG 演示",
+                draft = "请用 milksteps 块做一个分步演示:每个 ::: step 标题 内放一个受控 SVG," +
+                    "先给卡片预览,不要直接改纸。",
+            ),
+            StudioAction(
+                icon = MilkIcons.Blocks,
+                title = "数据图表",
+                subtitle = "柱状图/折线图,可插入当前页",
+                draft = "请把上面的数据画成图表:用 milkchart 块,type=\"bar\"(或 line)," +
+                    "正文每行写成「标签 | 数值」。先给卡片预览,不要直接改纸。",
+            ),
+        )
+    }
 
     // slash 面板(§6.4:前缀匹配意图 + 生成文档 + 清空)
     val slashSuggestions: List<Pair<String, () -> Unit>> = if (text.startsWith("/")) {
@@ -2305,6 +2493,48 @@ private fun Composer(
                 }
             }
 
+            // + 创作:示意图 / 测验 / 分步实验 / 数据图表(AGENT-VISUAL §7.3)
+            if (studioOpen) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .milkGlassRim(RoundedCornerShape(MilkRadius.lg), LocalMilkDark.current, 10.dp)
+                        .padding(4.dp),
+                ) {
+                    studioActions.forEach { item ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(MilkRadius.sm))
+                                .softClickable {
+                                    studioOpen = false
+                                    agent.setDraftText(item.draft)
+                                }
+                                .heightIn(min = 46.dp)
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = item.icon,
+                                contentDescription = null,
+                                tint = cs.primary,
+                                modifier = Modifier.size(17.dp),
+                            )
+                            Spacer(Modifier.width(MilkSpace.sm))
+                            Column(Modifier.weight(1f)) {
+                                Text(item.title, style = MilkText.monoBody, color = cs.onSurface)
+                                Text(
+                                    item.subtitle,
+                                    style = MilkText.monoMicro,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // 草稿附件:真实缩略图 + ✕ 移除,随下一条消息发出;点按打开悬浮预览
             if (state.draftAttachments.isNotEmpty()) {
                 Row(
@@ -2340,24 +2570,42 @@ private fun Composer(
                 placeholder = "提问…",
                 minLines = 1,
                 maxLines = 4,
-                dirty = attachOpen,
+                dirty = attachOpen || studioOpen,
                 visualTransformation = mentionTransform,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = MilkSpace.sm),
                 leading = {
-                    MilkIconButton(
-                        imageVector = MilkIcons.AttachClip,
-                        contentDescription = if (attachOpen) "收起附件菜单" else "添加附件",
-                        onClick = { attachOpen = !attachOpen },
-                        selected = attachOpen || state.draftAttachments.isNotEmpty(),
-                        tint = if (state.draftAttachments.isNotEmpty() || attachOpen) {
-                            cs.primary
-                        } else {
-                            cs.onSurfaceVariant
-                        },
-                        touchSize = 40.dp,
-                        visualSize = 32.dp,
-                        iconSize = 17.dp,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        MilkIconButton(
+                            imageVector = MilkIcons.Add,
+                            contentDescription = if (studioOpen) "收起创作菜单" else "创作",
+                            onClick = {
+                                studioOpen = !studioOpen
+                                if (studioOpen) attachOpen = false
+                            },
+                            selected = studioOpen,
+                            tint = if (studioOpen) cs.primary else cs.onSurfaceVariant,
+                            touchSize = 40.dp,
+                            visualSize = 32.dp,
+                            iconSize = 17.dp,
+                        )
+                        MilkIconButton(
+                            imageVector = MilkIcons.AttachClip,
+                            contentDescription = if (attachOpen) "收起附件菜单" else "添加附件",
+                            onClick = {
+                                attachOpen = !attachOpen
+                                if (attachOpen) studioOpen = false
+                            },
+                            selected = attachOpen || state.draftAttachments.isNotEmpty(),
+                            tint = if (state.draftAttachments.isNotEmpty() || attachOpen) {
+                                cs.primary
+                            } else {
+                                cs.onSurfaceVariant
+                            },
+                            touchSize = 40.dp,
+                            visualSize = 32.dp,
+                            iconSize = 17.dp,
+                        )
+                    }
                 },
                 trailing = {
                     if (streaming) {
@@ -2374,7 +2622,11 @@ private fun Composer(
                         MilkIconButton(
                             imageVector = MilkIcons.Send,
                             contentDescription = "发送",
-                            onClick = { agent.send() },
+                            onClick = {
+                                studioOpen = false
+                                attachOpen = false
+                                agent.send()
+                            },
                             enabled = canSend,
                             selected = canSend,
                             tint = if (canSend) cs.primary else cs.onSurfaceVariant,
@@ -2470,6 +2722,13 @@ private fun Composer(
         }
     }
 }
+
+private data class StudioAction(
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val title: String,
+    val subtitle: String,
+    val draft: String,
+)
 
 /** 草稿附件卡片:真实缩略图 + 标题 + 尺寸 + ✕ 移除;点按进入悬浮预览 */
 @Composable
