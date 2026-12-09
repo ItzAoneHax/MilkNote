@@ -1,7 +1,14 @@
 package com.milknote.agent
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -101,6 +108,26 @@ class AgentControllerTest {
         advanceUntilIdle()
         assertTrue(c.state.value.setupRequired)
         assertTrue(c.state.value.messages.isEmpty())
+    }
+
+    @Test
+    fun `UI 异步打开抽屉先后台恢复会话`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val e = env(scope) { emptyList() }
+        val c = e.controller
+        try {
+            c.openDrawer(PageRef("nb1", "p0001"), async = true)
+            assertTrue(c.state.value.drawerOpen)
+            assertTrue("打开首帧应先进入 loading", c.state.value.sessionLoading)
+            withTimeout(3_000) {
+                while (c.state.value.sessionLoading) delay(5)
+            }
+            assertEquals("p0001", c.state.value.boundPage?.pageId)
+            assertNotNull(c.state.value.currentSessionId)
+            assertFalse(c.state.value.sessionLoading)
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test

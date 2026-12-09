@@ -300,13 +300,14 @@ internal fun QuizCard(
                     tone = MilkInlineTone.NEUTRAL,
                 )
             }
-            if (!submitted && loaded && validQuestions.isNotEmpty() && answeredCount < validQuestions.size) {
-                Text(
-                    text = "未作答按错处理",
-                    style = MilkText.monoMicro,
-                    color = cs.onSurfaceVariant,
-                )
-            }
+        }
+        if (!submitted && loaded && validQuestions.isNotEmpty() && answeredCount < validQuestions.size) {
+            Spacer(Modifier.height(MilkSpace.xs))
+            Text(
+                text = "未作答按错处理",
+                style = MilkText.monoMicro,
+                color = cs.onSurfaceVariant,
+            )
         }
 
         if (submitted && score < maxScore) {
@@ -433,16 +434,41 @@ private fun QuizQuestionBlock(
                         }
                     }
                     Spacer(Modifier.width(MilkSpace.xs))
-                    Text(
-                        text = if (question.kind == QuizKind.TRUE_FALSE) {
-                            option.text
-                        } else {
-                            "${option.label}. ${option.text}"
-                        },
-                        style = MilkText.body,
-                        color = cs.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
+                    val rich = option.text.contains('$') ||
+                        option.text.contains("\\(") ||
+                        option.text.contains("\\[") ||
+                        option.text.contains("**") ||
+                        option.text.contains('`')
+                    if (rich) {
+                        Row(
+                            Modifier.weight(1f),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            if (question.kind != QuizKind.TRUE_FALSE) {
+                                Text(
+                                    text = "${option.label}.",
+                                    style = MilkText.body,
+                                    color = cs.onSurface,
+                                )
+                                Spacer(Modifier.width(4.dp))
+                            }
+                            MilkMarkdownView(
+                                text = option.text,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = if (question.kind == QuizKind.TRUE_FALSE) {
+                                option.text
+                            } else {
+                                "${option.label}. ${option.text}"
+                            },
+                            style = MilkText.body,
+                            color = cs.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }

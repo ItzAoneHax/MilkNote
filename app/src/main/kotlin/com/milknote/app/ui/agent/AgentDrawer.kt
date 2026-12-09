@@ -83,6 +83,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -271,11 +272,15 @@ fun AgentDrawerHost(
     }
     LaunchedEffect(state.drawerOpen, reduced) {
         when {
-            state.drawerOpen -> openProgress.animateTo(
-                1f,
-                if (reduced) tween(MilkMotion.reduced)
-                else tween(MilkMotion.drawerEnter, easing = MilkMotion.EaseDrawer),
-            )
+            state.drawerOpen -> {
+                // 让这一帧先完成抽屉测量与画布让位,下一帧再开始位移,避免首帧抢主线程
+                withFrameNanos { }
+                openProgress.animateTo(
+                    1f,
+                    if (reduced) tween(MilkMotion.reduced)
+                    else tween(MilkMotion.drawerEnter, easing = MilkMotion.EaseDrawer),
+                )
+            }
             // 右滑关闭:手指已把抽屉滑出屏外,进度直接归零,不再补一段退场位移
             swipedClosePending -> openProgress.snapTo(0f)
             openProgress.value <= 0.001f -> Unit
@@ -289,17 +294,27 @@ fun AgentDrawerHost(
     val drawerOpenNow by rememberUpdatedState(state.drawerOpen)
     // 仅在「真的收起且动画结束」时翻转一次:动画过程中不因进度变化重组宿主
     val hidden by remember { derivedStateOf { !drawerOpenNow && openProgress.value <= 0.001f } }
+    // 隐藏时只预热测量一次;之后流式 token 更新不再反复测量整棵抽屉
+    val hiddenPrewarmed = remember { booleanArrayOf(false) }
     if (mounted) {
         // 调宽手势挂在父级:只观察左缘、永不消费点按,子级按钮(附件/页签/模型胶囊)照常收到点击
         Box(
             modifier
                 .fillMaxHeight()
                 .layout { measurable, constraints ->
-                    if (hidden) {
+                    // 隐藏时也测量但不放置:预挂载只完成组合时,展开首帧仍要现场测量整棵
+                    // LazyColumn/卡片;这里把测量也预热,展开只做位移。预热只做一次,
+                    // 之后抽屉收起时的流式更新不会反复测量。
+                    if (hidden && hiddenPrewarmed[0]) {
                         layout(0, 0) {}
                     } else {
                         val placeable = measurable.measure(constraints)
-                        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                        if (hidden) hiddenPrewarmed[0] = true
+                        if (hidden) {
+                            layout(0, 0) {}
+                        } else {
+                            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                        }
                     }
                 }
                 // 隐藏时不把抽屉文字漏进语义树(无障碍/测试读不到收起的内容)
@@ -556,6 +571,21 @@ private fun AgentDrawer(
                                 onWriteToNotes = writeToNotes,
                                 pageIds = pageIds,
                             )
+                        } else if (state.sessionLoading) {
+                            Box(
+                                Modifier.weight(1f).fillMaxWidth(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    ThinkingDots()
+                                    Spacer(Modifier.height(MilkSpace.sm))
+                                    Text(
+                                        "正在恢复会话…",
+                                        style = MilkText.caption,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                         } else {
                             Spacer(Modifier.weight(1f))
                             EmptyPromptActions(
@@ -2321,7 +2351,7 @@ private fun Composer(
     }
     val streaming = state.isAgentStreaming()
     // 无文字且无附件 → 发送禁用(hairline 灰底弱图标、disabled 语义),不产生空请求
-    val canSend = text.isNotBlank() || state.draftAttachments.isNotEmpty()
+    val canSend = !state.sessionLoading && (text.isNotBlank() || state.draftAttachments.isNotEmpty())
     val studioActions = remember {
         listOf(
             StudioAction(

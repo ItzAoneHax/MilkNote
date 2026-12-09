@@ -2,7 +2,7 @@ package com.milknote.app.ui.writer
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
+import kotlinx.coroutines.delay
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -415,25 +415,18 @@ fun WriterScreen(
             label = "writerRailWidth",
         )
         val railWidth: () -> Dp = { railWidthState.value }
-        // Studio 抽屉占用宽度:开合与调宽时与抽屉本体同步(抽屉右滑关闭时随之收缩)
-        val studioInsetAnim = remember {
-            Animatable(if (!focusMode && agentDrawerOpen) agentDrawerWidth.value else 0f)
-        }
+        // Studio 抽屉让位:开合两端各布局一次,不在位移动画的每一帧重排纸面画布。
+        // 打开时先让位再滑入;关闭时等抽屉滑出后再恢复,避免 InkSurface 每帧 resize 抢主线程。
+        var drawerInsetVisible by remember { mutableStateOf(!focusMode && agentDrawerOpen) }
         LaunchedEffect(agentDrawerOpen, focusMode, reduced) {
-            val target = if (!focusMode && agentDrawerOpen) agentDrawerWidth.value else 0f
-            val spec: AnimationSpec<Float> = when {
-                reduced -> tween(MilkMotion.reduced)
-                target > studioInsetAnim.value -> tween(MilkMotion.drawerEnter, easing = MilkMotion.EaseDrawer)
-                else -> tween(MilkMotion.drawerExit, easing = MilkMotion.EaseDrawer)
-            }
-            studioInsetAnim.animateTo(target, spec)
-        }
-        LaunchedEffect(agentDrawerWidth, agentDrawerOpen, focusMode) {
-            if (!focusMode && agentDrawerOpen && !studioInsetAnim.isRunning) {
-                studioInsetAnim.snapTo(agentDrawerWidth.value)
+            if (!focusMode && agentDrawerOpen) {
+                drawerInsetVisible = true
+            } else {
+                delay(if (reduced) MilkMotion.reduced.toLong() else MilkMotion.drawerExit.toLong())
+                drawerInsetVisible = false
             }
         }
-        val studioInset: () -> Dp = { studioInsetAnim.value.dp }
+        val studioInset: () -> Dp = { if (drawerInsetVisible) agentDrawerWidth else 0.dp }
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
@@ -1492,7 +1485,7 @@ private fun InkSurfaceView.applyWriterPaper(dark: Boolean, workspace: Int, theme
 private fun openAgentDrawer(vm: WriterViewModel) {
     val st = vm.state.value
     val nb = st.notebook ?: return
-    ServiceLocator.agentController.openDrawer(com.milknote.agent.PageRef(nb.id, st.currentPageId))
+    ServiceLocator.agentController.openDrawer(com.milknote.agent.PageRef(nb.id, st.currentPageId), async = true)
 }
 
 /** Agent 空态三动作(A-19):绑定当前页并直接执行意图(与 ⌘K 同管线) */

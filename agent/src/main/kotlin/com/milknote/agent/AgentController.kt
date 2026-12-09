@@ -2,8 +2,10 @@ package com.milknote.agent
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -42,6 +44,7 @@ data class AgentUiState(
     val boundPage: PageRef? = null,
     val toast: String? = null,          // 一次性提示(chips 截断等)
     val currentSessionId: String? = null,
+    val sessionLoading: Boolean = false,                // 抽屉已打开、会话仍在后台恢复
     val sessions: List<SessionListItem> = emptyList(),   // 当前笔记本全部会话(updatedAt DESC)
     val summaryConfig: SummaryConfig = SummaryConfig(),
     val autoMentionAttachments: Boolean = true,
@@ -109,6 +112,8 @@ class AgentController(
     /** 会话编辑/撤回与摘要写回的临界区:读-判-写必须原子,避免在途摘要复活旧消息 */
     private val sessionEditLock = Any()
     private var sendJob: Job? = null
+    private var openSessionJob: Job? = null            // UI 打开抽屉时的后台会话恢复
+    private var refreshSessionsJob: Job? = null        // 历史列表后台刷新
     private var lastProvider: AgentProvider? = null   // stop() 取消在途请求用
     private val summaryJobs = HashMap<String, Job>()  // sessionId → 在途摘要任务
     private var generationStartedAt = 0L              // 本轮请求开始时刻(手停也可算耗时)
@@ -589,13 +594,14 @@ class AgentController(
 
     /** 绑定页面(书写页 open/switch 时调用;不弹抽屉,供框选流程先行) */
     fun bindPage(page: PageRef) {
+        openSessionJob?.cancel()
         val cur = session
         if (cur != null && cur.pageId == page.pageId && cur.notebookId == page.notebookId) {
             // 同页重复绑定(展开抽屉必然命中)不必再同步扫盘 + JSON 解析全部会话文件:
             // 新会话/切会话/删除/发送各自都会 refreshSessions(),这里只补「列表还空着」的情况
             val before = _state.value
             val needsRefresh = before.sessions.isEmpty() || before.boundPage?.notebookId != page.notebookId
-            update { it.copy(boundPage = page, currentSessionId = cur.id) }
+            update { it.copy(boundPage = page, currentSessionId = cur.id, sessionLoading = false) }
             if (needsRefresh) refreshSessions()
             return
         }
@@ -606,6 +612,7 @@ class AgentController(
                 boundPage = page,
                 messages = target.messages.map { m -> m.toUi() },
                 currentSessionId = target.id,
+                sessionLoading = false,
                 draftAttachments = emptyList(),
                 draftText = "",
                 error = null,
@@ -615,20 +622,73 @@ class AgentController(
         refreshSessions()
     }
 
-    /** ⑤ 打开:恢复该页最近会话(无则建空) */
-    fun openDrawer(page: PageRef) {
-        bindPage(page)
-        _state.value = _state.value.copy(
-            drawerOpen = true,
-            draftText = "",
-            phase = AgentMessage.Phase.DONE,
-            error = null,
-        )
+    /**
+     * ⑤ 打开:恢复该页最近会话(无则建空)。
+     * [async] 供 UI 使用:先展开抽屉播位移动画,会话在后台恢复,避免首次打开时同步扫盘卡住首帧。
+     */
+    fun openDrawer(page: PageRef, async: Boolean = false) {
+        if (!async) {
+            bindPage(page)
+            _state.value = _state.value.copy(
+                drawerOpen = true,
+                sessionLoading = false,
+                draftText = "",
+                phase = AgentMessage.Phase.DONE,
+                error = null,
+            )
+            return
+        }
+        val cur = session
+        if (cur != null && cur.pageId == page.pageId && cur.notebookId == page.notebookId) {
+            update {
+                it.copy(
+                    drawerOpen = true,
+                    boundPage = page,
+                    sessionLoading = false,
+                    draftText = "",
+                    phase = AgentMessage.Phase.DONE,
+                    error = null,
+                )
+            }
+            if (_state.value.sessions.isEmpty()) refreshSessionsAsync()
+            return
+        }
+        openSessionJob?.cancel()
+        // 先在空消息 + loading 状态展开:抽屉动画与首帧不依赖磁盘
+        update {
+            it.copy(
+                drawerOpen = true,
+                boundPage = page,
+                messages = emptyList(),
+                currentSessionId = null,
+                sessionLoading = true,
+                draftAttachments = emptyList(),
+                draftText = "",
+                phase = AgentMessage.Phase.DONE,
+                error = null,
+            )
+        }
+        openSessionJob = scope.launch {
+            val target = withContext(Dispatchers.IO) {
+                store.latestSession(page.notebookId, page.pageId)
+            } ?: newSession(page)
+            if (_state.value.boundPage != page || !_state.value.drawerOpen) return@launch
+            rebindSession(target)
+            update {
+                it.copy(
+                    messages = target.messages.map { m -> m.toUi() },
+                    currentSessionId = target.id,
+                    sessionLoading = false,
+                )
+            }
+            refreshSessionsAsync()
+        }
     }
 
     /** 收起:流不中断,后台收完落盘(§8.2 closeDrawer keepStream=true) */
     fun closeDrawer() {
-        update { it.copy(drawerOpen = false) }
+        // 恢复中的会话不再需要展示;在途任务会在完成时看到 drawerOpen=false 自行放弃
+        update { it.copy(drawerOpen = false, sessionLoading = false) }
     }
 
     /** 测验卡提交后记录「上次测验 8/20,错题 2、4」;只注入下一轮 system,不进消息 schema。 */
@@ -638,6 +698,7 @@ class AgentController(
 
     /** /清空:开新会话(旧会话落盘保留可回看;离开旧会话时补一次摘要) */
     fun clearSession() {
+        openSessionJob?.cancel()
         val p = _state.value.boundPage ?: session?.let { PageRef(it.notebookId, it.pageId) } ?: return
         val fresh = newSession(p)
         var departing: AgentSession? = null
@@ -660,6 +721,7 @@ class AgentController(
                 error = null,
                 phase = AgentMessage.Phase.DONE,
                 currentSessionId = fresh.id,
+                sessionLoading = false,
             )
         }
         refreshSessions()
@@ -682,8 +744,30 @@ class AgentController(
         update { it.copy(sessions = items, currentSessionId = cur?.id ?: it.currentSessionId) }
     }
 
+    /** UI 打开抽屉后的历史列表刷新:磁盘读取离开主线程,完成时复验当前会话。 */
+    private fun refreshSessionsAsync() {
+        val notebookId = _state.value.boundPage?.notebookId ?: session?.notebookId ?: return
+        refreshSessionsJob?.cancel()
+        refreshSessionsJob = scope.launch {
+            val saved = withContext(Dispatchers.IO) { store.loadNotebookSessions(notebookId) }
+            val cur = session ?: return@launch
+            if (cur.notebookId != notebookId) return@launch
+            val all = if (saved.none { it.id == cur.id }) {
+                (saved + cur).sortedByDescending { it.updatedAt }
+            } else {
+                saved
+            }
+            val generating = _state.value.summarizingSessionIds
+            val items = all.map { s ->
+                s.toListItem(isCurrent = s.id == cur.id, summaryGenerating = s.id in generating)
+            }
+            update { it.copy(sessions = items, currentSessionId = cur.id) }
+        }
+    }
+
     /** 切换会话(流式进行中拒绝,避免丢失半截回复;离开旧会话时补一次摘要) */
     fun switchSession(sessionId: String) {
+        openSessionJob?.cancel()
         val s = _state.value
         if (s.messages.any { it.streaming } || s.phase == AgentMessage.Phase.STREAMING) {
             update { it.copy(toast = "回复生成中,请先停止") }
@@ -712,6 +796,7 @@ class AgentController(
                 boundPage = nextPage,
                 messages = target.messages.map { m -> m.toUi() },
                 currentSessionId = target.id,
+                sessionLoading = false,
                 draftAttachments = emptyList(),
                 draftText = "",
                 error = null,
@@ -723,6 +808,7 @@ class AgentController(
 
     /** 删除会话(级联清理无人引用的附件;删当前会话则切到最近一条或新建空会话) */
     fun deleteSession(sessionId: String) {
+        openSessionJob?.cancel()
         val notebookId = _state.value.boundPage?.notebookId ?: session?.notebookId ?: return
         val target = store.loadSession(notebookId, sessionId)
             ?: session?.takeIf { it.id == sessionId }
@@ -740,6 +826,7 @@ class AgentController(
                     boundPage = PageRef(next.notebookId, next.pageId),
                     messages = next.messages.map { m -> m.toUi() },
                     currentSessionId = next.id,
+                    sessionLoading = false,
                     draftAttachments = emptyList(),
                     draftText = "",
                     error = null,
@@ -1402,6 +1489,10 @@ class AgentController(
         val model = profile?.activeModel()
         if (profile == null || model == null || !model.vision || keyFor(profile.apiKeyAlias).isNullOrEmpty()) {
             update { it.copy(setupRequired = true, drawerOpen = true) }
+            return false
+        }
+        if (s.sessionLoading) {
+            update { it.copy(toast = "正在恢复会话…") }
             return false
         }
         if (s.boundPage == null || session == null) {

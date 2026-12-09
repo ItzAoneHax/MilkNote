@@ -1022,7 +1022,7 @@ class WriterViewModel(
                 val ref = PageRef(nb.id, pageId)
                 agent.bindPage(ref)
                 if (!agent.state.value.drawerOpen) {
-                    agent.openDrawer(ref)
+                    agent.openDrawer(ref, async = true)
                 }
                 val name = agent.addSystemImageAttachment(
                     png = png,
@@ -1292,7 +1292,7 @@ class WriterViewModel(
         val pageId = _state.value.currentPageId
         if (pageId.isEmpty()) return
         val agent = ServiceLocator.agentController
-        agent.openDrawer(PageRef(nb.id, pageId))
+        agent.openDrawer(PageRef(nb.id, pageId), async = true)
         draftTextBeforeSnip?.let { agent.setDraftText(it) }
     }
 

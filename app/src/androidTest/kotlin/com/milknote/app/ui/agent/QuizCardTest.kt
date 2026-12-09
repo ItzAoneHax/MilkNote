@@ -5,12 +5,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import com.milknote.app.agent.QuizAnswerStore
 import com.milknote.app.ui.theme.MilkTheme
 import java.io.File
@@ -143,6 +146,40 @@ class QuizCardTest {
             rule.onAllNodesWithText("得分 6/6").fetchSemanticsNodes().isNotEmpty()
         }
         rule.onNodeWithText("重做").assertExists()
+    }
+
+    @Test
+    fun `选项中的公式走富文本且未作答提示在按钮下方`() {
+        val formulaSource = """
+            ### 1. [单选][2分] 与 ${'$'}x${'$'} 轴的交点
+            A. 与 ${'$'}x${'$'} 轴交于 ${'$'}(-1,0)${'$'}
+            B. 最小值为 ${'$'}4${'$'}
+            ::: answer
+            A
+            :::
+        """.trimIndent()
+        rule.setContent {
+            MilkTheme {
+                QuizCard(
+                    block = MarkdownLite.Block.Quiz(formulaSource, "公式题", 2),
+                    blockIndex = 0,
+                    sessionId = "formula",
+                    notebookId = null,
+                    store = store,
+                )
+            }
+        }
+
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("提交本卷").fetchSemanticsNodes().isNotEmpty()
+        }
+        // 原始 $...$ 不应再作为普通文本出现
+        rule.onAllNodesWithText("\$x\$", substring = true).assertCountEquals(0)
+        rule.onAllNodesWithText("\$(-1,0)\$", substring = true).assertCountEquals(0)
+
+        val submit = rule.onNodeWithText("提交本卷").getUnclippedBoundsInRoot()
+        val hint = rule.onNodeWithText("未作答按错处理").getUnclippedBoundsInRoot()
+        assertTrue("提示应在按钮下方", hint.top >= submit.bottom - 1.dp)
     }
 
     @Test

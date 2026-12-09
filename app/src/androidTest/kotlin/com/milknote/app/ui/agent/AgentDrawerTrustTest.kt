@@ -100,6 +100,30 @@ class AgentDrawerTrustTest {
         }
     }
 
+    @Test
+    fun `异步打开抽屉从加载态恢复到空态`() {
+        ServiceLocator.agentController.openDrawer(PageRef("agent-async-test", "p0001"), async = true)
+        rule.setContent {
+            MilkTheme {
+                Box(Modifier.width(480.dp).height(700.dp)) {
+                    AgentDrawerHost(
+                        onOpenSettings = {},
+                        onSnip = {},
+                        onExplainPage = {},
+                        onSummarizeChapter = {},
+                        pageLabel = "第 1 页",
+                    )
+                }
+            }
+        }
+        rule.waitUntil(8_000) {
+            rule.onAllNodesWithText("讲解本页").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(
+            rule.onAllNodesWithText("正在恢复会话…").fetchSemanticsNodes().isEmpty(),
+        )
+    }
+
     /** 测试环境没有 Writer,页序提供方为 null:临时注入单页笔记本供「笔记页面」二级面板使用 */
     private fun stubPageList() {
         ServiceLocator.agentSnipSource.pagesListProvider = { listOf(PageRef("agent-test", "p0001")) }

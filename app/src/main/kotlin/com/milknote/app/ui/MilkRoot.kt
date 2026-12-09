@@ -158,6 +158,7 @@ fun MilkRoot() {
                         st.notebook?.let {
                             ServiceLocator.agentController.openDrawer(
                                 com.milknote.agent.PageRef(it.id, st.currentPageId),
+                                async = true,
                             )
                         }
                     } else {
