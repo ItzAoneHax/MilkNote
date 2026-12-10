@@ -99,6 +99,24 @@ class PlotDslTest {
     }
 
     @Test
+    fun `三次函数使用高密度采样而不是少量折线`() {
+        val doc = PlotDsl.parse(
+            "expr: x^3 | color: accent",
+            titleHint = "三次函数",
+            xMinHint = "-3",
+            xMaxHint = "3",
+            yMinHint = "-27",
+            yMaxHint = "27",
+        )
+        val model = PlotEvaluator.build(doc)
+        val points = model.curves.first().segments.sumOf { it.size }
+        assertTrue("三次函数采样点应足够密,实际 $points", points >= 500)
+        val svg = PlotSvgBuilder.build(model).svg
+        assertNotNull(svg)
+        assertTrue(svg!!.count { it == ',' } >= 500)
+    }
+
+    @Test
     fun `密度模板生成网格`() {
         val doc = PlotDsl.parse(
             "",

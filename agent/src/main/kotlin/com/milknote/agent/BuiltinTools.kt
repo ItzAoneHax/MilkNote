@@ -414,8 +414,9 @@ object BuiltinTools {
         override val spec = ToolSpec(
             id = INSERT_FUNCTION_GRAPH_TOOL_ID,
             defaultDisplayName = "插入函数图像",
-            defaultDescription = "在当前页插入一张函数图像,一次包含全部 1-6 条函数曲线。" +
-                "expressions 填一个或多个函数式(普通式或常用 LaTeX,如 x^2、sin(x)、\\frac{1}{x});" +
+            defaultDescription = "在当前页插入一张由本地真实采样的函数图像,一次包含全部 1-6 条函数曲线。" +
+                "expressions 填一个或多个函数式(普通式或常用 LaTeX,如 x^2、x^3、sin(x)、\\frac{1}{x});" +
+                "二次/三次函数、零点/极值/切线图优先用本工具,不要用 milkdiagram 的少量折线近似。" +
                 "colors 可选,与曲线一一对应。x/y/width 与 insert_markdown 相同;只在用户要求画图或直观图像明显有帮助时使用。",
             category = ToolCategory.CANVAS,
             defaultEnabled = true,

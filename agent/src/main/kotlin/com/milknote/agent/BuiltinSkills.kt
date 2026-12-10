@@ -76,7 +76,7 @@ object BuiltinSkills {
     val diagramAuthoring = AgentSkill(
         id = "diagram_authoring",
         name = "示意图绘制规范",
-        summary = "受控 SVG 示意图的坐标系、白名单、箭头与五类示例;先预览,明确要求才落纸",
+        summary = "受控 SVG 示意图（几何/受力/电路/流程）;函数曲线用 milkplot,禁止用折线近似",
         content = """
             # 示意图绘制规范
 
@@ -205,33 +205,18 @@ object BuiltinSkills {
 
             ### 4.6 函数图像
 
-            函数图像最容易出现“曲线、坐标轴、关键点各画各的”。必须先确定原点、x/y 单位比例,
-            再让曲线控制点、零点、顶点、截距全部用同一映射计算。
+            **二次、三次、三角、指数、对数等函数图像一律用 ```milkplot,不要用 milkdiagram 的折线
+            或少量贝塞尔控制点近似。** milkplot 由 App 按视口真实采样,曲线不会变成直线段。
 
-            以 `y = x² − 2x − 3` 为例:原点 `(320,260)`、x 每单位 50、y 每单位 35。
-            零点 `(-1,0)→(270,260)`、`(3,0)→(470,260)`、顶点 `(1,-4)→(370,400)`、
-            y 轴截距 `(0,-3)→(320,365)`。二次贝塞尔控制点取 `(370,540)` 时,
-            t=0.5 的顶点 y=(260+2×540+260)/4=400,与顶点吻合。
-
-            ```milkdiagram title="抛物线 y = x²−2x−3 的关键点" style="print"
-            <svg viewBox="0 0 640 420" xmlns="http://www.w3.org/2000/svg">
-              <line x1="60" y1="260" x2="600" y2="260" stroke="#5A5F68" stroke-width="2" marker-end="url(#arrow)"/>
-              <line x1="320" y1="390" x2="320" y2="40" stroke="#5A5F68" stroke-width="2" marker-end="url(#arrow)"/>
-              <path d="M 270 260 Q 370 540 470 260" fill="none" stroke="#1F2328" stroke-width="2.5"/>
-              <circle cx="270" cy="260" r="6" fill="#2563EB"/>
-              <circle cx="470" cy="260" r="6" fill="#2563EB"/>
-              <circle cx="320" cy="365" r="6" fill="#2563EB"/>
-              <circle cx="370" cy="400" r="6" fill="#D2483C"/>
-              <text x="270" y="285" font-size="18" text-anchor="middle" fill="#2563EB">(-1,0)</text>
-              <text x="470" y="285" font-size="18" text-anchor="middle" fill="#2563EB">(3,0)</text>
-              <text x="330" y="360" font-size="18" fill="#2563EB">(0,-3)</text>
-              <text x="390" y="405" font-size="18" fill="#D2483C">(1,-4) 顶点</text>
-              <text x="360" y="80" font-size="20">y = x² − 2x − 3</text>
-            </svg>
+            ```milkplot type="function" title="二次与三次函数" xMin="-3" xMax="3" yMin="-10" yMax="10"
+            expr: x^2 - 2*x - 3 | color: accent | label: y=x²-2x-3
+            expr: x^3 | color: green | label: y=x³
+            hline: y=0 | label: x 轴
             ```
 
-            - 曲线与关键点必须共用同一套原点/比例;不要出现“y 轴在 x=330,顶点在 x=230”这类错位。
-            - 二次函数先算对称轴与顶点,再用对称点或贝塞尔控制点画曲线;画完用顶点/零点反验。
+            - 先声明能同时容纳所有关键点的视口;二次函数把顶点、零点放进视口,三次函数注意两端快速增长。
+            - 需要标关键点时用 `point: x=... | y=... | label=...`;需要渐近线/参考线时用 `hline`/`vline`。
+            - 只有用户明确要“手绘示意图”时,才用 milkdiagram 画坐标轴与标注,并注明“示意图”;不要把折线冒充精确函数曲线。
             - 画不出可信坐标时,改用表格或文字说明,不要输出一张错位示意图。
 
             ## 5. 落纸规则
@@ -327,8 +312,8 @@ object BuiltinSkills {
 
     val interactiveVisuals = AgentSkill(
         id = "interactive_visuals",
-        name = "分步演示与数据图表",
-        summary = "milksteps / milkchart 的 DSL、示例、边界与自检",
+        name = "分步演示、图表与函数图",
+        summary = "milksteps / milkchart / milkplot 的 DSL、示例、边界与自检",
         content = """
             # 分步演示与数据图表
 
@@ -367,17 +352,33 @@ object BuiltinSkills {
             运算卷二 | 100
             ```
 
-            - type 只支持 bar / line。
+            - type 支持 bar / line / pie / area / stacked。
             - 每行「标签 | 数值」;标签可含中文与空格,最后一段必须是数值。
             - yMin/yMax 可选;省略时由数据自动留白。yMin 必须小于 yMax。
             - 不要自己计算坐标或输出 SVG;App 会生成坐标轴、刻度、网格与图例。
             - 数据必须来自用户提供的内容或明确计算;不要编造样本。
 
-            ## 3. 自检清单
+            ## 3. milkplot 函数图
+
+            **二次、三次、三角、指数、对数等函数图像一律用 milkplot,不要用 milksteps/milkchart
+            或 milkdiagram 的折线近似。** milkplot 由 App 按视口真实采样。
+
+            ```milkplot type="function" title="三次函数的关键点" xMin="-3" xMax="3" yMin="-4" yMax="4"
+            expr: x^3 - 3*x | color: accent | label: y=x³-3x
+            point: x=-1 | y=2 | label: 极大(-1,2)
+            point: x=1 | y=-2 | label: 极小(1,-2)
+            hline: y=0 | label: x 轴
+            ```
+
+            - 先声明视口;需要标零点/极值/切线时用 point 和 hline/vline。
+            - 不要用 3–5 个控制点的 polyline 冒充函数曲线。
+
+            ## 4. 自检清单
 
             - [ ] milksteps 每帧只有一个 <svg>,viewBox 合法,文字不越界。
             - [ ] 帧标题能说明本步在做什么;帧数不超过实际需要。
             - [ ] milkchart 类型正确,每行都有标签与数值,没有空数据。
+            - [ ] 函数图像用 milkplot,曲线由本地采样而不是折线近似。
             - [ ] 轴范围合理,标签没有长到无法阅读。
             - [ ] 没有 HTML/JS/脚本;没有把 SVG 原文贴到页面。
         """.trimIndent(),
@@ -524,7 +525,17 @@ object BuiltinSkills {
 
             - 表达式只走 FunctionGraph 白名单;不要写脚本;
             - 参数滑块只重算曲线,不重建整张卡;
+            - 二次/三次函数必须用 milkplot,不要用 milkinteractive/milkdiagram 的折线近似;
             - 先给预览,用户明确要求才插入当前页。
+
+            三次函数 + 关键点示例:
+
+            ```milkplot type="function" title="y=x³-3x 的零点与极值" xMin="-3" xMax="3" yMin="-4" yMax="4"
+            expr: x^3 - 3*x | color: accent | label: y=x³-3x
+            point: x=-1 | y=2 | label: 极大(-1,2)
+            point: x=1 | y=-2 | label: 极小(1,-2)
+            hline: y=0 | label: x 轴
+            ```
 
             ## 3. 自检清单
 

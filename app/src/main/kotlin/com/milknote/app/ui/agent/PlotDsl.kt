@@ -403,7 +403,7 @@ object PlotEvaluator {
     fun build(
         document: PlotDocument,
         sliderValues: Map<String, Double> = emptyMap(),
-        samples: Int = 260,
+        samples: Int = 600,
     ): PlotModel {
         if (document.hasError) {
             return PlotModel(
