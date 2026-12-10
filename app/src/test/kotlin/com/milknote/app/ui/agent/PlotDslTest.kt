@@ -117,6 +117,24 @@ class PlotDslTest {
     }
 
     @Test
+    fun `四次函数同样使用真实采样`() {
+        val doc = PlotDsl.parse(
+            "expr: 0.25*x^4 - 2*x^2 | color: accent",
+            titleHint = "四次函数",
+            xMinHint = "-4",
+            xMaxHint = "4",
+            yMinHint = "-6",
+            yMaxHint = "8",
+        )
+        val model = PlotEvaluator.build(doc)
+        val points = model.curves.first().segments.sumOf { it.size }
+        assertTrue("四次函数采样点应足够密,实际 $points", points >= 500)
+        val svg = PlotSvgBuilder.build(model).svg
+        assertNotNull(svg)
+        assertTrue(svg!!.contains("<polyline"))
+    }
+
+    @Test
     fun `密度模板生成网格`() {
         val doc = PlotDsl.parse(
             "",

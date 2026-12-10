@@ -30,7 +30,7 @@ object Intents {
             "围栏块只用于真正的代码或示意图/文档块,数学公式不得放进围栏块。\n" +
             "【示意图】用户要画示意图时,先输出一个围栏块并在首行写 milkdiagram 标记(可带 title/style)," +
             "块内只放受控 SVG;这是给用户预览,不要直接改纸。\n" +
-            "【函数图像】二次、三次、三角、指数、对数等函数图像必须用 ```milkplot 块(或 insert_function_graph 工具)," +
+            "【函数图像】所有函数图像(任意次多项式,包括四次及以上;以及分式、根式、三角、指数、对数、分段函数等)必须用 ```milkplot 块(或 insert_function_graph 工具)," +
             "由本地真实采样曲线;不要用 milkdiagram 的少量折线/贝塞尔控制点近似,也不要用直线段拼函数曲线。" +
             "milkplot 先声明视口,再写 expr/shade/hline/vline/point;只有用户明确要手绘示意图时才用 milkdiagram 画坐标轴与标注。\n" +
             "【交互内容】测验用 ```milkquiz 围栏(可带 title/total),分步演示用 ```milksteps" +
@@ -143,7 +143,7 @@ object PromptEngine {
                 sb.append("- 画图前先 read_skill('diagram_authoring'),按白名单元素/属性与内置箭头书写。\n")
             }
             sb.append("- 只有用户明确说“画到这一页/插到纸上”时才建议插入;首版插入由用户点击卡片按钮完成,不要声称已改纸。\n")
-            sb.append("- 二次/三次/三角等函数图像用 ```milkplot(本地真实采样),不要用 milkdiagram 的少量折线/贝塞尔近似。\n")
+            sb.append("- 所有函数图像(含四次及以上多项式、分式、三角、指数、对数、分段函数)用 ```milkplot(本地真实采样),不要用 milkdiagram 的少量折线/贝塞尔近似。\n")
             sb.append("- milkplot 先声明视口,再写 expr/shade/hline/vline/point;只有用户明确要手绘示意图时才用 milkdiagram 画坐标轴与标注。\n")
             sb.append("- 图中文字用简体中文与 Unicode 数学符号;不要用 foreignObject/style/外部图片。\n")
         }
@@ -209,7 +209,7 @@ object PromptEngine {
             }
             if (BuiltinTools.INSERT_FUNCTION_GRAPH_TOOL_ID in toolNames) {
                 sb.append("- 用户要求画函数图像,或直观图像明显有助于解释时,用 insert_function_graph ")
-                sb.append("一次画 1-6 条曲线并插入当前页;二次/三次函数、零点/极值/切线图优先用本工具,")
+                sb.append("一次画 1-6 条曲线并插入当前页;所有函数图像(含四次及以上多项式)、零点/极值/切线图优先用本工具,")
                 sb.append("不要用 milkdiagram 的少量折线近似;也不要用 Markdown/文字描述冒充函数图像。\n")
             }
             if (toolNames.any { it.startsWith("add_page") || it.startsWith("delete_page") || it.startsWith("insert_") || it.startsWith("list_page") || it.startsWith("modify_page") }) {

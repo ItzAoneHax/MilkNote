@@ -205,16 +205,18 @@ object BuiltinSkills {
 
             ### 4.6 函数图像
 
-            **二次、三次、三角、指数、对数等函数图像一律用 ```milkplot,不要用 milkdiagram 的折线
-            或少量贝塞尔控制点近似。** milkplot 由 App 按视口真实采样,曲线不会变成直线段。
+            **所有函数图像(任意次多项式、分式、根式、三角、指数、对数、分段函数等)一律用 ```milkplot,
+            不要用 milkdiagram 的折线或少量贝塞尔控制点近似。** milkplot 由 App 按视口真实采样,曲线不会变成直线段。
 
-            ```milkplot type="function" title="二次与三次函数" xMin="-3" xMax="3" yMin="-10" yMax="10"
+            ```milkplot type="function" title="多项式函数示例（二次/三次/四次）" xMin="-3" xMax="3" yMin="-10" yMax="10"
             expr: x^2 - 2*x - 3 | color: accent | label: y=x²-2x-3
             expr: x^3 | color: green | label: y=x³
+            expr: 0.25*x^4 - 2*x^2 | color: red | label: y=0.25x⁴-2x²
             hline: y=0 | label: x 轴
             ```
 
-            - 先声明能同时容纳所有关键点的视口;二次函数把顶点、零点放进视口,三次函数注意两端快速增长。
+            - 先声明能同时容纳所有关键点的视口;多项式函数把顶点、零点、极值放进视口,高次函数注意两端快速增长。
+            - 示例只演示二次/三次/四次;五次及以上、分式、三角、分段函数同样用 milkplot。
             - 需要标关键点时用 `point: x=... | y=... | label=...`;需要渐近线/参考线时用 `hline`/`vline`。
             - 只有用户明确要“手绘示意图”时,才用 milkdiagram 画坐标轴与标注,并注明“示意图”;不要把折线冒充精确函数曲线。
             - 画不出可信坐标时,改用表格或文字说明,不要输出一张错位示意图。
@@ -360,12 +362,13 @@ object BuiltinSkills {
 
             ## 3. milkplot 函数图
 
-            **二次、三次、三角、指数、对数等函数图像一律用 milkplot,不要用 milksteps/milkchart
-            或 milkdiagram 的折线近似。** milkplot 由 App 按视口真实采样。
+            **所有函数图像(任意次多项式、分式、根式、三角、指数、对数、分段函数等)一律用 milkplot,
+            不要用 milksteps/milkchart 或 milkdiagram 的折线近似。** milkplot 由 App 按视口真实采样。
 
             ```milkplot type="function" title="三次函数的关键点" xMin="-3" xMax="3" yMin="-4" yMax="4"
             expr: x^3 - 3*x | color: accent | label: y=x³-3x
             point: x=-1 | y=2 | label: 极大(-1,2)
+            point: x=0 | y=0 | label: 零点(0,0)
             point: x=1 | y=-2 | label: 极小(1,-2)
             hline: y=0 | label: x 轴
             ```
@@ -525,15 +528,16 @@ object BuiltinSkills {
 
             - 表达式只走 FunctionGraph 白名单;不要写脚本;
             - 参数滑块只重算曲线,不重建整张卡;
-            - 二次/三次函数必须用 milkplot,不要用 milkinteractive/milkdiagram 的折线近似;
+            - 所有函数图像(含四次及以上多项式)必须用 milkplot,不要用 milkinteractive/milkdiagram 的折线近似;
             - 先给预览,用户明确要求才插入当前页。
 
-            三次函数 + 关键点示例:
+            高次多项式 + 关键点示例(四次及以上同样适用):
 
-            ```milkplot type="function" title="y=x³-3x 的零点与极值" xMin="-3" xMax="3" yMin="-4" yMax="4"
-            expr: x^3 - 3*x | color: accent | label: y=x³-3x
-            point: x=-1 | y=2 | label: 极大(-1,2)
-            point: x=1 | y=-2 | label: 极小(1,-2)
+            ```milkplot type="function" title="y=0.25x⁴-2x² 的关键点" xMin="-4" xMax="4" yMin="-6" yMax="8"
+            expr: 0.25*x^4 - 2*x^2 | color: accent | label: y=0.25x⁴-2x²
+            point: x=-2 | y=-4 | label: 极小(-2,-4)
+            point: x=0 | y=0 | label: 驻点(0,0)
+            point: x=2 | y=-4 | label: 极小(2,-4)
             hline: y=0 | label: x 轴
             ```
 
