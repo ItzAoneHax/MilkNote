@@ -106,6 +106,18 @@ data class ToolTrace(
     enum class Status { PENDING_CONFIRM, RUNNING, DONE, DENIED, ERROR }
 }
 
+/** 助手消息内的有序片段:文本与工具/技能调用按实际发生顺序穿插。 */
+@Serializable
+data class AssistantSegment(
+    val kind: Kind,
+    val text: String = "",
+    val trace: ToolTrace? = null,
+    val round: Int = 0,
+) {
+    @Serializable
+    enum class Kind { TEXT, TOOL }
+}
+
 /** 待用户确认的工具调用(高危操作或需显式授权的数据读取) */
 data class PendingToolConfirmation(
     val callId: String,

@@ -197,7 +197,8 @@ object PromptEngine {
             sb.append("可用工具:").append(enabledTools.joinToString("、") { it.name }).append("。\n")
             sb.append("- 只在确实需要时调用工具,不要为简单问题滥用。\n")
             if ("calculate" in toolNames) {
-                sb.append("- 复杂算式必须用 calculate 验算,不要心算;多步计算可复用变量。\n")
+                sb.append("- 复杂算式必须用 calculate 验算,不要心算;多步计算可复用变量,能合并成一个多语句表达式时优先合并;")
+                sb.append("需要分项结果时用 expressions 数组一次批量计算,避免多轮往返。\n")
             }
             if ("web_search" in toolNames) {
                 sb.append("- 只有需要外部资料、最新信息或你无法确定的事实时才用 web_search,并在回答中标注来源链接。\n")

@@ -351,7 +351,7 @@ class CalculateToolSymbolicTest {
     }
 
     @Test
-    fun `schema 声明 operation 枚举与新参数且仅 expression 必填`() {
+    fun `schema 声明 operation 枚举与批量参数`() {
         val spec = registry.get("calculate")!!.spec
         val schema = toolParameterSchema(spec.parameters)
         val properties = schema["properties"]!!.jsonObject
@@ -362,12 +362,16 @@ class CalculateToolSymbolicTest {
             listOf("evaluate", "solve", "derivative", "integrate", "definite_integral", "simplify"),
             operation["enum"]!!.jsonArray.map { it.jsonPrimitive.content },
         )
-        for (name in listOf("variable", "variables", "lower", "upper", "precision")) {
+        for (name in listOf("expression", "expressions", "variable", "variables", "lower", "upper", "precision")) {
             assertTrue("缺少参数 $name", properties.containsKey(name))
         }
         assertEquals(
-            listOf("expression"),
-            schema["required"]!!.jsonArray.map { it.jsonPrimitive.content },
+            "array",
+            properties["expressions"]!!.jsonObject["type"]!!.jsonPrimitive.content,
+        )
+        // expression 与 expressions 二选一,由 execute 校验至少给一个
+        assertTrue(
+            schema["required"]?.jsonArray?.isEmpty() ?: true,
         )
 
         // 三协议共用同一份 WireToolDef 声明

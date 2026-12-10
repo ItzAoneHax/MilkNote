@@ -956,6 +956,73 @@ class AgentControllerToolLoopTest {
     }
 
     @Test
+    fun `文本与工具轨迹按发生顺序穿插并可恢复`() = runTest {
+        val rig = rig(CoroutineScope(StandardTestDispatcher(testScheduler))) { _, i ->
+            if (i == 0) {
+                listOf(
+                    ChatEvent.Delta("我先算一下"),
+                    ChatEvent.ToolCallReady(ToolCall("c1", "calculate", """{"expression":"2+2"}""")),
+                    ChatEvent.Done("tool_calls"),
+                )
+            } else {
+                listOf(ChatEvent.Delta("答案是 4"), ChatEvent.Done("stop"))
+            }
+        }
+        val controller = rig.controller
+        controller.openDrawer(PageRef("nb1", "p0001"))
+        controller.sendWithIntent(Intents.Id.EXPLAIN)
+        advanceUntilIdle()
+
+        val last = controller.state.value.messages.last()
+        assertEquals(
+            listOf(
+                AssistantSegment.Kind.TEXT,
+                AssistantSegment.Kind.TOOL,
+                AssistantSegment.Kind.TEXT,
+            ),
+            last.segments.map { it.kind },
+        )
+        assertTrue(last.segments[0].text.contains("我先算一下"))
+        assertEquals("c1", last.segments[1].trace?.callId)
+        assertTrue(last.segments[2].text.contains("答案是 4"))
+
+        controller.closeDrawer()
+        controller.openDrawer(PageRef("nb1", "p0001"))
+        val restored = controller.state.value.messages.last()
+        assertEquals(3, restored.segments.size)
+        assertEquals(AssistantSegment.Kind.TOOL, restored.segments[1].kind)
+        assertEquals("数学计算", restored.segments[1].trace?.displayName)
+    }
+
+    @Test
+    fun `calculate 单次调用批量计算多个表达式`() = runTest {
+        val rig = rig(CoroutineScope(StandardTestDispatcher(testScheduler))) { _, i ->
+            if (i == 0) {
+                listOf(
+                    ChatEvent.ToolCallReady(
+                        ToolCall("c1", "calculate", """{"expressions":["1+1","2+2","sqrt(9)"]}"""),
+                    ),
+                    ChatEvent.Done("tool_calls"),
+                )
+            } else {
+                listOf(ChatEvent.Delta("批量完成"), ChatEvent.Done("stop"))
+            }
+        }
+        val controller = rig.controller
+        controller.openDrawer(PageRef("nb1", "p0001"))
+        controller.sendWithIntent(Intents.Id.EXPLAIN)
+        advanceUntilIdle()
+
+        val trace = controller.state.value.messages.last().toolTraces.single()
+        assertEquals(ToolTrace.Status.DONE, trace.status)
+        assertTrue(trace.resultSummary.contains("批量 3/3"))
+        assertTrue(trace.output.contains("1+1"))
+        assertTrue(trace.output.contains("2+2"))
+        assertTrue(trace.output.contains("sqrt(9)"))
+        assertTrue(trace.output.contains("3"))
+    }
+
+    @Test
     fun `read_skill返回内置技能正文`() = runTest {
         val rig = rig(CoroutineScope(StandardTestDispatcher(testScheduler))) { _, i ->
             if (i == 0) {

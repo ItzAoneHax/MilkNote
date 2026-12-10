@@ -128,12 +128,14 @@ import androidx.compose.ui.unit.dp
 import com.milknote.agent.AgentError
 import com.milknote.agent.AgentMessage
 import com.milknote.agent.AgentUiState
+import com.milknote.agent.AssistantSegment
 import com.milknote.agent.Attachment
 import com.milknote.agent.DiagramInsertRequest
 import com.milknote.agent.DraftAttachment
 import com.milknote.agent.Intents
 import com.milknote.agent.PageRef
 import com.milknote.agent.ReasoningEffort
+import com.milknote.agent.ToolTrace
 import com.milknote.agent.UiMessage
 import com.milknote.app.agent.AgentBridge
 import com.milknote.app.agent.AppNotebookWorkspacePort
@@ -1913,16 +1915,12 @@ private fun AssistantMessage(
             ReasoningBlock(msg, onExpandChanged = onToggleReasoning)
             Spacer(Modifier.height(10.dp))
         }
-        // 工具调用轨迹:逐条调用与结果,展开看参数与输出
-        if (msg.toolTraces.isNotEmpty()) {
-            MilkToolTraceList(msg.toolTraces)
-            Spacer(Modifier.height(8.dp))
-        }
         when {
-            msg.streaming && msg.text.isBlank() && msg.reasoning.isBlank() && msg.toolTraces.isEmpty() ->
-                ThinkingDots()
+            msg.streaming && msg.text.isBlank() && msg.reasoning.isBlank() &&
+                msg.toolTraces.isEmpty() && msg.segments.isEmpty() -> ThinkingDots()
+
             else -> {
-                if (msg.text.isNotBlank()) {
+                if (msg.text.isNotBlank() || msg.segments.isNotEmpty()) {
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -1934,74 +1932,35 @@ private fun AssistantMessage(
                             }
                             .testTag("agent-assistant-message-${msg.id}"),
                     ) {
-                        MilkMarkdownView(
-                            text = msg.text,
-                            streaming = msg.streaming,
-                            onFormulaClick = { latex ->
-                                onPreview(
-                                    AgentPreviewTarget.Markdown(
-                                        title = "公式预览",
-                                        content = latex,
-                                        docType = MarkdownLite.GeneratedDocType.LATEX,
-                                        canSaveToNotes = false,
-                                        canSaveCard = true,
-                                    ),
-                                )
-                            },
-                            onPreviewDocument = { document -> onPreview(document.toPreviewTarget()) },
-                            onSaveDocumentToNotes = { document -> onWriteToNotes(document.content) },
-                            onSaveDocumentCard = { document -> onSaveCard(document.content) },
-                            onExportDocument = { document ->
-                                scope.launch {
-                                    val ok = exportGeneratedDocument(context, document)
-                                    if (!ok) onToast("导出失败")
+                        if (msg.segments.isNotEmpty()) {
+                            AssistantTimeline(
+                                segments = msg.segments,
+                                streaming = msg.streaming,
+                                state = state,
+                                onSaveCard = onSaveCard,
+                                onWriteToNotes = onWriteToNotes,
+                                onPreview = onPreview,
+                                onToast = onToast,
+                            )
+                        } else {
+                            Column {
+                                if (msg.toolTraces.isNotEmpty()) {
+                                    MilkToolTraceList(msg.toolTraces)
+                                    Spacer(Modifier.height(8.dp))
                                 }
-                            },
-                            onPreviewDiagram = { block ->
-                                scope.launch {
-                                    val target = diagramPreviewTarget(block)
-                                    if (target != null) onPreview(target) else onToast("示意图预览失败")
-                                }
-                            },
-                            onInsertDiagram = { block ->
-                                scope.launch {
-                                    val result = insertDiagramToPage(block, state.boundPage)
-                                    onToast(
-                                        result.fold(
-                                            onSuccess = { "已插入示意图" },
-                                            onFailure = { it.message ?: "插入示意图失败" },
-                                        ),
+                                if (msg.text.isNotBlank()) {
+                                    AssistantMarkdown(
+                                        text = msg.text,
+                                        streaming = msg.streaming,
+                                        state = state,
+                                        onSaveCard = onSaveCard,
+                                        onWriteToNotes = onWriteToNotes,
+                                        onPreview = onPreview,
+                                        onToast = onToast,
                                     )
                                 }
-                            },
-                            sessionId = state.currentSessionId,
-                            notebookId = state.boundPage?.notebookId,
-                            onPreviewVisualImage = { title, subtitle, bytes ->
-                                onPreview(
-                                    AgentPreviewTarget.Image(
-                                        title = title,
-                                        subtitle = subtitle,
-                                        bytes = bytes,
-                                    ),
-                                )
-                            },
-                            onInsertSvg = { svg, title, style ->
-                                scope.launch {
-                                    val result = insertSvgToPage(svg, title, style, state.boundPage)
-                                    onToast(
-                                        result.fold(
-                                            onSuccess = { "已插入当前页" },
-                                            onFailure = { it.message ?: "插入失败" },
-                                        ),
-                                    )
-                                }
-                            },
-                            onQuizSubmitted = { summary -> agent.recordQuizSummary(summary) },
-                            onLessonGate = { gate ->
-                                agent.setDraftText("请开始：${gate.label}")
-                                agent.send()
-                            },
-                        )
+                            }
+                        }
                         MessageActionMenu(
                             expanded = menuOpen,
                             offset = menuOffset,
@@ -2020,7 +1979,7 @@ private fun AssistantMessage(
                         )
                     }
                 }
-                if (msg.streaming && msg.text.isNotBlank()) {
+                if (msg.streaming && (msg.text.isNotBlank() || msg.segments.isNotEmpty())) {
                     Spacer(Modifier.height(6.dp))
                     PulsingDot(color = cs.primary, active = true)
                 }
@@ -2147,6 +2106,129 @@ private fun AssistantMessage(
             )
         }
     }
+}
+
+@Composable
+private fun AssistantTimeline(
+    segments: List<AssistantSegment>,
+    streaming: Boolean,
+    state: AgentUiState,
+    onSaveCard: (String) -> Unit,
+    onWriteToNotes: (String) -> Unit,
+    onPreview: (AgentPreviewTarget) -> Unit,
+    onToast: (String) -> Unit,
+) {
+    val lastTextIndex = segments.indexOfLast { it.kind == AssistantSegment.Kind.TEXT }
+    Column(verticalArrangement = Arrangement.spacedBy(MilkSpace.xs)) {
+        var index = 0
+        while (index < segments.size) {
+            val segment = segments[index]
+            if (segment.kind == AssistantSegment.Kind.TEXT) {
+                if (segment.text.isNotBlank()) {
+                    AssistantMarkdown(
+                        text = segment.text,
+                        streaming = streaming && index == lastTextIndex,
+                        state = state,
+                        onSaveCard = onSaveCard,
+                        onWriteToNotes = onWriteToNotes,
+                        onPreview = onPreview,
+                        onToast = onToast,
+                    )
+                }
+                index++
+            } else {
+                val traces = ArrayList<ToolTrace>()
+                while (index < segments.size && segments[index].kind == AssistantSegment.Kind.TOOL) {
+                    segments[index].trace?.let(traces::add)
+                    index++
+                }
+                if (traces.isNotEmpty()) MilkToolTraceList(traces)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssistantMarkdown(
+    text: String,
+    streaming: Boolean,
+    state: AgentUiState,
+    onSaveCard: (String) -> Unit,
+    onWriteToNotes: (String) -> Unit,
+    onPreview: (AgentPreviewTarget) -> Unit,
+    onToast: (String) -> Unit,
+) {
+    val agent = ServiceLocator.agentController
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    MilkMarkdownView(
+        text = text,
+        streaming = streaming,
+        onFormulaClick = { latex ->
+            onPreview(
+                AgentPreviewTarget.Markdown(
+                    title = "公式预览",
+                    content = latex,
+                    docType = MarkdownLite.GeneratedDocType.LATEX,
+                    canSaveToNotes = false,
+                    canSaveCard = true,
+                ),
+            )
+        },
+        onPreviewDocument = { document -> onPreview(document.toPreviewTarget()) },
+        onSaveDocumentToNotes = { document -> onWriteToNotes(document.content) },
+        onSaveDocumentCard = { document -> onSaveCard(document.content) },
+        onExportDocument = { document ->
+            scope.launch {
+                val ok = exportGeneratedDocument(context, document)
+                if (!ok) onToast("导出失败")
+            }
+        },
+        onPreviewDiagram = { block ->
+            scope.launch {
+                val target = diagramPreviewTarget(block)
+                if (target != null) onPreview(target) else onToast("示意图预览失败")
+            }
+        },
+        onInsertDiagram = { block ->
+            scope.launch {
+                val result = insertDiagramToPage(block, state.boundPage)
+                onToast(
+                    result.fold(
+                        onSuccess = { "已插入示意图" },
+                        onFailure = { it.message ?: "插入示意图失败" },
+                    ),
+                )
+            }
+        },
+        sessionId = state.currentSessionId,
+        notebookId = state.boundPage?.notebookId,
+        onPreviewVisualImage = { title, subtitle, bytes ->
+            onPreview(
+                AgentPreviewTarget.Image(
+                    title = title,
+                    subtitle = subtitle,
+                    bytes = bytes,
+                ),
+            )
+        },
+        onInsertSvg = { svg, title, style ->
+            scope.launch {
+                val result = insertSvgToPage(svg, title, style, state.boundPage)
+                onToast(
+                    result.fold(
+                        onSuccess = { "已插入当前页" },
+                        onFailure = { it.message ?: "插入失败" },
+                    ),
+                )
+            }
+        },
+        onQuizSubmitted = { summary -> agent.recordQuizSummary(summary) },
+        onLessonGate = { gate ->
+            agent.setDraftText("请开始：${gate.label}")
+            agent.send()
+        },
+    )
 }
 
 @Composable

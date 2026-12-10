@@ -152,6 +152,8 @@ data class AgentMessage(
     val generationMs: Long = 0L,
     /** 本轮工具调用轨迹(随消息落盘,重开会话可回看) */
     val toolTraces: List<ToolTrace> = emptyList(),
+    /** 文本/工具调用的有序时间线;旧会话为空时回退到 text + toolTraces */
+    val segments: List<AssistantSegment> = emptyList(),
 ) {
     enum class Role { USER, ASSISTANT }
 

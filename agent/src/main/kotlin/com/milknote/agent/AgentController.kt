@@ -28,6 +28,7 @@ data class UiMessage(
     val anchor: Rect4? = null,          // 首条用户消息的选区(贴批注锚点)
     val generationMs: Long = 0L,        // 首 token → 完成耗时(ms;0=未测量)
     val toolTraces: List<ToolTrace> = emptyList(),
+    val segments: List<AssistantSegment> = emptyList(),
 )
 
 data class AgentUiState(
@@ -869,6 +870,7 @@ class AgentController(
         insertedAnnotationId = insertedAnnotationId,
         generationMs = generationMs,
         toolTraces = toolTraces,
+        segments = segments,
     )
 
     // ==================== 框选(§4.2 → 附件) ====================
@@ -1650,6 +1652,7 @@ class AgentController(
             val text = StringBuilder()
             val thinking = StringBuilder()
             val traces = ArrayList<ToolTrace>()
+            val segments = ArrayList<AssistantSegment>()
             var usagePrompt = 0
             var usageCompletion = 0
             var request = req
@@ -1688,9 +1691,55 @@ class AgentController(
 
             fun tracesSnapshot(): List<ToolTrace> = traces.toList()
 
+            /** 文本/工具片段按真实发生顺序写入 segments;旧字段仍保留以兼容历史。 */
+            fun publishSegments() {
+                replaceAssistant {
+                    it.copy(
+                        text = text.toString(),
+                        toolTraces = tracesSnapshot(),
+                        segments = segments.toList(),
+                    )
+                }
+            }
+
+            fun upsertTextSegment(roundIndex: Int, value: String) {
+                if (value.isEmpty()) return
+                val index = segments.indexOfFirst {
+                    it.kind == AssistantSegment.Kind.TEXT && it.round == roundIndex
+                }
+                if (index >= 0) {
+                    segments[index] = segments[index].copy(text = value)
+                } else {
+                    segments.add(
+                        AssistantSegment(
+                            kind = AssistantSegment.Kind.TEXT,
+                            text = value,
+                            round = roundIndex,
+                        ),
+                    )
+                }
+            }
+
+            fun upsertTraceSegment(trace: ToolTrace) {
+                val index = segments.indexOfFirst {
+                    it.kind == AssistantSegment.Kind.TOOL && it.trace?.callId == trace.callId
+                }
+                if (index >= 0) {
+                    segments[index] = segments[index].copy(trace = trace)
+                } else {
+                    segments.add(
+                        AssistantSegment(
+                            kind = AssistantSegment.Kind.TOOL,
+                            trace = trace,
+                            round = round,
+                        ),
+                    )
+                }
+            }
+
             fun applyTraces() {
-                val snapshot = tracesSnapshot()
-                replaceAssistant { it.copy(toolTraces = snapshot) }
+                traces.forEach { upsertTraceSegment(it) }
+                publishSegments()
             }
 
             fun accumulatedUsage(): ChatEvent.Usage? =
@@ -1723,13 +1772,14 @@ class AgentController(
                         completionTokens = usage.completionTokens,
                         generationMs = genMs,
                         toolTraces = snapshot,
+                        segments = segments.toList(),
                     )
                 }
                 update { it.copy(phase = AgentMessage.Phase.DONE) }
                 persistWith(
                     userMsg, asstMsg, text.toString(), AgentMessage.Phase.DONE, intent, usage,
                     model.id, thinking.toString(), genMs, usage.promptTokens, usage.completionTokens, snapshot,
-                    binding, timestampTouched,
+                    segments.toList(), binding, timestampTouched,
                 )
             }
 
@@ -1751,6 +1801,7 @@ class AgentController(
                         phase = AgentMessage.Phase.FAILED,
                         generationMs = genMs,
                         toolTraces = snapshot,
+                        segments = segments.toList(),
                     )
                 }
                 update { it.copy(phase = AgentMessage.Phase.FAILED, error = error) }
@@ -1758,7 +1809,7 @@ class AgentController(
                     userMsg, asstMsg, text.toString(), AgentMessage.Phase.FAILED, intent, usage,
                     model.id, thinking.toString(), genMs,
                     usage?.promptTokens ?: 0, usage?.completionTokens ?: 0, snapshot,
-                    binding, timestampTouched,
+                    segments.toList(), binding, timestampTouched,
                 )
             }
 
@@ -1780,6 +1831,7 @@ class AgentController(
                         phase = AgentMessage.Phase.INTERRUPTED,
                         generationMs = genMs,
                         toolTraces = snapshot,
+                        segments = segments.toList(),
                     )
                 }
                 update { it.copy(phase = AgentMessage.Phase.INTERRUPTED) }
@@ -1787,7 +1839,7 @@ class AgentController(
                     userMsg, asstMsg, text.toString(), AgentMessage.Phase.INTERRUPTED, intent, usage,
                     model.id, thinking.toString(), genMs,
                     usage?.promptTokens ?: 0, usage?.completionTokens ?: 0, snapshot,
-                    binding, timestampTouched,
+                    segments.toList(), binding, timestampTouched,
                 )
             }
 
@@ -1825,7 +1877,14 @@ class AgentController(
                                 gotDelta = true
                                 if (generationFirstTokenAt == 0L) generationFirstTokenAt = clockMs()
                                 text.append(ev.text)
-                                replaceAssistant { it.copy(text = text.toString(), streaming = true) }
+                                upsertTextSegment(round, text.substring(roundStart))
+                                replaceAssistant {
+                                    it.copy(
+                                        text = text.toString(),
+                                        segments = segments.toList(),
+                                        streaming = true,
+                                    )
+                                }
                             }
                             is ChatEvent.ToolCallReady -> {
                                 gotDelta = true   // 工具调用同样是已计费内容
@@ -2168,6 +2227,7 @@ class AgentController(
         promptTokens: Int = usage?.promptTokens ?: 0,
         completionTokens: Int = usage?.completionTokens ?: 0,
         toolTraces: List<ToolTrace> = emptyList(),
+        segments: List<AssistantSegment> = emptyList(),
         binding: TurnBinding,
         timestampsTouched: Boolean,
     ) {
@@ -2185,6 +2245,7 @@ class AgentController(
                 phase = phase.name,
                 generationMs = generationMs,
                 toolTraces = toolTraces,
+                segments = segments,
             )
             val messages = (s.messages.filter { it.id != userMsg.id && it.id != asstMsg.id } + u + a)
                 .sortedBy { it.sentAt }
@@ -2241,7 +2302,7 @@ class AgentController(
                     attachments = ui.attachments, intent = ui.intent?.name, modelId = ui.modelId,
                     promptTokens = ui.promptTokens, completionTokens = ui.completionTokens,
                     phase = ui.phase.name, generationMs = ui.generationMs,
-                    toolTraces = ui.toolTraces,
+                    toolTraces = ui.toolTraces, segments = ui.segments,
                 )
             }
         session = s.copy(messages = messages, updatedAt = clockMs())

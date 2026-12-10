@@ -114,12 +114,23 @@ object BuiltinTools {
             defaultDescription = "计算、化简、解方程与微积分。operation=evaluate(默认)时精确计算表达式,支持变量、" +
                 "常用函数、阶乘与多语句(分号分隔);simplify 化简表达式;solve 解一元一次/二次方程或线性方程组" +
                 "(方程组在 expression 内用分号或换行分隔,并给 variables 例如 x,y);derivative 求导;" +
-                "integrate 求不定积分;definite_integral 求定积分(需 lower/upper)。复杂算式请用它验算,不要心算。",
+                "integrate 求不定积分;definite_integral 求定积分(需 lower/upper)。" +
+                "一次需要多个计算时优先合并成一个多语句表达式;需要分项结果时用 expressions 数组批量,避免多次往返。" +
+                "复杂算式请用它验算,不要心算。",
             category = ToolCategory.COMPUTE,
             defaultEnabled = true,
             defaultRequireConfirmation = false,
             parameters = listOf(
-                ToolParameter("expression", "string", "数学表达式或方程,例如 sqrt(3^2+4^2) 或 x+y=5; x-y=1", required = true),
+                ToolParameter(
+                    "expression", "string",
+                    "单个数学表达式或方程;与 expressions 二选一,批量时留空",
+                    required = false,
+                ),
+                ToolParameter(
+                    "expressions", "array",
+                    "同一次调用内批量计算的多个表达式/方程;evaluate 时逐条返回结果",
+                    required = false, itemType = "string",
+                ),
                 ToolParameter("precision", "integer", "保留的小数位数,默认 10,范围 0-15", required = false),
                 ToolParameter(
                     "operation", "string", "操作类型,默认 evaluate",
@@ -135,7 +146,9 @@ object BuiltinTools {
         )
 
         override fun describeAction(args: JsonObject, ctx: ToolContext): String {
-            val expression = ToolArgs.string(args, "expression") ?: "表达式"
+            val batch = ToolArgs.stringList(args, "expressions")
+            if (batch.size > 1) return "批量计算 ${batch.size} 个表达式"
+            val expression = ToolArgs.string(args, "expression") ?: batch.firstOrNull() ?: "表达式"
             return when ((ToolArgs.string(args, "operation") ?: "evaluate").lowercase()) {
                 "solve" -> "求解方程 $expression"
                 "derivative" -> "求导 $expression"
@@ -147,10 +160,51 @@ object BuiltinTools {
         }
 
         override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolExecResult {
-            val expression = ToolArgs.string(args, "expression")
-                ?: return ToolExecResult(false, "缺少 expression 参数")
             val precision = (ToolArgs.int(args, "precision") ?: 10).coerceIn(0, 15)
             val operation = (ToolArgs.string(args, "operation") ?: "evaluate").trim().lowercase()
+            val batch = ToolArgs.stringList(args, "expressions")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .ifEmpty {
+                    listOfNotNull(
+                        ToolArgs.string(args, "expression")?.trim()?.takeIf { it.isNotEmpty() },
+                    )
+                }
+            if (batch.isEmpty()) {
+                return ToolExecResult(false, "缺少 expression 或 expressions 参数", "缺少表达式")
+            }
+            if (batch.size == 1) {
+                return runOne(batch.first(), precision, operation, args)
+            }
+            val results = batch.map { expression ->
+                runCatching { runOne(expression, precision, operation, args) }
+                    .getOrElse { error ->
+                        ToolExecResult(false, error.message ?: "计算失败", "计算失败")
+                    }
+            }
+            val okCount = results.count { it.ok }
+            val output = buildString {
+                append("批量结果（").append(batch.size).append(" 项）:\n")
+                results.forEachIndexed { index, result ->
+                    append(index + 1).append(". ").append(batch[index]).append('\n')
+                    append("   ")
+                        .append(if (result.ok) result.output else "失败:" + result.output)
+                        .append('\n')
+                }
+            }.trimEnd()
+            return ToolExecResult(
+                ok = okCount > 0,
+                output = output,
+                summary = "批量 $okCount/${batch.size} 项",
+            )
+        }
+
+        private fun runOne(
+            expression: String,
+            precision: Int,
+            operation: String,
+            args: JsonObject,
+        ): ToolExecResult {
             return try {
                 when (operation) {
                     "evaluate" -> evaluateNumeric(expression, precision)
