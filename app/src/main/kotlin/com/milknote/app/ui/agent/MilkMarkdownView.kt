@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.milknote.app.di.ServiceLocator
 import com.milknote.app.ui.common.MilkIcons
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -98,6 +99,7 @@ fun MilkMarkdownView(
     onPreviewVisualImage: ((title: String, subtitle: String, bytes: ByteArray) -> Unit)? = null,
     onInsertSvg: ((svg: String, title: String?, style: String) -> Unit)? = null,
     onQuizSubmitted: ((summary: String) -> Unit)? = null,
+    onLessonGate: ((LessonGateView) -> Unit)? = null,
 ) {
     val blocks = remember(text) { MarkdownLite.parse(text) }
     val actions = MarkdownActions(
@@ -115,6 +117,7 @@ fun MilkMarkdownView(
         onPreviewVisualImage = onPreviewVisualImage,
         onInsertSvg = onInsertSvg,
         onQuizSubmitted = onQuizSubmitted,
+        onLessonGate = onLessonGate,
     )
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -139,6 +142,7 @@ private class MarkdownActions(
     val onPreviewVisualImage: ((title: String, subtitle: String, bytes: ByteArray) -> Unit)? = null,
     val onInsertSvg: ((svg: String, title: String?, style: String) -> Unit)? = null,
     val onQuizSubmitted: ((summary: String) -> Unit)? = null,
+    val onLessonGate: ((LessonGateView) -> Unit)? = null,
 )
 
 @Composable
@@ -177,6 +181,7 @@ private fun MilkMarkdownBlock(
             blockIndex = blockIndex,
             sessionId = actions.sessionId,
             notebookId = actions.notebookId,
+            learningStore = ServiceLocator.learningStore,
             onSubmitSummary = actions.onQuizSubmitted,
         )
         is MarkdownLite.Block.Steps -> StepsCard(
@@ -188,11 +193,32 @@ private fun MilkMarkdownBlock(
         )
         is MarkdownLite.Block.Chart -> ChartCard(
             block = block,
+            notebookId = actions.notebookId,
+            learningStore = ServiceLocator.learningStore,
             onPreview = actions.onPreviewVisualImage,
             onInsert = actions.onInsertSvg?.let { insert ->
                 { svg, title -> insert(svg, title, "print") }
             },
         )
+        is MarkdownLite.Block.Lesson -> LessonCard(
+            block = block,
+            notebookId = actions.notebookId,
+            onGate = actions.onLessonGate,
+        )
+        is MarkdownLite.Block.Stats -> StatsCard(
+            block = block,
+            notebookId = actions.notebookId,
+        )
+        is MarkdownLite.Block.Interactive -> InteractiveCard(block)
+        is MarkdownLite.Block.Plot -> PlotCard(
+            block = block,
+            onPreview = actions.onPreviewVisualImage,
+            onInsert = actions.onInsertSvg?.let { insert ->
+                { svg, title -> insert(svg, title, "print") }
+            },
+        )
+        is MarkdownLite.Block.Cards -> CardsCard(block)
+        is MarkdownLite.Block.Derivation -> DerivationCard(block)
         is MarkdownLite.Block.PendingVisual -> PendingVisualCard(block)
     }
 }
@@ -206,6 +232,12 @@ private fun PendingVisualCard(block: MarkdownLite.Block.PendingVisual) {
         MarkdownLite.VisualKind.STEPS -> "正在生成分步图…"
         MarkdownLite.VisualKind.CHART -> "正在生成图表…"
         MarkdownLite.VisualKind.DIAGRAM -> "正在生成示意图…"
+        MarkdownLite.VisualKind.LESSON -> "正在生成课程页…"
+        MarkdownLite.VisualKind.STATS -> "正在生成学情报告…"
+        MarkdownLite.VisualKind.INTERACTIVE -> "正在生成交互实验…"
+        MarkdownLite.VisualKind.PLOT -> "正在生成函数图像…"
+        MarkdownLite.VisualKind.CARDS -> "正在生成卡片…"
+        MarkdownLite.VisualKind.DERIVATION -> "正在生成推导链…"
     }
     Row(
         Modifier

@@ -35,6 +35,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.milknote.app.agent.LearningAttempt
+import com.milknote.app.agent.LearningScore
+import com.milknote.app.agent.LearningStore
 import com.milknote.app.agent.QuizAnswerStore
 import com.milknote.app.di.ServiceLocator
 import com.milknote.app.ui.common.MilkIcons
@@ -64,12 +67,22 @@ internal fun QuizCard(
     sessionId: String?,
     notebookId: String?,
     store: QuizAnswerStore = ServiceLocator.quizAnswerStore,
+    learningStore: LearningStore? = null,
     onSubmitSummary: ((String) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(MilkRadius.lg)
-    val doc = remember(block.source, block.title, block.total) {
-        QuizDsl.parse(block.source, block.title, block.total)
+    val doc = remember(block.source, block.title, block.total, block.mode, block.pass, block.course, block.quizId, block.module) {
+        QuizDsl.parse(
+            source = block.source,
+            fallbackTitle = block.title,
+            declaredTotal = block.total,
+            modeHint = block.mode,
+            passHint = block.pass,
+            courseHint = block.course,
+            quizIdHint = block.quizId,
+            moduleHint = block.module,
+        )
     }
     val key = remember(sessionId, blockIndex, block.source) {
         store.keyFor(sessionId, blockIndex, block.source)
@@ -130,8 +143,48 @@ internal fun QuizCard(
         submitted = true
         score = result.score
         persistNow(nextSubmitted = true, nextScore = result.score)
+        val modules = LinkedHashMap<String, LearningScore>()
+        val types = LinkedHashMap<String, LearningScore>()
+        validQuestions.forEach { question ->
+            val correct = QuizDsl.isCorrect(question, answers[question.number])
+            val moduleKey = doc.moduleOf(question)
+            val module = modules[moduleKey] ?: LearningScore(0, 0)
+            modules[moduleKey] = LearningScore(
+                correct = module.correct + if (correct) 1 else 0,
+                total = module.total + 1,
+            )
+            val typeKey = question.kind.label
+            val type = types[typeKey] ?: LearningScore(0, 0)
+            types[typeKey] = LearningScore(
+                correct = type.correct + if (correct) 1 else 0,
+                total = type.total + 1,
+            )
+        }
+        val attempt = LearningAttempt(
+            quizId = doc.quizId.ifBlank { key.take(12) },
+            score = result.score,
+            maxScore = result.maxScore,
+            questionCount = validQuestions.size,
+            wrong = result.wrong,
+            unanswered = result.unanswered,
+            modules = modules,
+            types = types,
+            at = System.currentTimeMillis(),
+        )
+        learningStore?.let { store ->
+            scope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    store.recordAttempt(doc.courseId, attempt, notebookId)
+                }
+                if (saved == null) persistError = "学情记录未保存(存储不可用)"
+            }
+        }
         val summary = buildString {
             append("上次测验 ").append(result.score).append("/").append(result.maxScore)
+            if (doc.mode == QuizMode.EXAM) {
+                append(if (doc.passed(result.score)) ",已通过" else ",未通过")
+                append("(通过线 ").append(doc.passScoreValue).append("%)")
+            }
             if (result.wrong.isNotEmpty()) append(",错题 ").append(result.wrong.joinToString("、"))
             if (result.unanswered.isNotEmpty()) append(",未答 ").append(result.unanswered.joinToString("、"))
             if (result.wrong.isEmpty() && result.unanswered.isEmpty()) append(",全部答对")
@@ -197,6 +250,22 @@ internal fun QuizCard(
                 },
                 mono = true,
             )
+            if (doc.mode == QuizMode.EXAM) {
+                Spacer(Modifier.width(MilkSpace.xxs))
+                MilkStatusBadge(
+                    text = if (submitted) {
+                        if (doc.passed(score)) "已通过" else "未通过"
+                    } else {
+                        "通过 ${doc.passScoreValue}%"
+                    },
+                    tone = when {
+                        !submitted -> MilkStatusTone.NEUTRAL
+                        doc.passed(score) -> MilkStatusTone.SUCCESS
+                        else -> MilkStatusTone.DANGER
+                    },
+                    mono = true,
+                )
+            }
         }
 
         Spacer(Modifier.height(MilkSpace.xs))
@@ -294,7 +363,7 @@ internal fun QuizCard(
             }
             if (submitted || answers.isNotEmpty()) {
                 MilkInlineAction(
-                    label = "重做",
+                    label = if (doc.mode == QuizMode.EXAM) "重测" else "重做",
                     onClick = ::redo,
                     icon = MilkIcons.Refresh,
                     tone = MilkInlineTone.NEUTRAL,

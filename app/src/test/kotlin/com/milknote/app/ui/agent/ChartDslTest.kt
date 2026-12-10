@@ -67,7 +67,7 @@ class ChartDslTest {
         assertTrue(inverted.hasError)
         assertTrue(inverted.issues.any { it.message.contains("yMin") })
 
-        val unknown = ChartDsl.parse("甲 | 1", typeHint = "pie")
+        val unknown = ChartDsl.parse("甲 | 1", typeHint = "radar")
         assertTrue(unknown.hasError)
         assertEquals(ChartType.BAR, unknown.type)
     }

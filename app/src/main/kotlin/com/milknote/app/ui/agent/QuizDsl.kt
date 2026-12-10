@@ -15,11 +15,31 @@ object QuizDsl {
         source: String,
         fallbackTitle: String? = null,
         declaredTotal: Int? = null,
+        modeHint: String? = null,
+        passHint: Int? = null,
+        courseHint: String? = null,
+        quizIdHint: String? = null,
+        moduleHint: String? = null,
     ): QuizDocument {
         val title = fallbackTitle?.trim()?.takeIf { it.isNotEmpty() } ?: "随堂测验"
+        val issues = ArrayList<QuizIssue>()
+        val mode = when (modeHint?.trim()?.lowercase(Locale.ROOT)) {
+            null, "", "practice", "练习", "随堂" -> QuizMode.PRACTICE
+            "exam", "考试", "整卷" -> QuizMode.EXAM
+            else -> {
+                issues.add(QuizIssue(1, QuizSeverity.WARNING, "未知 mode「$modeHint」,已按 practice 处理"))
+                QuizMode.PRACTICE
+            }
+        }
+        val passScore = passHint?.coerceIn(0, 100)
+        val courseId = courseHint?.trim()?.takeIf { it.isNotEmpty() } ?: "default"
+        val quizId = quizIdHint?.trim().orEmpty()
+        val module = moduleHint?.trim()?.takeIf { it.isNotEmpty() }
+        if (mode == QuizMode.EXAM && quizId.isEmpty()) {
+            issues.add(QuizIssue(1, QuizSeverity.WARNING, "整卷缺少 id,学情记录将无法与 milkstats 关联"))
+        }
         val lines = source.split('\n')
         val builders = ArrayList<QuestionBuilder>()
-        val issues = ArrayList<QuizIssue>()
         var current: QuestionBuilder? = null
         var block: String? = null
         var i = 0
@@ -201,6 +221,11 @@ object QuizDsl {
             declaredTotal = declaredTotal,
             questions = questions,
             issues = issues.toList(),
+            mode = mode,
+            passScore = passScore,
+            courseId = courseId,
+            quizId = quizId,
+            module = module,
         )
     }
 
@@ -490,12 +515,36 @@ data class QuizDocument(
     val declaredTotal: Int?,
     val questions: List<QuizQuestion>,
     val issues: List<QuizIssue>,
+    val mode: QuizMode = QuizMode.PRACTICE,
+    val passScore: Int? = null,
+    val courseId: String = "default",
+    val quizId: String = "",
+    val module: String? = null,
 ) {
     val validQuestions: List<QuizQuestion> get() = questions.filter { it.error == null }
     val invalidCount: Int get() = questions.count { it.error != null }
     val maxScore: Int get() = validQuestions.sumOf { it.score }
     val errorCount: Int get() = issues.count { it.severity == QuizSeverity.ERROR }
     val hasError: Boolean get() = errorCount > 0
+    val passScoreValue: Int get() = (passScore ?: DEFAULT_PASS).coerceIn(0, 100)
+
+    fun scorePercent(score: Int): Int =
+        if (maxScore <= 0) 0 else (score * 100 / maxScore)
+
+    fun passed(score: Int): Boolean =
+        maxScore > 0 && scorePercent(score) >= passScoreValue
+
+    fun moduleOf(question: QuizQuestion): String =
+        question.knowledge.firstOrNull()?.takeIf { it.isNotBlank() }
+            ?: module
+            ?: "未分类"
+
+    companion object { const val DEFAULT_PASS = 60 }
+}
+
+enum class QuizMode(val label: String) {
+    PRACTICE("随堂"),
+    EXAM("整卷"),
 }
 
 sealed interface QuizAnswer {

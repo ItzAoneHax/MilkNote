@@ -131,6 +131,47 @@ class HistoryDigestTest {
     }
 
     @Test
+    fun `课程与交互块只留标题摘要`() {
+        val text = """
+            前言
+            ```milklesson title="第一章" course="c"
+            - [x] 1.1 集合
+            - [ ] 1.2 无限集
+            ::: gate quiz="q" pass="80"
+            开始
+            :::
+            ```
+            ```milkstats title="模拟卷" course="c" quiz="q"
+            ```
+            ```milkinteractive type="pigeonhole" title="鸽笼" pigeons="4" holes="3"
+            ```
+            ```milkplot title="映射" xMin="-6" xMax="6"
+            expr: arctan(x)/pi + 0.5
+            ```
+            ```milkcards title="对比"
+            ::: card title="A"
+            内容不应进入历史
+            :::
+            ```
+            ```milkderivation title="链"
+            A ⊆ A
+            <> 幂集
+            => 恒成立
+            ```
+        """.trimIndent()
+        val digest = PromptEngine.digestHistoryText(text)
+        assertTrue(digest.contains("[课程: 第一章, 2 讲]"))
+        assertTrue(digest.contains("[学情: 模拟卷, q]"))
+        assertTrue(digest.contains("[交互实验: 鸽笼, pigeonhole]"))
+        assertTrue(digest.contains("[函数图: 映射, 1 条曲线]"))
+        assertTrue(digest.contains("[卡片: 对比, 1 张]"))
+        assertTrue(digest.contains("[推导链: 链, 2 步]"))
+        assertFalse(digest.contains("pigeons=\"4\""))
+        assertFalse(digest.contains("arctan"))
+        assertFalse(digest.contains("内容不应进入历史"))
+    }
+
+    @Test
     fun `历史总量受预算控制`() {
         val long = "长内容".repeat(2_000) // 6000 字 → 单条截到 4000
         val messages = (1..8).map { index ->

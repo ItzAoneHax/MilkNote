@@ -385,6 +385,158 @@ object BuiltinSkills {
         builtin = true,
     )
 
+
+    val courseAuthoring = AgentSkill(
+        id = "course_authoring",
+        name = "课程页编排规范",
+        summary = "milklesson 的讲次、进度、门控、下一讲与自检",
+        content = """
+            # 课程页编排规范
+
+            用户要“按课件/笔记安排课程、下一讲、学习进度”时,输出 ```milklesson 围栏块。
+            App 会把讲次完成状态与 LearningStore 合并;模型不能伪造“已通过”。
+
+            ## 1. 基本结构
+
+            ```milklesson title="第一章 集合论" course="discrete-1" progress="30"
+            - [x] 1.1 集合的基本知识 | 已通过阶段考核
+            - [ ] 1.2.1 无限集的度量问题 | 约8分钟
+            - [ ] 1.2.2 自然数的集合定义 | 约5分钟
+            - [ ] 1.3 集合的基本计数技术 | 下一阶段
+            ::: gate quiz="set-exam-2" pass="80"
+            开始第04讲:无限集的度量问题
+            :::
+            ```
+
+            - 讲次行以 `- [x]` / `- [ ]` 开头,紧跟稳定讲次 id(如 1.2.1);
+            - `|` 后是状态或预计时长;不要把答案、分数正文写进课程页;
+            - `::: gate` 的 quiz 必须是同一课程已出现的 milkquiz id;pass 是百分比;
+            - 进度由完成数/总数推导,显式 progress 只作为初始值。
+
+            ## 2. 门控规则
+
+            - 只有最近一次 attempt 达到 pass 线,App 才允许点击“开始下一讲”;
+            - 没有作答记录时按钮禁用,并显示原因;
+            - 不要把“已通过”“已解锁”写成普通文字来绕过门控。
+
+            ## 3. 自检清单
+
+            - [ ] 讲次 id 稳定、不重复,顺序与课件一致。
+            - [ ] 状态是“已完成/待学习/下一阶段”等事实,不是编造的分数。
+            - [ ] gate 的 quiz 已在本课程出现,pass 在 0..100。
+            - [ ] 没有 HTML/JS/脚本,没有把课程状态写进页面。
+        """.trimIndent(),
+        enabled = true,
+        builtin = true,
+    )
+
+    val assessmentAuthoring = AgentSkill(
+        id = "assessment_authoring",
+        name = "整卷与学情报告规范",
+        summary = "milkquiz v2 整卷、通过线、模块标签与 milkstats 引用",
+        content = """
+            # 整卷与学情报告规范
+
+            用户要“整卷/期末模拟/学情报告”时,用 milkquiz + milkstats;App 负责判分与统计。
+
+            ## 1. milkquiz v2
+
+            ```milkquiz id="set-exam-2" title="第二套集合运算期末模拟卷" total="100" mode="exam" pass="80" course="discrete-1" module="集合论"
+            ### 1. [单选][4分] 题干
+            A. 选项一
+            B. 选项二
+            C. 选项三
+            D. 选项四
+            ::: answer
+            D
+            :::
+            ::: analysis
+            解析文字。
+            :::
+            ::: knowledge 集合运算, 幂集
+            :::
+            ```
+
+            - id 稳定且与 milkstats/gate 一致;mode="exam" 时 App 显示整卷提交、总分、通过线与重测;
+            - 每题题型/分值/题号连续;module 缺省用 knowledge 第一项;
+            - 通过线只影响课程门控,不影响作答;不得伪造通过状态。
+
+            ## 2. milkstats
+
+            ```milkstats title="第二套集合运算期末模拟卷" course="discrete-1" quiz="set-exam-2"
+            ```
+
+            - 正文不写分数;App 从 LearningStore 读取最近一次/多次 attempt;
+            - 可选 show="score,grid,types,modules,trend,weakness";
+            - 没有记录时显示“暂无作答记录”,不要生成假数据。
+
+            ## 3. 自检清单
+
+            - [ ] quiz id 与 stats/gate 完全一致。
+            - [ ] 每题有答案;总分与题目分值自洽。
+            - [ ] 模块标签能聚合(同一知识点写法一致)。
+            - [ ] 没有把分数、通过状态写进正文或页面。
+        """.trimIndent(),
+        enabled = true,
+        builtin = true,
+    )
+
+    val interactiveAuthoring = AgentSkill(
+        id = "interactive_authoring",
+        name = "参数化实验规范",
+        summary = "milkinteractive 模板表、参数范围与 milkplot 边界",
+        content = """
+            # 参数化实验规范
+
+            用户要“模拟器/交互实验/拖一拖看变化”时,用 ```milkinteractive;
+            只允许 App 内置模板,模型只选模板与参数,不能写 JS/HTML/任意表达式。
+
+            ## 1. 模板与参数
+
+            | type | 参数 | 交互 |
+            |---|---|---|
+            | mapping | source=natural target=square/even/odd limit=1..12 | 标签切换、上一组/下一组 |
+            | real_line | expr=... xMin=-6 xMax=6 yMin=0 yMax=1 | 滑块 x |
+            | natural_numbers | max=0..8 | 重置、+1 |
+            | powerset | items=a,b,c | 点击元素 |
+            | stars_bars | stars=0..20 bars=1..5 labels=苹果,橙子,梨 | 隔板滑块 |
+            | pigeonhole | pigeons=1..20 holes=1..8 | 放一只/重置 |
+            | triple_intersection | a b c ab ac bc abc | 并集/单集合/两两/三交 |
+
+            示例:
+
+            ```milkinteractive type="pigeonhole" title="鸽笼原理模拟器" pigeons="4" holes="3"
+            ```
+
+            - 参数必须显式、可解析;不要写未列入模板的 type;
+            - 交叉参数要满足集合计数关系(如 ab/ ac/ bc 不小于 abc);
+            - 如果静态分步图更清楚,用 milksteps 替代。
+
+            ## 2. milkplot
+
+            ```milkplot type="function" title="实数轴映射到 (0,1)" xMin="-6" xMax="6" yMin="0" yMax="1"
+            expr: arctan(x)/pi + 0.5 | color: accent | label: f(x)
+            shade: x=-6..6 | under: arctan(x)/pi + 0.5 | color: accentSoft
+            hline: y=0.5 | label: 渐近线
+            point: x=1 | y=0.75 | label: A
+            slider: a=1 | min=0 | max=5 | step=0.1 | label: 参数 a
+            ```
+
+            - 表达式只走 FunctionGraph 白名单;不要写脚本;
+            - 参数滑块只重算曲线,不重建整张卡;
+            - 先给预览,用户明确要求才插入当前页。
+
+            ## 3. 自检清单
+
+            - [ ] type 是内置模板,参数在范围内。
+            - [ ] 数值关系自洽,不出现负数集合计数。
+            - [ ] 控件有可读标签,窄屏不溢出。
+            - [ ] 没有 HTML/JS/WebView,没有编造计算结果。
+        """.trimIndent(),
+        enabled = true,
+        builtin = true,
+    )
+
     val all: List<AgentSkill> = listOf(
         mathSolutionSteps,
         cornellNotes,
@@ -392,5 +544,8 @@ object BuiltinSkills {
         diagramAuthoring,
         quizAuthoring,
         interactiveVisuals,
+        courseAuthoring,
+        assessmentAuthoring,
+        interactiveAuthoring,
     )
 }

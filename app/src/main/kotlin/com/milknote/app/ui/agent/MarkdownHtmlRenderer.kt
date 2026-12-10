@@ -199,6 +199,12 @@ internal object MarkdownHtmlRenderer {
                     .append(escapeHtml(block.title?.takeIf { it.isNotBlank() } ?: ""))
                     .append("</p>")
             }
+            is Block.Lesson -> noteBlock(sb, "课程", block.title)
+            is Block.Stats -> noteBlock(sb, "学情报告", block.title)
+            is Block.Interactive -> noteBlock(sb, "交互实验", block.title)
+            is Block.Plot -> noteBlock(sb, "函数图像", block.title)
+            is Block.Cards -> noteBlock(sb, "卡片", block.title)
+            is Block.Derivation -> noteBlock(sb, "推导链", block.title)
             is Block.PendingVisual -> {
                 sb.append("<p class=\"diagram-note\">")
                     .append(escapeHtml(block.plainText()))
@@ -228,6 +234,12 @@ internal object MarkdownHtmlRenderer {
                 sb.append("</section>")
             }
         }
+    }
+
+    private fun noteBlock(sb: StringBuilder, kind: String, title: String?) {
+        sb.append("<p class=\"diagram-note\">［").append(kind).append("］")
+            .append(escapeHtml(title?.takeIf { it.isNotBlank() } ?: ""))
+            .append("</p>")
     }
 
     private class ListEntry(

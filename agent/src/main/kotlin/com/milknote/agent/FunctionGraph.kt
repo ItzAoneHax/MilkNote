@@ -137,7 +137,18 @@ object FunctionGraph {
      * 普通式/常用 LaTeX → MathEvaluator 表达式。
      * 只保留自变量 x;拒绝多语句、赋值、下标、占位符和未知命令。
      */
-    fun normalizeExpression(raw: String): String {
+    fun normalizeExpression(raw: String, variables: Set<String> = emptySet()): String {
+        val allowed = LinkedHashSet<String>()
+        variables.forEach { name ->
+            val trimmed = name.trim()
+            if (!trimmed.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) {
+                throw FunctionGraphException("参数名不合法:$trimmed")
+            }
+            if (trimmed == "x" || MathEvaluator.isKnownIdentifier(trimmed)) {
+                throw FunctionGraphException("参数名不能与自变量/函数/常量冲突:$trimmed")
+            }
+            allowed.add(trimmed)
+        }
         var text = raw.trim()
         if (text.isEmpty()) throw FunctionGraphException("函数表达式不能为空")
         if (text.length > MAX_EXPRESSION_LENGTH * 2) throw FunctionGraphException("表达式过长")
@@ -153,6 +164,11 @@ object FunctionGraph {
             .replace('·', '*')
             .replace('÷', '/')
             .replace("π", "pi")
+        // 常见反三角函数别名:模型更习惯 arctan/arcsin/arccos,统一到求值器白名单
+        text = text
+            .replace(Regex("\\barctan\\b", RegexOption.IGNORE_CASE), "atan")
+            .replace(Regex("\\barcsin\\b", RegexOption.IGNORE_CASE), "asin")
+            .replace(Regex("\\barccos\\b", RegexOption.IGNORE_CASE), "acos")
         text = text.replace(
             Regex("^\\s*(?:y|f\\s*\\(\\s*x\\s*\\))\\s*=\\s*", RegexOption.IGNORE_CASE),
             "",
@@ -200,21 +216,28 @@ object FunctionGraph {
         } catch (e: MathEvaluator.EvaluationException) {
             throw FunctionGraphException("表达式不合法:${e.message}")
         }
-        val unknown = identifiers.firstOrNull { it != "x" && !MathEvaluator.isKnownIdentifier(it) }
+        val unknown = identifiers.firstOrNull {
+            it != "x" && it !in allowed && !MathEvaluator.isKnownIdentifier(it)
+        }
         if (unknown != null) {
-            throw FunctionGraphException("只支持自变量 x;未知变量或函数:$unknown")
+            val supported = if (allowed.isEmpty()) "只支持自变量 x" else
+                "只支持自变量 x 与参数 ${allowed.joinToString("、")}"
+            throw FunctionGraphException("$supported;未知变量或函数:$unknown")
         }
 
         // 语法/未知名称在采样前尽量明确报错;定义域错误留给逐点采样断段
         val probes = listOf(1.0, 3.3, -1.7, 0.25)
         val errors = ArrayList<String>()
         var ok = false
+        val probeVars = allowed.associateWith { 1.0 }
         for (x in probes) {
             try {
-                MathEvaluator.evaluateAt(expression, "x", x)
+                MathEvaluator.prepareGraphExpression(expression, probeVars)(x)
                 ok = true
                 break
             } catch (e: MathEvaluator.EvaluationException) {
+                errors += e.message ?: "无法解析"
+            } catch (e: RuntimeException) {
                 errors += e.message ?: "无法解析"
             }
         }
@@ -283,11 +306,14 @@ object FunctionGraph {
                                 i = next
                             }
 
-                            "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
+                            "sin", "cos", "tan", "asin", "acos", "atan", "arctan", "arcsin", "arccos", "sinh", "cosh", "tanh",
                             "ln", "log", "log2", "exp", "abs", "floor", "ceil", "round",
                             "min", "max", "pow", "cbrt", "sign",
                             -> out.append(name)
 
+                            "arctan" -> out.append("atan")
+                            "arcsin" -> out.append("asin")
+                            "arccos" -> out.append("acos")
                             "pi" -> out.append("pi")
                             "cdot", "times" -> out.append('*')
                             "div" -> out.append('/')
@@ -353,8 +379,23 @@ object FunctionGraphSampler {
 
     private const val DEFAULT_SAMPLES = 900
 
-    fun valueAt(curve: FunctionGraphCurve, x: Double): Double? = try {
-        MathEvaluator.evaluateAt(curve.expression, "x", x).value
+    fun valueAt(
+        curve: FunctionGraphCurve,
+        x: Double,
+        parameters: Map<String, Double> = emptyMap(),
+    ): Double? = try {
+        MathEvaluator.prepareGraphExpression(curve.expression, parameters)(x)
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    /** 单表达式求值(实数轴实验/函数图参数点);参数由滑块提供。 */
+    fun valueAt(
+        expression: String,
+        x: Double,
+        parameters: Map<String, Double> = emptyMap(),
+    ): Double? = try {
+        MathEvaluator.prepareGraphExpression(expression, parameters)(x)
     } catch (_: RuntimeException) {
         null
     }
@@ -367,10 +408,11 @@ object FunctionGraphSampler {
         spec: FunctionGraphSpec,
         curveIndex: Int,
         samples: Int = DEFAULT_SAMPLES,
+        parameters: Map<String, Double> = emptyMap(),
     ): List<List<GraphSamplePoint>> {
         val curve = spec.curves.getOrNull(curveIndex) ?: return emptyList()
         val evaluate = try {
-            MathEvaluator.prepareGraphExpression(curve.expression)
+            MathEvaluator.prepareGraphExpression(curve.expression, parameters)
         } catch (_: MathEvaluator.EvaluationException) {
             return emptyList()
         }

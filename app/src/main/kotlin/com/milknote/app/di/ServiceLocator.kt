@@ -4,6 +4,7 @@ import android.content.Context
 import com.milknote.app.agent.AppAnnotationSink
 import com.milknote.app.agent.AppNotebookWorkspacePort
 import com.milknote.app.agent.AppSnipSource
+import com.milknote.app.agent.LearningStore
 import com.milknote.app.agent.MarkdownCanvasCardRenderer
 import com.milknote.app.agent.QuizAnswerStore
 import com.milknote.app.ui.settings.AppSettingsStore
@@ -73,6 +74,14 @@ object ServiceLocator {
         )
     }
 
+    /** 课程/学情:优先随笔记本 `agent/learning`,无笔记本时落应用目录 */
+    val learningStore: LearningStore by lazy {
+        LearningStore(
+            appFilesDir = { appContext.filesDir },
+            notebookDir = { notebookId -> runCatching { repository.notebookDir(notebookId) }.getOrNull() },
+        )
+    }
+
     val agentController: AgentController by lazy {
         val vault = KeyVault(appContext)
         val c = AgentController(
@@ -82,6 +91,7 @@ object ServiceLocator {
             annotationSink = AppAnnotationSink(),
             keyFor = { alias -> runCatching { vault.get(alias) }.getOrNull() },
             workspace = AppNotebookWorkspacePort(),
+            learningDigest = { notebookId -> learningStore.notebookDigest(notebookId) },
         )
         c.attachKeyVault(
             put = { alias, key -> vault.put(alias, key) },

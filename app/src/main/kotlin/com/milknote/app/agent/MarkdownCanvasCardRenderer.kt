@@ -520,6 +520,12 @@ private class CardLayoutBuilder(
                 ),
                 PARAGRAPH_GAP,
             )
+            is MarkdownLite.Block.Lesson -> addLabel("［课程］", block.title, width)
+            is MarkdownLite.Block.Stats -> addLabel("［学情报告］", block.title, width)
+            is MarkdownLite.Block.Interactive -> addLabel("［交互实验］", block.title, width)
+            is MarkdownLite.Block.Plot -> addLabel("［函数图像］", block.title, width)
+            is MarkdownLite.Block.Cards -> addLabel("［卡片］", block.title, width)
+            is MarkdownLite.Block.Derivation -> addLabel("［推导链］", block.title, width)
             is MarkdownLite.Block.PendingVisual -> addSpaced(
                 textPainter(
                     SpannableStringBuilder(block.plainText()),
@@ -727,6 +733,16 @@ private class CardLayoutBuilder(
     }
 
     // ---- 代码块 / 表格 / 标签 / 文档 ----
+
+    private fun addLabel(prefix: String, title: String?, width: Float) {
+        addSpaced(
+            textPainter(
+                SpannableStringBuilder(prefix + (title?.takeIf { it.isNotBlank() } ?: "")),
+                width, basePx, bodyColor(),
+            ),
+            PARAGRAPH_GAP,
+        )
+    }
 
     private fun codePainter(block: MarkdownLite.Block.CodeBlock, availableWidth: Float): Painter {
         val textWidth = (availableWidth - CODE_PAD * 2).coerceAtLeast(24f)

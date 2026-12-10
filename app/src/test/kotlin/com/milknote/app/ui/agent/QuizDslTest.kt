@@ -153,4 +153,52 @@ class QuizDslTest {
         assertTrue(doc.hasError)
         assertTrue(doc.issues.any { it.message.contains("没有题目") })
     }
+
+    @Test
+    fun `整卷模式与通过线模块`() {
+        val source = """
+            ### 1. [单选][50分] 集合题
+            A. 甲
+            B. 乙
+            ::: answer
+            A
+            :::
+            ::: knowledge 集合, 幂集
+            :::
+            ### 2. [单选][50分] 函数题
+            A. 甲
+            B. 乙
+            ::: answer
+            B
+            :::
+        """.trimIndent()
+        val doc = QuizDsl.parse(
+            source,
+            fallbackTitle = "整卷",
+            modeHint = "exam",
+            passHint = 80,
+            courseHint = "discrete-1",
+            quizIdHint = "exam-2",
+            moduleHint = "集合论",
+        )
+        assertEquals(QuizMode.EXAM, doc.mode)
+        assertEquals(80, doc.passScore)
+        assertEquals("discrete-1", doc.courseId)
+        assertEquals("exam-2", doc.quizId)
+        assertEquals("集合论", doc.moduleOf(doc.questions[1]))
+        assertEquals("集合", doc.moduleOf(doc.questions[0]))
+        assertTrue(doc.passed(80))
+        assertTrue(!doc.passed(70))
+        assertEquals(80, doc.scorePercent(80))
+    }
+
+    @Test
+    fun `整卷缺少 id 给 warning`() {
+        val doc = QuizDsl.parse(
+            "### 1. [单选][10分] 题\nA. 甲\nB. 乙\n::: answer\nA\n:::",
+            modeHint = "exam",
+        )
+        assertTrue(doc.mode == QuizMode.EXAM)
+        assertTrue(doc.issues.any { it.message.contains("缺少 id") })
+    }
 }

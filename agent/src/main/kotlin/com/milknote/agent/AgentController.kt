@@ -97,6 +97,8 @@ class AgentController(
     private val workspace: NotebookWorkspacePort? = null,
     private val webSearch: WebSearchPort = DefaultWebSearchPort(),
     private val toolRegistry: ToolRegistry = BuiltinTools.createDefaultRegistry(),
+    /** 下一轮 system 的课程/学情摘要(装配层接 LearningStore;null = 不注入) */
+    private val learningDigest: ((String?) -> String?)? = null,
     /** 测试钩子:消息已入状态、交换协程尚未调度时调用(命中导航竞态窗口) */
     private val beforeExchange: (() -> Unit)? = null,
 ) {

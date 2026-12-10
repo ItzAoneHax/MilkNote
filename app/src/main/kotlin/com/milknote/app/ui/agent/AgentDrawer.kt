@@ -1895,8 +1895,11 @@ private fun AssistantMessage(
     var menuOffset by remember(msg.id) { mutableStateOf(DpOffset.Zero) }
     // 含受控内容块的消息不走「贴回纸面」:那会把 DSL/SVG 源码当 Markdown 贴到页面(§7.2 关键)
     val hasVisualBlock = remember(msg.text) {
-        listOf("milkdiagram", "milkquiz", "milksteps", "milkchart")
-            .any { keyword -> msg.text.contains(keyword, ignoreCase = true) }
+        listOf(
+            "milkdiagram", "milkquiz", "milksteps", "milkchart",
+            "milklesson", "milkstats", "milkinteractive", "milkplot",
+            "milkcards", "milkderivation",
+        ).any { keyword -> msg.text.contains(keyword, ignoreCase = true) }
     }
     LaunchedEffect(copied) {
         if (copied) {
@@ -1994,6 +1997,10 @@ private fun AssistantMessage(
                                 }
                             },
                             onQuizSubmitted = { summary -> agent.recordQuizSummary(summary) },
+                            onLessonGate = { gate ->
+                                agent.setDraftText("请开始：${gate.label}")
+                                agent.send()
+                            },
                         )
                         MessageActionMenu(
                             expanded = menuOpen,
@@ -2088,7 +2095,7 @@ private fun AssistantMessage(
                                 }
                                 when {
                                     visual != null -> onPreview(visual)
-                                    hasVisualBlock -> onToast("暂无可预览的图表或分步帧")
+                                    hasVisualBlock -> onToast("暂无可预览的图形或卡片")
                                     else -> onPreview(
                                         AgentPreviewTarget.Markdown(
                                             title = "AI 回复",
@@ -2290,6 +2297,26 @@ private fun visualPreviewTarget(text: String): AgentPreviewTarget? {
                 )
             }
 
+            is MarkdownLite.Block.Plot -> {
+                val doc = PlotDsl.parse(
+                    source = block.source,
+                    titleHint = block.title,
+                    typeHint = block.type,
+                    xMinHint = block.xMin,
+                    xMaxHint = block.xMax,
+                    yMinHint = block.yMin,
+                    yMaxHint = block.yMax,
+                    headerParams = block.params,
+                )
+                val svg = PlotSvgBuilder.build(PlotEvaluator.build(doc)).svg ?: continue
+                val rendered = DiagramPreview.load(svg, "print").rendered ?: continue
+                return AgentPreviewTarget.Image(
+                    title = doc.title,
+                    subtitle = "受控 SVG · ${doc.curves.size} 条曲线",
+                    bytes = rendered.png,
+                )
+            }
+
             else -> Unit
         }
     }
@@ -2377,9 +2404,37 @@ private fun Composer(
             StudioAction(
                 icon = MilkIcons.Blocks,
                 title = "数据图表",
-                subtitle = "柱状图/折线图,可插入当前页",
-                draft = "请把上面的数据画成图表:用 milkchart 块,type=\"bar\"(或 line)," +
+                subtitle = "柱/折线/饼/面积/堆叠,可插入当前页",
+                draft = "请把上面的数据画成图表:用 milkchart 块,type=\"bar\"(或 line/pie/area/stacked)," +
                     "正文每行写成「标签 | 数值」。先给卡片预览,不要直接改纸。",
+            ),
+            StudioAction(
+                icon = MilkIcons.Book,
+                title = "课程页",
+                subtitle = "讲次进度、门控与下一讲",
+                draft = "请用 milklesson 块生成课程页:包含讲次列表、完成状态、进度与 ::: gate 门控;" +
+                    "没有作答记录时不要伪造通过。",
+            ),
+            StudioAction(
+                icon = MilkIcons.CheckBoxChecked,
+                title = "学情报告",
+                subtitle = "分数、逐题网格、模块与趋势",
+                draft = "请用 milkstats 块生成学情报告:分数、逐题网格、题型、模块正确率、趋势与薄弱点;" +
+                    "不要手写分数,由 App 读取作答记录。",
+            ),
+            StudioAction(
+                icon = MilkIcons.Play,
+                title = "交互实验",
+                subtitle = "滑块、步进、标签页与本地重算",
+                draft = "请用 milkinteractive 块生成一个参数化实验:只选内置模板与参数,不要写 JS/HTML;" +
+                    "参数错误要可读,不要伪造计算结果。",
+            ),
+            StudioAction(
+                icon = MilkIcons.Blocks,
+                title = "函数图",
+                subtitle = "多曲线、区域填充、参考线与滑块",
+                draft = "请用 milkplot 块画函数图:声明视口,用 expr/shade/hline/vline/point 描述;" +
+                    "需要参数时用 slider,不要输出任意脚本。",
             ),
         )
     }
@@ -2530,6 +2585,8 @@ private fun Composer(
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                         .milkGlassRim(RoundedCornerShape(MilkRadius.lg), LocalMilkDark.current, 10.dp)
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
                         .padding(4.dp),
                 ) {
                     studioActions.forEach { item ->

@@ -71,6 +71,55 @@ class MiniChartSvgBuilderTest {
         assertTextInside(validation.document!!.children, validation.document!!.viewBox)
     }
 
+    @Test
+    fun `饼图生成扇形与图例`() {
+        val doc = ChartDsl.parse("甲 | 60\n乙 | 40", "占比", "pie")
+        val result = MiniChartSvgBuilder.build(doc)
+        assertNotNull(result.svg)
+        assertTrue(result.svg!!.contains("<path"))
+        assertTrue(result.svg!!.contains("60"))
+        assertTrue(MiniSvgSanitizer.sanitize(result.svg).ok)
+    }
+
+    @Test
+    fun `面积图生成填充多边形`() {
+        val doc = ChartDsl.parse("一月 | 10\n二月 | 20\n三月 | 15", "面积", "area")
+        val result = MiniChartSvgBuilder.build(doc)
+        assertNotNull(result.svg)
+        assertTrue(result.svg!!.contains("<polygon"))
+        assertTrue(result.svg.contains("<polyline"))
+    }
+
+    @Test
+    fun `堆叠图生成系列矩形`() {
+        val doc = ChartDsl.parse(
+            "A | 1 | 2\nB | 2 | 1",
+            "堆叠",
+            "stacked",
+            seriesHint = "甲,乙",
+        )
+        val result = MiniChartSvgBuilder.build(doc)
+        assertNotNull(result.svg)
+        assertTrue(result.svg!!.contains("<rect"))
+        assertTrue(result.svg.contains("甲"))
+        assertTrue(MiniSvgSanitizer.sanitize(result.svg).ok)
+    }
+
+    @Test
+    fun `参考线与标注进入 SVG`() {
+        val doc = ChartDsl.parse(
+            "A | 60\nB | 90",
+            "参考线",
+            "bar",
+            referenceHint = "80",
+            referenceLabelHint = "及格线",
+        )
+        val result = MiniChartSvgBuilder.build(doc)
+        assertNotNull(result.svg)
+        assertTrue(result.svg!!.contains("及格线"))
+        assertTrue(result.svg.contains("stroke-dasharray"))
+    }
+
     private fun assertTextInside(nodes: List<MiniSvgNode>, viewBox: MiniSvgViewBox) {
         nodes.forEach { node ->
             if (node is MiniSvgNode.Element) {

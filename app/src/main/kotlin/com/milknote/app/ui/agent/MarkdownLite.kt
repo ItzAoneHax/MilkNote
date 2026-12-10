@@ -75,6 +75,11 @@ object MarkdownLite {
             val source: String,
             val title: String? = null,
             val total: Int? = null,
+            val mode: String? = null,
+            val pass: Int? = null,
+            val course: String? = null,
+            val quizId: String? = null,
+            val module: String? = null,
         ) : Block
 
         /** 分步 SVG 演示卡;source 为 `milksteps` 正文,逐帧解析在 [StepsDsl] */
@@ -90,6 +95,62 @@ object MarkdownLite {
             val type: String? = null,
             val yMin: String? = null,
             val yMax: String? = null,
+            val sourceKind: String? = null,
+            val course: String? = null,
+            val series: String? = null,
+            val reference: String? = null,
+            val referenceLabel: String? = null,
+            val valueFormat: String? = null,
+        ) : Block
+
+        /** 课程页;source 为 `milklesson` 正文,状态与 LearningStore 合并 */
+        data class Lesson(
+            val source: String,
+            val title: String? = null,
+            val course: String? = null,
+            val progress: Int? = null,
+        ) : Block
+
+        /** 学情报告;正文不写分数,由 LearningStore 的 attempt 生成 */
+        data class Stats(
+            val source: String,
+            val title: String? = null,
+            val course: String? = null,
+            val quiz: String? = null,
+            val show: String? = null,
+        ) : Block
+
+        /** 参数化交互实验;params 来自围栏头,模板与计算在 [InteractiveEngine] */
+        data class Interactive(
+            val source: String,
+            val title: String? = null,
+            val type: String? = null,
+            val params: Map<String, String> = emptyMap(),
+        ) : Block
+
+        /** 函数绘图;source 为 `milkplot` 正文,采样与 SVG 在 [PlotEvaluator] */
+        data class Plot(
+            val source: String,
+            val title: String? = null,
+            val type: String? = null,
+            val xMin: String? = null,
+            val xMax: String? = null,
+            val yMin: String? = null,
+            val yMax: String? = null,
+            val params: Map<String, String> = emptyMap(),
+        ) : Block
+
+        /** 并排富卡片(tone/icon/value) */
+        data class Cards(
+            val source: String,
+            val title: String? = null,
+            val columns: Int? = null,
+        ) : Block
+
+        /** 公式推导链(⇕ 箭头 + 绿色结论) */
+        data class Derivation(
+            val source: String,
+            val title: String? = null,
         ) : Block
 
         /** 流式未闭合的受控块:只显示骨架,不暴露半截 DSL/SVG */
@@ -99,7 +160,10 @@ object MarkdownLite {
         ) : Block
     }
 
-    enum class VisualKind { QUIZ, STEPS, CHART, DIAGRAM }
+    enum class VisualKind {
+        QUIZ, STEPS, CHART, DIAGRAM,
+        LESSON, STATS, INTERACTIVE, PLOT, CARDS, DERIVATION,
+    }
 
     fun parse(text: String): List<Block> {
         val blocks = ArrayList<Block>()
@@ -470,7 +534,16 @@ object MarkdownLite {
                     }
 
                     is VisualHeader.Quiz -> if (closed) {
-                        Block.Quiz(content, visualHeader.title, visualHeader.total)
+                        Block.Quiz(
+                            source = content,
+                            title = visualHeader.title,
+                            total = visualHeader.total,
+                            mode = visualHeader.mode,
+                            pass = visualHeader.pass,
+                            course = visualHeader.course,
+                            quizId = visualHeader.quizId,
+                            module = visualHeader.module,
+                        )
                     } else {
                         Block.PendingVisual(VisualKind.QUIZ, visualHeader.title)
                     }
@@ -488,9 +561,76 @@ object MarkdownLite {
                             type = visualHeader.type,
                             yMin = visualHeader.yMin,
                             yMax = visualHeader.yMax,
+                            sourceKind = visualHeader.sourceKind,
+                            course = visualHeader.course,
+                            series = visualHeader.series,
+                            reference = visualHeader.reference,
+                            referenceLabel = visualHeader.referenceLabel,
+                            valueFormat = visualHeader.valueFormat,
                         )
                     } else {
                         Block.PendingVisual(VisualKind.CHART, visualHeader.title)
+                    }
+
+                    is VisualHeader.Lesson -> if (closed) {
+                        Block.Lesson(
+                            source = content,
+                            title = visualHeader.title,
+                            course = visualHeader.course,
+                            progress = visualHeader.progress,
+                        )
+                    } else {
+                        Block.PendingVisual(VisualKind.LESSON, visualHeader.title)
+                    }
+
+                    is VisualHeader.Stats -> if (closed) {
+                        Block.Stats(
+                            source = content,
+                            title = visualHeader.title,
+                            course = visualHeader.course,
+                            quiz = visualHeader.quiz,
+                            show = visualHeader.show,
+                        )
+                    } else {
+                        Block.PendingVisual(VisualKind.STATS, visualHeader.title)
+                    }
+
+                    is VisualHeader.Interactive -> if (closed) {
+                        Block.Interactive(
+                            source = content,
+                            title = visualHeader.title,
+                            type = visualHeader.type,
+                            params = visualHeader.params,
+                        )
+                    } else {
+                        Block.PendingVisual(VisualKind.INTERACTIVE, visualHeader.title)
+                    }
+
+                    is VisualHeader.Plot -> if (closed) {
+                        Block.Plot(
+                            source = content,
+                            title = visualHeader.title,
+                            type = visualHeader.type,
+                            xMin = visualHeader.xMin,
+                            xMax = visualHeader.xMax,
+                            yMin = visualHeader.yMin,
+                            yMax = visualHeader.yMax,
+                            params = visualHeader.params,
+                        )
+                    } else {
+                        Block.PendingVisual(VisualKind.PLOT, visualHeader.title)
+                    }
+
+                    is VisualHeader.Cards -> if (closed) {
+                        Block.Cards(content, visualHeader.title, visualHeader.columns)
+                    } else {
+                        Block.PendingVisual(VisualKind.CARDS, visualHeader.title)
+                    }
+
+                    is VisualHeader.Derivation -> if (closed) {
+                        Block.Derivation(content, visualHeader.title)
+                    } else {
+                        Block.PendingVisual(VisualKind.DERIVATION, visualHeader.title)
                     }
                 },
             )
@@ -549,7 +689,15 @@ object MarkdownLite {
             val caption: String?,
         ) : VisualHeader
 
-        data class Quiz(override val title: String?, val total: Int?) : VisualHeader
+        data class Quiz(
+            override val title: String?,
+            val total: Int?,
+            val mode: String?,
+            val pass: Int?,
+            val course: String?,
+            val quizId: String?,
+            val module: String?,
+        ) : VisualHeader
 
         data class Steps(override val title: String?) : VisualHeader
 
@@ -558,19 +706,69 @@ object MarkdownLite {
             val type: String?,
             val yMin: String?,
             val yMax: String?,
+            val sourceKind: String?,
+            val course: String?,
+            val series: String?,
+            val reference: String?,
+            val referenceLabel: String?,
+            val valueFormat: String?,
         ) : VisualHeader
+
+        data class Lesson(
+            override val title: String?,
+            val course: String?,
+            val progress: Int?,
+        ) : VisualHeader
+
+        data class Stats(
+            override val title: String?,
+            val course: String?,
+            val quiz: String?,
+            val show: String?,
+        ) : VisualHeader
+
+        data class Interactive(
+            override val title: String?,
+            val type: String?,
+            val params: Map<String, String>,
+        ) : VisualHeader
+
+        data class Plot(
+            override val title: String?,
+            val type: String?,
+            val xMin: String?,
+            val xMax: String?,
+            val yMin: String?,
+            val yMax: String?,
+            val params: Map<String, String>,
+        ) : VisualHeader
+
+        data class Cards(
+            override val title: String?,
+            val columns: Int?,
+        ) : VisualHeader
+
+        data class Derivation(override val title: String?) : VisualHeader
     }
 
     /**
      * 识别受控内容围栏头:
-     * `milkdiagram title style caption` / `milkquiz title total` /
-     * `milksteps title` / `milkchart type title yMin yMax`。
+     * `milkdiagram` / `milkquiz` / `milksteps` / `milkchart` /
+     * `milklesson` / `milkstats` / `milkinteractive` / `milkplot` /
+     * `milkcards` / `milkderivation`。
      * 属性名大小写不敏感,未知属性忽略(不阻塞流式输出)。
      */
     private fun parseVisualHeader(info: String): VisualHeader? {
         if (info.isEmpty()) return null
         val keyword = info.takeWhile { !it.isWhitespace() }.lowercase()
-        if (keyword !in setOf("milkdiagram", "milkquiz", "milksteps", "milkchart")) return null
+        if (keyword !in setOf(
+                "milkdiagram", "milkquiz", "milksteps", "milkchart",
+                "milklesson", "milkstats", "milkinteractive", "milkplot",
+                "milkcards", "milkderivation",
+            )
+        ) {
+            return null
+        }
         val attrs = attributePattern.findAll(info).associate { m ->
             m.groupValues[1].lowercase() to m.groupValues[3].ifEmpty {
                 m.groupValues[4].ifEmpty { m.groupValues[5] }
@@ -587,16 +785,64 @@ object MarkdownLite {
             "milkquiz" -> VisualHeader.Quiz(
                 title = title,
                 total = attrs["total"]?.trim()?.toIntOrNull(),
+                mode = attrs["mode"]?.trim()?.takeIf { it.isNotEmpty() },
+                pass = attrs["pass"]?.trim()?.toIntOrNull()?.coerceIn(0, 100),
+                course = attrs["course"]?.trim()?.takeIf { it.isNotEmpty() },
+                quizId = attrs["id"]?.trim()?.takeIf { it.isNotEmpty() },
+                module = attrs["module"]?.trim()?.takeIf { it.isNotEmpty() },
             )
 
             "milksteps" -> VisualHeader.Steps(title)
 
-            else -> VisualHeader.Chart(
+            "milkchart" -> VisualHeader.Chart(
                 title = title,
                 type = attrs["type"]?.trim()?.takeIf { it.isNotEmpty() },
                 yMin = attrs["ymin"]?.trim()?.takeIf { it.isNotEmpty() },
                 yMax = attrs["ymax"]?.trim()?.takeIf { it.isNotEmpty() },
+                sourceKind = attrs["source"]?.trim()?.takeIf { it.isNotEmpty() },
+                course = attrs["course"]?.trim()?.takeIf { it.isNotEmpty() },
+                series = attrs["series"]?.trim()?.takeIf { it.isNotEmpty() },
+                reference = attrs["reference"]?.trim()?.takeIf { it.isNotEmpty() },
+                referenceLabel = attrs["referencelabel"]?.trim()?.takeIf { it.isNotEmpty() },
+                valueFormat = attrs["format"]?.trim()?.takeIf { it.isNotEmpty() },
             )
+
+            "milklesson" -> VisualHeader.Lesson(
+                title = title,
+                course = attrs["course"]?.trim()?.takeIf { it.isNotEmpty() },
+                progress = attrs["progress"]?.trim()?.removeSuffix("%")?.toIntOrNull()
+                    ?.coerceIn(0, 100),
+            )
+
+            "milkstats" -> VisualHeader.Stats(
+                title = title,
+                course = attrs["course"]?.trim()?.takeIf { it.isNotEmpty() },
+                quiz = attrs["quiz"]?.trim()?.takeIf { it.isNotEmpty() },
+                show = attrs["show"]?.trim()?.takeIf { it.isNotEmpty() },
+            )
+
+            "milkinteractive" -> VisualHeader.Interactive(
+                title = title,
+                type = attrs["type"]?.trim()?.takeIf { it.isNotEmpty() },
+                params = attrs.filterKeys { it != "title" && it != "type" },
+            )
+
+            "milkplot" -> VisualHeader.Plot(
+                title = title,
+                type = attrs["type"]?.trim()?.takeIf { it.isNotEmpty() },
+                xMin = attrs["xmin"]?.trim()?.takeIf { it.isNotEmpty() },
+                xMax = attrs["xmax"]?.trim()?.takeIf { it.isNotEmpty() },
+                yMin = attrs["ymin"]?.trim()?.takeIf { it.isNotEmpty() },
+                yMax = attrs["ymax"]?.trim()?.takeIf { it.isNotEmpty() },
+                params = attrs.filterKeys { it != "title" && it != "type" },
+            )
+
+            "milkcards" -> VisualHeader.Cards(
+                title = title,
+                columns = attrs["columns"]?.trim()?.toIntOrNull(),
+            )
+
+            else -> VisualHeader.Derivation(title)
         }
     }
 
@@ -893,10 +1139,22 @@ fun MarkdownLite.Block.plainText(): String = when (this) {
     is MarkdownLite.Block.Quiz -> title?.takeIf { it.isNotBlank() } ?: "测验"
     is MarkdownLite.Block.Steps -> title?.takeIf { it.isNotBlank() } ?: "分步图"
     is MarkdownLite.Block.Chart -> title?.takeIf { it.isNotBlank() } ?: "图表"
+    is MarkdownLite.Block.Lesson -> title?.takeIf { it.isNotBlank() } ?: "课程"
+    is MarkdownLite.Block.Stats -> title?.takeIf { it.isNotBlank() } ?: "学情报告"
+    is MarkdownLite.Block.Interactive -> title?.takeIf { it.isNotBlank() } ?: "交互实验"
+    is MarkdownLite.Block.Plot -> title?.takeIf { it.isNotBlank() } ?: "函数图像"
+    is MarkdownLite.Block.Cards -> title?.takeIf { it.isNotBlank() } ?: "卡片"
+    is MarkdownLite.Block.Derivation -> title?.takeIf { it.isNotBlank() } ?: "推导链"
     is MarkdownLite.Block.PendingVisual -> when (kind) {
         MarkdownLite.VisualKind.QUIZ -> "正在生成测验"
         MarkdownLite.VisualKind.STEPS -> "正在生成分步图"
         MarkdownLite.VisualKind.CHART -> "正在生成图表"
         MarkdownLite.VisualKind.DIAGRAM -> "正在生成示意图"
+        MarkdownLite.VisualKind.LESSON -> "正在生成课程页"
+        MarkdownLite.VisualKind.STATS -> "正在生成学情报告"
+        MarkdownLite.VisualKind.INTERACTIVE -> "正在生成交互实验"
+        MarkdownLite.VisualKind.PLOT -> "正在生成函数图像"
+        MarkdownLite.VisualKind.CARDS -> "正在生成卡片"
+        MarkdownLite.VisualKind.DERIVATION -> "正在生成推导链"
     }
 }

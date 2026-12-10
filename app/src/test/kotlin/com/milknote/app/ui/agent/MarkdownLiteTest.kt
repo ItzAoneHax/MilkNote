@@ -452,4 +452,128 @@ class MarkdownLiteTest {
         assertTrue(plain.contains("引用"))
         assertTrue(plain.contains("☑ 完成"))
     }
+
+    @Test
+    fun `课程页与学情报告围栏解析`() {
+        val text = """
+            ```milklesson title="第一章" course="discrete-1" progress="30"
+            - [x] 1.1 集合 | 已完成
+            - [ ] 1.2 无限集 | 约8分钟
+            :::
+            ```
+            ```milkstats title="模拟卷" course="discrete-1" quiz="exam-2" show="score,grid"
+            ```
+        """.trimIndent()
+        val blocks = MarkdownLite.parse(text)
+        val lesson = blocks.filterIsInstance<MarkdownLite.Block.Lesson>().single()
+        assertEquals("第一章", lesson.title)
+        assertEquals("discrete-1", lesson.course)
+        assertEquals(30, lesson.progress)
+        assertTrue(lesson.source.contains("1.2"))
+        val stats = blocks.filterIsInstance<MarkdownLite.Block.Stats>().single()
+        assertEquals("exam-2", stats.quiz)
+        assertEquals("score,grid", stats.show)
+    }
+
+    @Test
+    fun `交互实验与函数图参数解析`() {
+        val text = """
+            ```milkinteractive type="pigeonhole" title="鸽笼原理" pigeons="4" holes="3"
+            ```
+            ```milkplot type="function" title="映射" xMin="-6" xMax="6" yMin="0" yMax="1"
+            expr: arctan(x)/pi + 0.5 | color: accent
+            ```
+        """.trimIndent()
+        val blocks = MarkdownLite.parse(text)
+        val interactive = blocks.filterIsInstance<MarkdownLite.Block.Interactive>().single()
+        assertEquals("pigeonhole", interactive.type)
+        assertEquals("4", interactive.params["pigeons"])
+        assertEquals("3", interactive.params["holes"])
+        val plot = blocks.filterIsInstance<MarkdownLite.Block.Plot>().single()
+        assertEquals("function", plot.type)
+        assertEquals("-6", plot.xMin)
+        assertTrue(plot.source.contains("arctan"))
+    }
+
+    @Test
+    fun `富卡片与推导链围栏解析`() {
+        val text = """
+            ```milkcards title="对比" columns="2"
+            ::: card title="上次" tone="error"
+            70 分
+            :::
+            ::: card title="本次" tone="success"
+            80 分
+            :::
+            ```
+            ```milkderivation title="等价链"
+            A ⊆ A
+            <> 幂集定义
+            A ∈ P(A)
+            => 恒成立
+            ```
+        """.trimIndent()
+        val blocks = MarkdownLite.parse(text)
+        val cards = blocks.filterIsInstance<MarkdownLite.Block.Cards>().single()
+        assertEquals("对比", cards.title)
+        assertEquals(2, cards.columns)
+        assertTrue(cards.source.contains("card"))
+        val derivation = blocks.filterIsInstance<MarkdownLite.Block.Derivation>().single()
+        assertEquals("等价链", derivation.title)
+        assertTrue(derivation.source.contains("幂集定义"))
+    }
+
+    @Test
+    fun `新受控块未闭合显示 Pending 骨架`() {
+        val text = "```milklesson title=\"第一章\"\n- [ ] 1.1 集合"
+        val block = MarkdownLite.parse(text).single()
+        assertTrue(block is MarkdownLite.Block.PendingVisual)
+        assertEquals(MarkdownLite.VisualKind.LESSON, (block as MarkdownLite.Block.PendingVisual).kind)
+        assertTrue(block.title == "第一章")
+    }
+
+    @Test
+    fun `新块 plainText 只给标题不暴露 DSL`() {
+        val text = """
+            ```milkinteractive type="pigeonhole" title="鸽笼" pigeons="4" holes="3"
+            ```
+            ```milkplot title="函数"
+            expr: x
+            ```
+        """.trimIndent()
+        val plain = MarkdownLite.parse(text).joinToString("\n") { it.plainText() }
+        assertTrue(plain.contains("鸽笼"))
+        assertTrue(plain.contains("函数"))
+        assertTrue(!plain.contains("pigeons"))
+        assertTrue(!plain.contains("expr:"))
+    }
+
+    @Test
+    fun `milkquiz v2 头属性与 milkchart 新属性`() {
+        val text = """
+            ```milkquiz id="exam-2" title="整卷" total="100" mode="exam" pass="80" course="c" module="集合"
+            ### 1. [单选][10分] 题
+            A. 甲
+            B. 乙
+            ::: answer
+            A
+            :::
+            ```
+            ```milkchart type="pie" title="占比" source="quizHistory" course="c" reference="80" format="percent"
+            甲 | 0.6
+            乙 | 0.4
+            ```
+        """.trimIndent()
+        val blocks = MarkdownLite.parse(text)
+        val quiz = blocks.filterIsInstance<MarkdownLite.Block.Quiz>().single()
+        assertEquals("exam-2", quiz.quizId)
+        assertEquals("exam", quiz.mode)
+        assertEquals(80, quiz.pass)
+        assertEquals("集合", quiz.module)
+        val chart = blocks.filterIsInstance<MarkdownLite.Block.Chart>().single()
+        assertEquals("pie", chart.type)
+        assertEquals("quizHistory", chart.sourceKind)
+        assertEquals("80", chart.reference)
+        assertEquals("percent", chart.valueFormat)
+    }
 }

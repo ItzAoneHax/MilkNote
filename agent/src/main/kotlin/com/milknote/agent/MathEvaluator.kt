@@ -50,9 +50,15 @@ object MathEvaluator {
         ).parseProgram()
     }
 
-    /** Tokenize a normalized graph expression once and reuse its parser within one sample pass. */
-    internal fun prepareGraphExpression(expression: String): (Double) -> Double =
-        Parser(tokenize(expression), precision = 0)::parseGraphValue
+    /**
+     * Tokenize a normalized graph expression once and reuse its parser within one sample pass.
+     * [variables] 是除 x 之外的常量参数(如 a/b/mu/sigma),由 milkplot 的滑块提供。
+     */
+    internal fun prepareGraphExpression(
+        expression: String,
+        variables: Map<String, Double> = emptyMap(),
+    ): (Double) -> Double =
+        Parser(tokenize(expression), precision = 0, initialVars = variables)::parseGraphValue
 
     /** 表达式中的标识符(函数/常量/变量);tokenize 失败会抛 EvaluationException */
     internal fun identifiers(expression: String): List<String> =

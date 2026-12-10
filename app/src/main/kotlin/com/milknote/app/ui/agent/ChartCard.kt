@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.milknote.app.agent.LearningStore
 import com.milknote.app.diagram.DiagramPreview
 import com.milknote.app.diagram.RenderedDiagram
 import com.milknote.app.ui.common.MilkIcons
@@ -66,6 +67,8 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun ChartCard(
     block: MarkdownLite.Block.Chart,
+    notebookId: String? = null,
+    learningStore: LearningStore? = null,
     onPreview: ((title: String, subtitle: String, bytes: ByteArray) -> Unit)? = null,
     onInsert: ((svg: String, title: String?) -> Unit)? = null,
 ) {
@@ -85,13 +88,23 @@ internal fun ChartCard(
         key1 = chartKey,
     ) {
         value = withContext(Dispatchers.Default) {
-            val doc = ChartDsl.parse(
-                source = block.source,
-                fallbackTitle = block.title,
-                typeHint = block.type,
-                yMinHint = block.yMin,
-                yMaxHint = block.yMax,
-            )
+            val doc = if (block.sourceKind.equals("quizHistory", ignoreCase = true)) {
+                historyChartDocument(block, notebookId, learningStore)
+            } else {
+                ChartDsl.parse(
+                    source = block.source,
+                    fallbackTitle = block.title,
+                    typeHint = block.type,
+                    yMinHint = block.yMin,
+                    yMaxHint = block.yMax,
+                    seriesHint = block.series,
+                    referenceHint = block.reference,
+                    referenceLabelHint = block.referenceLabel,
+                    formatHint = block.valueFormat,
+                    sourceHint = block.sourceKind,
+                    courseHint = block.course,
+                )
+            }
             val built = MiniChartSvgBuilder.build(doc)
             val svg = built.svg
             if (svg == null) {
@@ -129,7 +142,17 @@ internal fun ChartCard(
 
     val doc = when (val current = state) {
         ChartCardState.Loading -> ChartDsl.parse(
-            block.source, block.title, block.type, block.yMin, block.yMax,
+            source = block.source,
+            fallbackTitle = block.title,
+            typeHint = block.type,
+            yMinHint = block.yMin,
+            yMaxHint = block.yMax,
+            seriesHint = block.series,
+            referenceHint = block.reference,
+            referenceLabelHint = block.referenceLabel,
+            formatHint = block.valueFormat,
+            sourceHint = block.sourceKind,
+            courseHint = block.course,
         )
 
         is ChartCardState.Failed -> current.doc
@@ -331,7 +354,47 @@ private fun chartDsl(block: MarkdownLite.Block.Chart): String = buildString {
     }
     block.yMin?.takeIf { it.isNotBlank() }?.let { append(" yMin=\"").append(it).append('"') }
     block.yMax?.takeIf { it.isNotBlank() }?.let { append(" yMax=\"").append(it).append('"') }
+    block.sourceKind?.takeIf { it.isNotBlank() }?.let { append(" source=\"").append(it).append('"') }
+    block.course?.takeIf { it.isNotBlank() }?.let { append(" course=\"").append(it).append('"') }
+    block.series?.takeIf { it.isNotBlank() }?.let { append(" series=\"").append(it).append('"') }
+    block.reference?.takeIf { it.isNotBlank() }?.let { append(" reference=\"").append(it).append('"') }
+    block.referenceLabel?.takeIf { it.isNotBlank() }?.let {
+        append(" referenceLabel=\"").append(it.replace('"', '\'')).append('"')
+    }
+    block.valueFormat?.takeIf { it.isNotBlank() }?.let { append(" format=\"").append(it).append('"') }
     append('\n').append(block.source).append("\n```")
+}
+
+private fun historyChartDocument(
+    block: MarkdownLite.Block.Chart,
+    notebookId: String?,
+    store: LearningStore?,
+): ChartDocument {
+    val course = block.course?.takeIf { it.isNotBlank() } ?: "default"
+    val state = store?.load(course, notebookId)
+    val attempts = state?.attempts.orEmpty()
+    val points = attempts.mapIndexed { index, attempt ->
+        ChartPoint(
+            label = "第${index + 1}次",
+            value = if (attempt.maxScore > 0) attempt.score * 100f / attempt.maxScore else 0f,
+        )
+    }
+    val issues = when {
+        store == null -> listOf(ChartIssue(1, ChartSeverity.ERROR, "学情存储未接入"))
+        points.isEmpty() -> listOf(ChartIssue(1, ChartSeverity.ERROR, "暂无作答记录"))
+        else -> emptyList()
+    }
+    return ChartDocument(
+        title = block.title?.takeIf { it.isNotBlank() } ?: "历次成绩",
+        type = ChartType.LINE,
+        yMin = 0f,
+        yMax = 100f,
+        points = points,
+        issues = issues,
+        valueFormat = ChartValueFormat.NUMBER,
+        source = "quizHistory",
+        courseId = course,
+    )
 }
 
 private sealed interface ChartCardState {

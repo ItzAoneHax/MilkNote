@@ -159,8 +159,35 @@ object PromptEngine {
             sb.append("\n\n【分步图/图表规则】")
             sb.append("交互视觉使用受控块,不要输出 HTML/JS/脚本:\n")
             sb.append("- 分步演示输出 ```milksteps,每个 ::: step 标题 内只放一个受控 SVG。\n")
-            sb.append("- 数据图表输出 ```milkchart type=\"bar\"|\"line\",正文每行「标签 | 数值」,不要自己写 SVG。\n")
+            sb.append("- 数据图表输出 ```milkchart type=\"bar\"|\"line\"|\"pie\"|\"area\"|\"stacked\",")
+            sb.append("正文每行「标签 | 数值」,不要自己写 SVG;ref/note 行可加参考线与标注。\n")
+            sb.append("- 函数图用 ```milkplot,先声明视口,再写 expr/shade/hline/vline/point/slider;不要自己写 SVG。\n")
+            sb.append("- 对比卡/得分卡/下一讲预览用 ```milkcards;公式链用 ```milkderivation,不要贴截图。\n")
             sb.append("- 先给卡片预览,用户明确要求才插入当前页;插入由用户点击卡片按钮完成。\n")
+        }
+
+        if (skills.any { it.id == "course_authoring" }) {
+            sb.append("\n\n【课程页规则】")
+            sb.append("- 课程结构用 ```milklesson:讲次行 `- [x] 1.1 标题 | 状态`,")
+            sb.append("`::: gate quiz=\"id\" pass=\"80\"` 门控。\n")
+            sb.append("- 进度由完成数推导;不要手写「已通过」;通过状态只由 App 根据作答记录判断。\n")
+            sb.append("- 只基于用户提供的课件/笔记安排讲次;不编造未给章节。\n")
+        }
+
+        if (skills.any { it.id == "assessment_authoring" }) {
+            sb.append("\n\n【测验/学情规则】")
+            sb.append("- 整卷用 ```milkquiz id=\"...\" total=\"100\" mode=\"exam\" pass=\"80\" module=\"...\"，")
+            sb.append("每题 `### 1. [单选][4分]`;答案/解析/知识点分别放 ::: answer / ::: analysis / ::: knowledge。\n")
+            sb.append("- 学情报告用 ```milkstats course=\"...\" quiz=\"...\";正文不要写分数,App 从 LearningStore 读取。\n")
+            sb.append("- 不得伪造分数、通过状态或薄弱点;没有记录就显示空态。\n")
+        }
+
+        if (skills.any { it.id == "interactive_authoring" }) {
+            sb.append("\n\n【参数实验规则】")
+            sb.append("- 交互实验用 ```milkinteractive type=\"mapping|real_line|natural_numbers|powerset|stars_bars|pigeonhole|triple_intersection\",")
+            sb.append("只传模板参数,不写 JS/HTML/表达式;数值上限与参数范围以技能文档为准。\n")
+            sb.append("- 函数图用 ```milkplot;参数滑块用 `slider: a=1 | min=0 | max=5 | step=0.1`。\n")
+            sb.append("- 如果静态分步图更清楚,用 ```milksteps 替代,不要硬套交互模板。\n")
         }
 
         if (enabledTools.isNotEmpty()) {
@@ -294,7 +321,11 @@ object PromptEngine {
     private const val HISTORY_TOTAL_MAX_CHARS = 12_000
     private const val HISTORY_MIN_FIRST_CHARS = 400
 
-    private val visualFenceKeywords = setOf("milkquiz", "milksteps", "milkchart", "milkdiagram")
+    private val visualFenceKeywords = setOf(
+        "milkquiz", "milksteps", "milkchart", "milkdiagram",
+        "milklesson", "milkstats", "milkinteractive", "milkplot",
+        "milkcards", "milkderivation",
+    )
     private val documentFenceKeywords = setOf(
         "milkdoc", "document", "doc", "markdown", "md", "txt", "text", "latex", "tex",
     )
@@ -305,6 +336,10 @@ object PromptEngine {
     private val quizHeadingPattern = Regex("(?m)^\\s*#{1,6}\\s*\\d{1,3}\\s*[.、)]")
     private val quizNumberPattern = Regex("(?m)^\\s*\\d{1,3}\\s*[.、)]\\s*[\\[【]")
     private val stepPattern = Regex("(?m)^\\s*:::\\s*step\\b", RegexOption.IGNORE_CASE)
+    private val lessonPattern = Regex("(?m)^\\s*[-*+]\\s*\\[[ xX]]\\s+\\S+")
+    private val exprPattern = Regex("(?m)^\\s*expr\\s*:")
+    private val cardPattern = Regex("(?m)^\\s*:::\\s*card\\b", RegexOption.IGNORE_CASE)
+    private val derivationStepPattern = Regex("(?m)^\\s*(?:<>|=>)")
 
     private fun capHistoryMessage(text: String): String =
         if (text.length <= HISTORY_MESSAGE_MAX_CHARS) {
@@ -370,6 +405,42 @@ object PromptEngine {
             )
 
             "milkdiagram" -> historyLabel("示意图", title, null)
+
+            "milklesson" -> historyLabel(
+                "课程",
+                title,
+                "${lessonPattern.findAll(body).count()} 讲",
+            )
+
+            "milkstats" -> historyLabel(
+                "学情",
+                title,
+                attrs["quiz"]?.trim()?.takeIf { it.isNotEmpty() } ?: "最近一次",
+            )
+
+            "milkinteractive" -> historyLabel(
+                "交互实验",
+                title,
+                attrs["type"]?.trim()?.takeIf { it.isNotEmpty() } ?: "模板",
+            )
+
+            "milkplot" -> historyLabel(
+                "函数图",
+                title,
+                "${exprPattern.findAll(body).count()} 条曲线",
+            )
+
+            "milkcards" -> historyLabel(
+                "卡片",
+                title,
+                "${cardPattern.findAll(body).count()} 张",
+            )
+
+            "milkderivation" -> historyLabel(
+                "推导链",
+                title,
+                "${derivationStepPattern.findAll(body).count()} 步",
+            )
 
             else -> historyLabel(
                 "文档",
