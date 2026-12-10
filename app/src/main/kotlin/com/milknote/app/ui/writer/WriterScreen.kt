@@ -53,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
@@ -1539,8 +1540,20 @@ private fun BoxScope.WriterMinorDockLayer(
     studioInset: () -> Dp,
     dockContent: @Composable (MinorDock, Dp, Dp) -> Unit,
 ) {
-    // 笔匣可用宽度随两侧栏宽收缩;顶/底停靠的居中偏移走布局期,动画期间零重组
-    val contentMaxWidth = writerDockAvailableWidth(availableWidth, railWidth(), studioInset())
+    // 笔匣可用宽度随两侧栏宽收缩;顶/底停靠的居中偏移走布局期,动画期间零重组。
+    // 内容宽度按一个工具槽(48dp)量化:位移动画仍逐帧,但工具栏只在跨槽时重组,
+    // 避免 260ms 内每帧重排整条笔匣导致掉帧。
+    val density = LocalDensity.current
+    val contentMaxWidth by remember(availableWidth, density) {
+        derivedStateOf {
+            val raw = writerDockAvailableWidth(availableWidth, railWidth(), studioInset())
+            val stepPx = with(density) { WriterMinorToolbarHeight.toPx() }
+            val rawPx = with(density) { raw.toPx() }
+            // 不足一个槽时保持连续,避免刚展开/收起时宽度被量化到 0 或越界
+            val quantizedPx = if (rawPx <= stepPx) rawPx else (rawPx / stepPx).toInt() * stepPx
+            with(density) { quantizedPx.toDp() }
+        }
+    }
     val contentMaxHeight = writerDockAvailableHeight(availableHeight, chromeHeight)
     if (showDock) {
         val dockModifier = when (dock) {
@@ -1554,10 +1567,12 @@ private fun BoxScope.WriterMinorDockLayer(
                 .padding(bottom = 14.dp)
             MinorDock.LEFT -> Modifier
                 .align(Alignment.CenterStart)
-                .padding(start = railWidth() + 10.dp, top = chromeHeight + 12.dp, bottom = 12.dp)
+                .offset { IntOffset((railWidth() + 10.dp).roundToPx(), 0) }
+                .padding(top = chromeHeight + 12.dp, bottom = 12.dp)
             MinorDock.RIGHT -> Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = studioInset() + 10.dp, top = chromeHeight + 12.dp, bottom = 12.dp)
+                .offset { IntOffset(-(studioInset() + 10.dp).roundToPx(), 0) }
+                .padding(top = chromeHeight + 12.dp, bottom = 12.dp)
         }
         Box(dockModifier) { dockContent(dock, contentMaxWidth, contentMaxHeight) }
     }
@@ -1579,12 +1594,14 @@ private fun BoxScope.WriterMinorDockLayer(
                 .height(WriterMinorBarThickness)
             MinorDock.LEFT -> Modifier
                 .align(Alignment.CenterStart)
-                .padding(start = railWidth() + 10.dp, top = chromeHeight + 12.dp)
+                .offset { IntOffset((railWidth() + 10.dp).roundToPx(), 0) }
+                .padding(top = chromeHeight + 12.dp)
                 .width(WriterMinorBarThickness)
                 .height(220.dp)
             MinorDock.RIGHT -> Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = studioInset() + 10.dp, top = chromeHeight + 12.dp)
+                .offset { IntOffset(-(studioInset() + 10.dp).roundToPx(), 0) }
+                .padding(top = chromeHeight + 12.dp)
                 .width(WriterMinorBarThickness)
                 .height(220.dp)
         }
