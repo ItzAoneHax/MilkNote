@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import kotlinx.coroutines.delay
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -415,8 +416,7 @@ fun WriterScreen(
             label = "writerRailWidth",
         )
         val railWidth: () -> Dp = { railWidthState.value }
-        // Studio 抽屉让位:开合两端各布局一次,不在位移动画的每一帧重排纸面画布。
-        // 打开时先让位再滑入;关闭时等抽屉滑出后再恢复,避免 InkSurface 每帧 resize 抢主线程。
+        // 纸面画布让位:开合两端各布局一次,不在位移动画的每一帧重排 InkSurface。
         var drawerInsetVisible by remember { mutableStateOf(!focusMode && agentDrawerOpen) }
         LaunchedEffect(agentDrawerOpen, focusMode, reduced) {
             if (!focusMode && agentDrawerOpen) {
@@ -426,7 +426,26 @@ fun WriterScreen(
                 drawerInsetVisible = false
             }
         }
-        val studioInset: () -> Dp = { if (drawerInsetVisible) agentDrawerWidth else 0.dp }
+        val paperInset: () -> Dp = { if (drawerInsetVisible) agentDrawerWidth else 0.dp }
+        // 笔匣/工具栏保留随抽屉连续压缩的动画;它只重排悬浮层,不触发纸面画布 resize。
+        val dockInsetAnim = remember {
+            Animatable(if (!focusMode && agentDrawerOpen) agentDrawerWidth.value else 0f)
+        }
+        LaunchedEffect(agentDrawerOpen, focusMode, reduced) {
+            val target = if (!focusMode && agentDrawerOpen) agentDrawerWidth.value else 0f
+            val spec: AnimationSpec<Float> = when {
+                reduced -> tween(MilkMotion.reduced)
+                target > dockInsetAnim.value -> tween(MilkMotion.drawerEnter, easing = MilkMotion.EaseDrawer)
+                else -> tween(MilkMotion.drawerExit, easing = MilkMotion.EaseDrawer)
+            }
+            dockInsetAnim.animateTo(target, spec)
+        }
+        LaunchedEffect(agentDrawerWidth, agentDrawerOpen, focusMode) {
+            if (!focusMode && agentDrawerOpen && !dockInsetAnim.isRunning) {
+                dockInsetAnim.snapTo(agentDrawerWidth.value)
+            }
+        }
+        val dockInset: () -> Dp = { dockInsetAnim.value.dp }
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
@@ -449,7 +468,7 @@ fun WriterScreen(
                             // 左右让位在布局期读取:栏宽/抽屉动画只重测两个窗格,不重组画布
                             .railInsets(
                                 start = { railWidth() + 12.dp + if (minorDock == MinorDock.LEFT) sideDockSpace else 0.dp },
-                                end = { studioInset() + 12.dp + if (minorDock == MinorDock.RIGHT) sideDockSpace else 0.dp },
+                                end = { paperInset() + 12.dp + if (minorDock == MinorDock.RIGHT) sideDockSpace else 0.dp },
                             ),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -862,7 +881,7 @@ fun WriterScreen(
                     preview = dockPreview,
                     showDock = minorVisible,
                     railWidth = railWidth,
-                    studioInset = studioInset,
+                    studioInset = dockInset,
                     dockContent = minorBar,
                 )
             }
