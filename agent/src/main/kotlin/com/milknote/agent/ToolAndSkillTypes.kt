@@ -115,7 +115,7 @@ data class AssistantSegment(
     val round: Int = 0,
 ) {
     @Serializable
-    enum class Kind { TEXT, TOOL }
+    enum class Kind { REASONING, TEXT, TOOL }
 }
 
 /** 待用户确认的工具调用(高危操作或需显式授权的数据读取) */

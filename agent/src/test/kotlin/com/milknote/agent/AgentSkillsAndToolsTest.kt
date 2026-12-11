@@ -960,6 +960,7 @@ class AgentControllerToolLoopTest {
         val rig = rig(CoroutineScope(StandardTestDispatcher(testScheduler))) { _, i ->
             if (i == 0) {
                 listOf(
+                    ChatEvent.Thinking("先想一下"),
                     ChatEvent.Delta("我先算一下"),
                     ChatEvent.ToolCallReady(ToolCall("c1", "calculate", """{"expression":"2+2"}""")),
                     ChatEvent.Done("tool_calls"),
@@ -976,22 +977,57 @@ class AgentControllerToolLoopTest {
         val last = controller.state.value.messages.last()
         assertEquals(
             listOf(
+                AssistantSegment.Kind.REASONING,
                 AssistantSegment.Kind.TEXT,
                 AssistantSegment.Kind.TOOL,
                 AssistantSegment.Kind.TEXT,
             ),
             last.segments.map { it.kind },
         )
-        assertTrue(last.segments[0].text.contains("我先算一下"))
-        assertEquals("c1", last.segments[1].trace?.callId)
-        assertTrue(last.segments[2].text.contains("答案是 4"))
+        assertTrue(last.segments[1].text.contains("我先算一下"))
+        assertEquals("c1", last.segments[2].trace?.callId)
+        assertTrue(last.segments[3].text.contains("答案是 4"))
 
         controller.closeDrawer()
         controller.openDrawer(PageRef("nb1", "p0001"))
         val restored = controller.state.value.messages.last()
-        assertEquals(3, restored.segments.size)
-        assertEquals(AssistantSegment.Kind.TOOL, restored.segments[1].kind)
-        assertEquals("数学计算", restored.segments[1].trace?.displayName)
+        assertEquals(4, restored.segments.size)
+        assertEquals(AssistantSegment.Kind.TOOL, restored.segments[2].kind)
+        assertEquals("数学计算", restored.segments[2].trace?.displayName)
+    }
+
+    @Test
+    fun `同一轮工具前后的文本会切成独立片段`() = runTest {
+        val rig = rig(CoroutineScope(StandardTestDispatcher(testScheduler))) { _, i ->
+            if (i == 0) {
+                listOf(
+                    ChatEvent.Delta("先看"),
+                    ChatEvent.ToolCallReady(ToolCall("c1", "calculate", """{"expression":"1+1"}""")),
+                    ChatEvent.Delta("再算"),
+                    ChatEvent.Done("tool_calls"),
+                )
+            } else {
+                listOf(ChatEvent.Delta("最终"), ChatEvent.Done("stop"))
+            }
+        }
+        val controller = rig.controller
+        controller.openDrawer(PageRef("nb1", "p0001"))
+        controller.sendWithIntent(Intents.Id.EXPLAIN)
+        advanceUntilIdle()
+
+        val segments = controller.state.value.messages.last().segments
+        assertEquals(
+            listOf(
+                AssistantSegment.Kind.TEXT,
+                AssistantSegment.Kind.TOOL,
+                AssistantSegment.Kind.TEXT,
+                AssistantSegment.Kind.TEXT,
+            ),
+            segments.map { it.kind },
+        )
+        assertEquals("先看", segments[0].text)
+        assertEquals("再算", segments[2].text)
+        assertEquals("最终", segments[3].text)
     }
 
     @Test

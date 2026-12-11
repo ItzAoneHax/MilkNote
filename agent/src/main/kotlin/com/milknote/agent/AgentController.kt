@@ -1653,6 +1653,10 @@ class AgentController(
             val thinking = StringBuilder()
             val traces = ArrayList<ToolTrace>()
             val segments = ArrayList<AssistantSegment>()
+            var textSegmentIndex = -1
+            var reasoningSegmentIndex = -1
+            var textSegmentStart = 0
+            var reasoningSegmentStart = 0
             var usagePrompt = 0
             var usageCompletion = 0
             var request = req
@@ -1702,14 +1706,34 @@ class AgentController(
                 }
             }
 
-            fun upsertTextSegment(roundIndex: Int, value: String) {
+            fun upsertReasoningSegment(roundIndex: Int, value: String) {
                 if (value.isEmpty()) return
-                val index = segments.indexOfFirst {
-                    it.kind == AssistantSegment.Kind.TEXT && it.round == roundIndex
-                }
-                if (index >= 0) {
+                val index = reasoningSegmentIndex
+                if (index in segments.indices &&
+                    segments[index].kind == AssistantSegment.Kind.REASONING
+                ) {
                     segments[index] = segments[index].copy(text = value)
                 } else {
+                    reasoningSegmentIndex = segments.size
+                    segments.add(
+                        AssistantSegment(
+                            kind = AssistantSegment.Kind.REASONING,
+                            text = value,
+                            round = roundIndex,
+                        ),
+                    )
+                }
+            }
+
+            fun upsertTextSegment(roundIndex: Int, value: String) {
+                if (value.isEmpty()) return
+                val index = textSegmentIndex
+                if (index in segments.indices &&
+                    segments[index].kind == AssistantSegment.Kind.TEXT
+                ) {
+                    segments[index] = segments[index].copy(text = value)
+                } else {
+                    textSegmentIndex = segments.size
                     segments.add(
                         AssistantSegment(
                             kind = AssistantSegment.Kind.TEXT,
@@ -1845,6 +1869,11 @@ class AgentController(
 
             while (true) {
                 val roundStart = text.length
+                val roundThinkingStart = thinking.length
+                textSegmentStart = roundStart
+                reasoningSegmentStart = roundThinkingStart
+                textSegmentIndex = -1
+                reasoningSegmentIndex = -1
                 val roundCalls = ArrayList<ToolCall>()
                 val provider = providerFactory(effectiveProfile, { keyFor(effectiveProfile.apiKeyAlias) }) { patch ->
                     // 兼容性自适配回写(§3.5:imageStyle / streamOptions),落盘后续不再抖动
@@ -1871,13 +1900,23 @@ class AgentController(
                                 gotDelta = true   // 思考也是已计费内容:不进自动重试(§11)
                                 if (generationFirstTokenAt == 0L) generationFirstTokenAt = clockMs()
                                 thinking.append(ev.text)
-                                replaceAssistant { it.copy(reasoning = thinking.toString(), streaming = true) }
+                                upsertReasoningSegment(
+                                    round,
+                                    thinking.substring(reasoningSegmentStart),
+                                )
+                                replaceAssistant {
+                                    it.copy(
+                                        reasoning = thinking.toString(),
+                                        segments = segments.toList(),
+                                        streaming = true,
+                                    )
+                                }
                             }
                             is ChatEvent.Delta -> {
                                 gotDelta = true
                                 if (generationFirstTokenAt == 0L) generationFirstTokenAt = clockMs()
                                 text.append(ev.text)
-                                upsertTextSegment(round, text.substring(roundStart))
+                                upsertTextSegment(round, text.substring(textSegmentStart))
                                 replaceAssistant {
                                     it.copy(
                                         text = text.toString(),
@@ -1888,6 +1927,33 @@ class AgentController(
                             }
                             is ChatEvent.ToolCallReady -> {
                                 gotDelta = true   // 工具调用同样是已计费内容
+                                // 本轮如果工具前后都有文本,必须切成两个 TEXT 片段,避免所有文本都堆在工具前。
+                                textSegmentIndex = -1
+                                reasoningSegmentIndex = -1
+                                textSegmentStart = text.length
+                                reasoningSegmentStart = thinking.length
+                                // 先占位,后续文本才会排到工具之后;执行完成后用真实 trace 原位替换。
+                                if (segments.none {
+                                        it.kind == AssistantSegment.Kind.TOOL &&
+                                            it.trace?.callId == ev.call.id
+                                    }
+                                ) {
+                                    segments.add(
+                                        AssistantSegment(
+                                            kind = AssistantSegment.Kind.TOOL,
+                                            trace = ToolTrace(
+                                                callId = ev.call.id,
+                                                toolName = ev.call.name,
+                                                displayName = ev.call.name,
+                                                argumentsJson = ev.call.argumentsJson,
+                                                status = ToolTrace.Status.RUNNING,
+                                                actionSummary = "准备调用",
+                                            ),
+                                            round = round,
+                                        ),
+                                    )
+                                    publishSegments()
+                                }
                                 roundCalls.add(ev.call)
                             }
                             is ChatEvent.Usage -> roundUsage = ev

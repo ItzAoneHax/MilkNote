@@ -1502,10 +1502,24 @@ private fun Messages(
 /** 思考过程折叠(DESIGN-V2 msg-think):默认收起,矢量箭头 + mono 灰字「思考过程 · N 字」,展开后纯文本 + 细竖线 */
 @Composable
 private fun ReasoningBlock(msg: UiMessage, onExpandChanged: (Boolean) -> Unit = {}) {
-    var expanded by remember(msg.id) { mutableStateOf(false) }
+    ReasoningBlock(
+        text = msg.reasoning,
+        streamingThought = msg.streaming && msg.text.isBlank(),
+        stateKey = msg.id,
+        onExpandChanged = onExpandChanged,
+    )
+}
+
+@Composable
+private fun ReasoningBlock(
+    text: String,
+    streamingThought: Boolean,
+    stateKey: String,
+    onExpandChanged: (Boolean) -> Unit = {},
+) {
+    var expanded by remember(stateKey) { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
     val reduced = LocalMilkMotion.current
-    val streamingThought = msg.streaming && msg.text.isBlank()
     val rotation by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
         animationSpec = if (reduced) snap() else MilkMotion.uiSpring(),
@@ -1540,7 +1554,7 @@ private fun ReasoningBlock(msg: UiMessage, onExpandChanged: (Boolean) -> Unit = 
                 )
                 Spacer(Modifier.width(MilkSpace.xs))
                 Text(
-                    "思考过程 · ${msg.reasoning.length} 字",
+                    "思考过程 · ${text.length} 字",
                     style = MilkText.monoMeta,
                     color = cs.onSurfaceVariant,
                 )
@@ -1571,7 +1585,7 @@ private fun ReasoningBlock(msg: UiMessage, onExpandChanged: (Boolean) -> Unit = 
                         .background(if (streamingThought) cs.primary.copy(alpha = 0.45f) else cs.outline),
                 )
                 Spacer(Modifier.width(10.dp))
-                Text(msg.reasoning, style = MilkText.caption, color = cs.onSurfaceVariant)
+                Text(text, style = MilkText.caption, color = cs.onSurfaceVariant)
             }
         }
     }
@@ -1909,9 +1923,12 @@ private fun AssistantMessage(
             copied = false
         }
     }
+    val hasReasoningSegment = remember(msg.segments) {
+        msg.segments.any { it.kind == AssistantSegment.Kind.REASONING }
+    }
     Column(Modifier.fillMaxWidth()) {
-        // 思考过程:默认折叠;流式中(答案未出)显示「思考中」,完成后显示字数
-        if (msg.reasoning.isNotBlank()) {
+        // 思考过程:旧消息没有 reasoning 片段时整体展示;新消息按时间线拆分展示
+        if (msg.reasoning.isNotBlank() && !hasReasoningSegment) {
             ReasoningBlock(msg, onExpandChanged = onToggleReasoning)
             Spacer(Modifier.height(10.dp))
         }
@@ -1934,6 +1951,7 @@ private fun AssistantMessage(
                     ) {
                         if (msg.segments.isNotEmpty()) {
                             AssistantTimeline(
+                                messageId = msg.id,
                                 segments = msg.segments,
                                 streaming = msg.streaming,
                                 state = state,
@@ -2110,6 +2128,7 @@ private fun AssistantMessage(
 
 @Composable
 private fun AssistantTimeline(
+    messageId: String,
     segments: List<AssistantSegment>,
     streaming: Boolean,
     state: AgentUiState,
@@ -2123,6 +2142,15 @@ private fun AssistantTimeline(
         var index = 0
         while (index < segments.size) {
             val segment = segments[index]
+            if (segment.kind == AssistantSegment.Kind.REASONING) {
+                ReasoningBlock(
+                    text = segment.text,
+                    streamingThought = streaming && index == segments.lastIndex,
+                    stateKey = "$messageId-reason-${segment.round}",
+                )
+                index++
+                continue
+            }
             if (segment.kind == AssistantSegment.Kind.TEXT) {
                 if (segment.text.isNotBlank()) {
                     AssistantMarkdown(
