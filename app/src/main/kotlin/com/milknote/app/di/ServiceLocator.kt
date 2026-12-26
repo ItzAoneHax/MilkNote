@@ -7,6 +7,7 @@ import com.milknote.app.agent.AppSnipSource
 import com.milknote.app.agent.LearningStore
 import com.milknote.app.agent.MarkdownCanvasCardRenderer
 import com.milknote.app.agent.QuizAnswerStore
+import com.milknote.app.agent.FlashcardStore
 import com.milknote.app.ui.settings.AppSettingsStore
 import com.milknote.app.ui.settings.UpdateController
 import com.milknote.agent.AgentController
@@ -73,6 +74,8 @@ object ServiceLocator {
             notebookDir = { notebookId -> runCatching { repository.notebookDir(notebookId) }.getOrNull() },
         )
     }
+
+    internal val flashcardStore by lazy { FlashcardStore(quizAnswerStore) }
 
     /** 课程/学情:优先随笔记本 `agent/learning`,无笔记本时落应用目录 */
     val learningStore: LearningStore by lazy {

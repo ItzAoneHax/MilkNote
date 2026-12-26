@@ -315,7 +315,7 @@ object BuiltinSkills {
     val interactiveVisuals = AgentSkill(
         id = "interactive_visuals",
         name = "分步演示、图表与函数图",
-        summary = "milksteps / milkchart / milkplot 的 DSL、示例、边界与自检",
+        summary = "分步演示、图表、函数图与复习闪卡",
         content = """
             # 分步演示与数据图表
 
@@ -376,7 +376,21 @@ object BuiltinSkills {
             - 先声明视口;需要标零点/极值/切线时用 point 和 hline/vline。
             - 不要用 3–5 个控制点的 polyline 冒充函数曲线。
 
-            ## 4. 自检清单
+            ## 4. 复习闪卡
+
+            ```milkcards mode="flashcards" title="函数基础"
+            ::: card title="函数在某点可导，能推出什么？"
+            在该点连续。反过来，连续不一定可导。
+            :::
+            ::: card title="什么叫零点？"
+            使 f(x) = 0 的自变量取值。
+            :::
+            ```
+
+            每张只问一个可回忆的知识点。答案写在正文中，支持行内公式。不要在外面重复写答案。
+            对比展示用普通 milkcards，不加 mode。统计量用 analyze_data 根据实际数据计算。
+
+            ## 5. 自检清单
 
             - [ ] milksteps 每帧只有一个 <svg>,viewBox 合法,文字不越界。
             - [ ] 帧标题能说明本步在做什么;帧数不超过实际需要。
@@ -506,6 +520,10 @@ object BuiltinSkills {
             | stars_bars | stars=0..20 bars=1..5 labels=苹果,橙子,梨 | 隔板滑块 |
             | pigeonhole | pigeons=1..20 holes=1..8 | 放一只/重置 |
             | triple_intersection | a b c ab ac bc abc | 并集/单集合/两两/三交 |
+            | enumeration | limit=1..30 step=0..limit | 逐步枚举分数 |
+            | cantor | bits=0101 step=0..位数，最多 10 位 | 对角线取反 |
+            | permutation | n=0..12 r=0..n ordered=true repeat=false | 排列组合与重复选取 |
+            | bijection | domain=a,b codomain=x,y mapping=a->x,b->y | 判断单射、满射、双射 |
 
             示例:
 

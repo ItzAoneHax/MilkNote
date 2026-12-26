@@ -164,6 +164,7 @@ object PromptEngine {
             sb.append("- 数据图表输出 ```milkchart type=\"bar\"|\"line\"|\"pie\"|\"area\"|\"stacked\",")
             sb.append("正文每行「标签 | 数值」,不要自己写 SVG;ref/note 行可加参考线与标注。\n")
             sb.append("- 函数图用 ```milkplot,先声明视口,再写 expr/shade/hline/vline/point/slider;不要自己写 SVG。\n")
+            sb.append("- 闪卡复习用 ```milkcards mode=\"flashcards\" title=\"主题\"。每张以 ::: card title=\"问题\" 开头，下一行写答案，单独一行 ::: 结束。不要在题面泄露答案。\n")
             sb.append("- 对比卡/得分卡/下一讲预览用 ```milkcards;公式链用 ```milkderivation,不要贴截图。\n")
             sb.append("- 先给卡片预览,用户明确要求才插入当前页;插入由用户点击卡片按钮完成。\n")
         }
@@ -186,7 +187,7 @@ object PromptEngine {
 
         if (skills.any { it.id == "interactive_authoring" }) {
             sb.append("\n\n【参数实验规则】")
-            sb.append("- 交互实验用 ```milkinteractive type=\"mapping|real_line|natural_numbers|powerset|stars_bars|pigeonhole|triple_intersection\",")
+            sb.append("- 交互实验用 ```milkinteractive type=\"mapping|real_line|natural_numbers|powerset|stars_bars|pigeonhole|triple_intersection|enumeration|cantor|permutation|bijection\",")
             sb.append("只传模板参数,不写 JS/HTML/表达式;数值上限与参数范围以技能文档为准。\n")
             sb.append("- 函数图用 ```milkplot;参数滑块用 `slider: a=1 | min=0 | max=5 | step=0.1`。\n")
             sb.append("- 如果静态分步图更清楚,用 ```milksteps 替代,不要硬套交互模板。\n")
@@ -196,6 +197,15 @@ object PromptEngine {
             sb.append("\n\n【工具使用原则】")
             sb.append("可用工具:").append(enabledTools.joinToString("、") { it.name }).append("。\n")
             sb.append("- 只在确实需要时调用工具,不要为简单问题滥用。\n")
+            if (BuiltinTools.REQUEST_INPUT_TOOL_ID in toolNames) {
+                sb.append("- 仅当缺少影响结论的关键信息时使用 request_user_input。一次问一件事，允许跳过，不要索要凭据。\n")
+            }
+            if (BuiltinTools.UPDATE_PLAN_TOOL_ID in toolNames) {
+                sb.append("- 多阶段任务可用 update_plan 展示与更新进度。步骤保持简短，不要展示内部思考，不要为更新进度单独增加往返。\n")
+            }
+            if (BuiltinTools.ANALYZE_DATA_TOOL_ID in toolNames) {
+                sb.append("- 有实际数值时用 analyze_data 验算统计量或配对回归。不要虚构或静默删除样本。需要可交互的图表时用 milkchart。\n")
+            }
             if ("calculate" in toolNames) {
                 sb.append("- 复杂算式必须用 calculate 验算,不要心算;多步计算可复用变量,能合并成一个多语句表达式时优先合并;")
                 sb.append("需要分项结果时用 expressions 数组一次批量计算,避免多轮往返。\n")
@@ -209,8 +219,8 @@ object PromptEngine {
                 sb.append("时序只是弱证据,结论以内容正确性为主,不得据此推断熟练度或心理状态。\n")
             }
             if (BuiltinTools.INSERT_FUNCTION_GRAPH_TOOL_ID in toolNames) {
-                sb.append("- 用户要求画函数图像,或直观图像明显有助于解释时,用 insert_function_graph ")
-                sb.append("一次画 1-6 条曲线并插入当前页;所有函数图像(含四次及以上多项式)、零点/极值/切线图优先用本工具,")
+                sb.append("- 用户明确要求把函数图像插入纸面时用 insert_function_graph，否则在对话中用 milkplot 提供可调参数和读数的图。前者可")
+                sb.append("一次画 1-6 条曲线并插入当前页。所有函数图像都要求真实采样，")
                 sb.append("不要用 milkdiagram 的少量折线近似;也不要用 Markdown/文字描述冒充函数图像。\n")
             }
             if (toolNames.any { it.startsWith("add_page") || it.startsWith("delete_page") || it.startsWith("insert_") || it.startsWith("list_page") || it.startsWith("modify_page") }) {
@@ -435,7 +445,7 @@ object PromptEngine {
             )
 
             "milkcards" -> historyLabel(
-                "卡片",
+                if (attrs["mode"].equals("flashcards", ignoreCase = true)) "闪卡" else "卡片",
                 title,
                 "${cardPattern.findAll(body).count()} 张",
             )

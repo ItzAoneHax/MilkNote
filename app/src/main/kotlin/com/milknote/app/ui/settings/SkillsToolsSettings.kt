@@ -25,6 +25,8 @@ import androidx.compose.material.icons.automirrored.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Calculate
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Layers
@@ -33,7 +35,7 @@ import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.ShowChart
+import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -308,10 +310,12 @@ private fun SearchSkillEditor(initial: AgentSkill?) {
 private fun toolIconFor(id: String, category: ToolCategory): ImageVector = when (id) {
     "web_search" -> Icons.Outlined.Public
     "calculate" -> Icons.Outlined.Calculate
+    "analyze_data" -> Icons.AutoMirrored.Outlined.ShowChart
+    "update_plan" -> Icons.Outlined.Checklist
     "add_page" -> Icons.AutoMirrored.Outlined.NoteAdd
     "delete_page" -> Icons.Outlined.DeleteOutline
     "insert_markdown" -> Icons.AutoMirrored.Outlined.Article
-    "insert_function_graph" -> Icons.Outlined.ShowChart
+    "insert_function_graph" -> Icons.AutoMirrored.Outlined.ShowChart
     "list_page_elements" -> Icons.Outlined.Layers
     "modify_page_element" -> Icons.Outlined.OpenWith
     "get_element_timestamps" -> Icons.Outlined.Schedule
@@ -322,6 +326,7 @@ private fun toolIconFor(id: String, category: ToolCategory): ImageVector = when 
         ToolCategory.PAGE -> Icons.Outlined.Description
         ToolCategory.CANVAS -> Icons.Outlined.Layers
         ToolCategory.COMPUTE -> Icons.Outlined.Calculate
+        ToolCategory.INTERACTION -> Icons.Outlined.ChatBubbleOutline
         ToolCategory.SKILL -> Icons.Outlined.AutoStories
     }
 }

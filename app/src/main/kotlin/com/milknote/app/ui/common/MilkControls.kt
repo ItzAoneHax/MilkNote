@@ -115,6 +115,7 @@ fun MilkButton(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val active = enabled && !busy
+    val reduced = LocalMilkMotion.current
 
     val baseBg = when {
         variant == MilkButtonVariant.PRIMARY && destructive -> cs.error
@@ -159,7 +160,7 @@ fun MilkButton(
     val fg by animateColorAsState(fgTarget, MilkMotion.colorSpec(), label = "milkButtonFg")
 
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled && !busy) 0.975f else 1f,
+        targetValue = if (pressed && active && !reduced) 0.975f else 1f,
         animationSpec = tween(MilkMotion.press, easing = MilkMotion.EaseOut),
         label = "milkButtonScale",
     )

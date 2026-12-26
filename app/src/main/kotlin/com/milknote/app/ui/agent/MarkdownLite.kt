@@ -145,6 +145,7 @@ object MarkdownLite {
             val source: String,
             val title: String? = null,
             val columns: Int? = null,
+            val flashcards: Boolean = false,
         ) : Block
 
         /** 公式推导链(⇕ 箭头 + 绿色结论) */
@@ -622,7 +623,7 @@ object MarkdownLite {
                     }
 
                     is VisualHeader.Cards -> if (closed) {
-                        Block.Cards(content, visualHeader.title, visualHeader.columns)
+                        Block.Cards(content, visualHeader.title, visualHeader.columns, visualHeader.flashcards)
                     } else {
                         Block.PendingVisual(VisualKind.CARDS, visualHeader.title)
                     }
@@ -746,6 +747,7 @@ object MarkdownLite {
         data class Cards(
             override val title: String?,
             val columns: Int?,
+            val flashcards: Boolean,
         ) : VisualHeader
 
         data class Derivation(override val title: String?) : VisualHeader
@@ -840,6 +842,7 @@ object MarkdownLite {
             "milkcards" -> VisualHeader.Cards(
                 title = title,
                 columns = attrs["columns"]?.trim()?.toIntOrNull(),
+                flashcards = attrs["mode"]?.trim().equals("flashcards", ignoreCase = true),
             )
 
             else -> VisualHeader.Derivation(title)
@@ -1143,7 +1146,7 @@ fun MarkdownLite.Block.plainText(): String = when (this) {
     is MarkdownLite.Block.Stats -> title?.takeIf { it.isNotBlank() } ?: "学情报告"
     is MarkdownLite.Block.Interactive -> title?.takeIf { it.isNotBlank() } ?: "交互实验"
     is MarkdownLite.Block.Plot -> title?.takeIf { it.isNotBlank() } ?: "函数图像"
-    is MarkdownLite.Block.Cards -> title?.takeIf { it.isNotBlank() } ?: "卡片"
+    is MarkdownLite.Block.Cards -> title?.takeIf { it.isNotBlank() } ?: if (flashcards) "闪卡" else "卡片"
     is MarkdownLite.Block.Derivation -> title?.takeIf { it.isNotBlank() } ?: "推导链"
     is MarkdownLite.Block.PendingVisual -> when (kind) {
         MarkdownLite.VisualKind.QUIZ -> "正在生成测验"

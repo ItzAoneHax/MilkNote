@@ -105,17 +105,15 @@ fun MilkBookCover(
             )
             Text(
                 text = name,
-                fontFamily = FontFamily.Serif,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
+                style = MilkText.cardTitle,
                 color = PaperInk,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 14.dp, top = 20.dp),
             )
             Text(
                 text = PAPER_KINDS.firstOrNull { it.first == paper }?.second.orEmpty(),
-                style = MilkText.monoMicro,
+                style = MilkText.micro,
                 color = PaperMeta,
                 maxLines = 1,
                 modifier = Modifier

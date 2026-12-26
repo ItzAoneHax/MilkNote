@@ -86,6 +86,9 @@ object MilkText {
         letterSpacing = (-0.35).sp,
     )
 
+    /** 设置、工具和对话内卡片的小节标题。 */
+    val groupTitle = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 21.sp)
+
     /** 分区标题(外观/纸纹分组) */
     val sectionTitle = TextStyle(
         fontWeight = FontWeight.SemiBold,
@@ -114,13 +117,13 @@ object MilkText {
     val rowTitle = TextStyle(fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp)
 
     /** 正文 */
-    val body = TextStyle(fontWeight = FontWeight.Normal, fontSize = 13.5.sp, lineHeight = 20.sp, letterSpacing = 0.sp)
+    val body = TextStyle(fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp)
 
     /** 正文强调(按钮文字/选中行) */
-    val bodyMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 13.5.sp, lineHeight = 20.sp, letterSpacing = 0.sp)
+    val bodyMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp)
 
     /** 说明文字 */
-    val caption = TextStyle(fontWeight = FontWeight.Normal, fontSize = 12.sp, lineHeight = 17.sp, letterSpacing = 0.1.sp)
+    val caption = TextStyle(fontWeight = FontWeight.Normal, fontSize = 12.5.sp, lineHeight = 18.sp, letterSpacing = 0.sp)
 
     /** 控件标签(芯片/分段/字段标签) */
     val label = TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.5.sp, lineHeight = 17.sp)

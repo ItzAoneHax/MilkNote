@@ -19,6 +19,7 @@ import com.milknote.ink.model.Stroke
 import com.milknote.ink.model.StrokeGeom
 import com.milknote.ink.model.ToolConfig
 import com.milknote.ink.model.isPen
+import com.milknote.ink.model.isPdfBackdrop
 import com.milknote.ink.model.isShape
 import com.milknote.ink.model.nextZIndex
 import com.milknote.ink.model.orderedElements
@@ -278,11 +279,14 @@ class InkController {
     }
 
     /** 手指点按图片/文字卡：按全局层序取最上层目标并单选。 */
-    fun selectElementAt(x: Float, y: Float): ElementRef? {
+    fun selectElementAt(x: Float, y: Float, skipPdfBackdrop: Boolean = false): ElementRef? {
+        if (page.cards.isEmpty() && page.media.isEmpty() &&
+            (page.images.isEmpty() || skipPdfBackdrop && page.images.all { it.isPdfBackdrop() })) return null
         val target = page.orderedElements().asReversed().firstOrNull { element ->
             if (!matchesLassoFilter(element)) return@firstOrNull false
             when (element) {
-                is PageElement.Image -> ElementGeom.contains(element.value, x, y)
+                is PageElement.Image -> (!skipPdfBackdrop || !element.value.isPdfBackdrop()) &&
+                    ElementGeom.contains(element.value, x, y)
                 is PageElement.Media -> ElementGeom.contains(element.value, x, y)
                 is PageElement.Card -> ElementGeom.contains(
                     element.value, cardHeightProvider(element.value), x, y,
@@ -330,6 +334,8 @@ class InkController {
             listOf(b.l to b.t, b.r to b.t, b.r to b.b, b.l to b.b).map { (x, y) -> t.map(x, y) }
         )
     }
+
+    val hasSelection: Boolean get() = selectionRefs != null
 
     fun selectionSnapshot(): SelectionSnapshot? = selectionRefs?.let {
         SelectionSnapshot(

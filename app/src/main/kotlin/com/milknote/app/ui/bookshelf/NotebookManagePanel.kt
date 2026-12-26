@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -14,13 +13,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.milknote.app.ui.common.MilkButton
 import com.milknote.app.ui.common.MilkButtonVariant
 import com.milknote.app.ui.common.MilkCenterPanel
-import com.milknote.app.ui.common.MilkColorDot
+import com.milknote.app.ui.common.CoverColorSelector
 import com.milknote.app.ui.common.MilkDropdownField
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkSectionLabel
@@ -28,9 +26,7 @@ import com.milknote.app.ui.common.MilkTextField
 import com.milknote.app.ui.common.NotebookAdvancedOptions
 import com.milknote.app.ui.common.PaperKindSelector
 import com.milknote.app.ui.common.paperColorFromHex
-import com.milknote.app.ui.common.coverColorName
 import com.milknote.app.ui.theme.MilkSpace
-import com.milknote.notes.model.COVER_COLORS
 import com.milknote.notes.model.NotebookMeta
 
 /**
@@ -136,19 +132,7 @@ internal fun NotebookManagePanel(
                 onFooterAction = { creatingFolder = true },
             )
             Spacer(Modifier.height(MilkSpace.lg))
-            MilkSectionLabel("标签颜色", description = coverColorName(tagColor))
-            Spacer(Modifier.height(MilkSpace.xs))
-            // 色点命中框 48dp、视觉圆点 16dp:整行左移 16dp,首枚色点左缘与上方输入框齐平
-            Row(Modifier.offset(x = (-16).dp)) {
-                COVER_COLORS.forEach { hex ->
-                    MilkColorDot(
-                        color = Color(android.graphics.Color.parseColor(hex)),
-                        selected = tagColor.equals(hex, ignoreCase = true),
-                        onClick = { tagColor = hex },
-                        contentDescription = "标签颜色 ${coverColorName(hex)}",
-                    )
-                }
-            }
+            CoverColorSelector(tagColor) { tagColor = it }
             Spacer(Modifier.height(14.dp))
             MilkSectionLabel("纸纹")
             Spacer(Modifier.height(MilkSpace.sm))

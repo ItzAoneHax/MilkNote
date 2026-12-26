@@ -1,5 +1,7 @@
 package com.milknote.ink.render
 
+import android.animation.TimeInterpolator
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
@@ -16,7 +18,6 @@ import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.InputDevice
 import android.view.MotionEvent
-import android.view.ScaleGestureDetector
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewConfiguration
@@ -28,17 +29,15 @@ import com.milknote.ink.input.PenHoldAction
 import com.milknote.ink.input.StylusLift
 import com.milknote.ink.input.SelectionHandle
 import com.milknote.ink.model.ElementGeom
-import com.milknote.ink.model.ImageElement
 import com.milknote.ink.model.InkPoint
 import com.milknote.ink.model.InkTool
 import com.milknote.ink.model.isPen
-import com.milknote.ink.model.PageImageKind
+import com.milknote.ink.model.isPdfBackdrop
 import com.milknote.ink.model.PageElement
 import com.milknote.ink.model.Stroke
 import com.milknote.ink.model.StrokeGeom
 import com.milknote.ink.model.ToolConfig
 import com.milknote.ink.model.orderedElements
-import kotlin.math.abs
 import kotlin.math.hypot
 
 private const val PEN_HOLD_DELAY_MS = 500L
@@ -66,8 +65,10 @@ class InkSurfaceView @JvmOverloads constructor(
     var controller: InkController? = null
         set(value) {
             if (field === value) return
+            stopNavigation()
             resetPenHold()
             cancelFrontStroke()
+            clearSpecialInput(field, cancel = true)
             field?.removeInvalidator(invalidator)
             field?.resumePenStroke()
             field = value
@@ -105,11 +106,15 @@ class InkSurfaceView @JvmOverloads constructor(
     /** 视口缩放/平移后同步 Compose 选区菜单位置。 */
     var onViewportChanged: (() -> Unit)? = null
 
-    /** 左右边缘单指横滑翻页；边界由书写页状态注入。 */
+    val zoomPercent get() = viewport.percent
+    var onZoomChanged: ((Int) -> Unit)? = null
+    var onPagePull: ((progress: Float) -> Unit)? = null
+
+    /** 整页时单指横滑，放大后需先移至水平边界再单独横滑。 */
     var onPreviousPage: (() -> Unit)? = null
     var onNextPage: (() -> Unit)? = null
 
-    /** 已在最后一页时仍向右缘滑动翻页(千本 P0xx:滑过末页自动新建);仅缘滑触发,按钮不受影响 */
+    /** 末页继续左滑可追加一页，需比普通翻页滑得更远。 */
     var onNextPageAtEnd: (() -> Unit)? = null
     var canTurnPrevious: Boolean = false
     var canTurnNext: Boolean = false
@@ -167,22 +172,56 @@ class InkSurfaceView @JvmOverloads constructor(
 
     /** 纸张尺寸(px,已含方向);默认 A4 竖向(旧笔记本几何不变) */
     fun setPageSizePx(w: Float, h: Float) {
+        if (!w.isFinite() || !h.isFinite() || w <= 0f || h <= 0f) return
         if (w == pageWidthPx && h == pageHeightPx) return
         pageWidthPx = w
         pageHeightPx = h
         committedKey = Long.MIN_VALUE
-        if (viewportW > 0f) fitPage() else invalidate()
+        stopNavigation()
+        viewport.resize(width.toFloat(), height.toFloat(), w, h)
+        viewport.fitPage()
+        viewportChanged()
     }
 
-    // 视口变换:view = page * zoom + pan
-    private var zoom = 1f
-    private var panX = 0f
-    private var panY = 0f
-    private var viewportW = 0f
-    private var viewportH = 0f
+    private val viewport = PageViewport()
+    private var notebookKey: String? = null
+    private var pageKey: String? = null
+    private val recentViews = LinkedHashMap<String, PageViewport.Position>()
+
+    /** 切页中止旧手势，每个窗格只缓存最近 32 页的缩放和中心位置。 */
+    fun bindPage(notebookId: String, pageId: String, w: Float, h: Float) {
+        if (notebookId == notebookKey && pageId == pageKey) {
+            if (w != pageWidthPx || h != pageHeightPx) recentViews.remove(pageId)
+            setPageSizePx(w, h)
+            return
+        }
+        val sameBook = notebookId == notebookKey
+        val current = viewport.position()
+        if (!sameBook) recentViews.clear()
+        else if (width > 0 && height > 0) {
+            pageKey?.let { recentViews[it] = current }
+            if (recentViews.size > 32) recentViews.remove(recentViews.keys.first())
+        }
+        stopNavigation()
+        resetPenHold()
+        cancelFrontStroke()
+        clearSpecialInput(controller, cancel = true)
+        inkPointerId = MotionEvent.INVALID_POINTER_ID
+        fingerDrawing = false
+        notebookKey = notebookId
+        pageKey = pageId
+        committedKey = Long.MIN_VALUE
+        setPageSizePx(w, h)
+        viewport.enterPage(recentViews.remove(pageId), if (sameBook) current.factor else 1f)
+        viewportChanged()
+    }
+    private val zoom get() = viewport.scale
+    private val panX get() = viewport.left
+    private val panY get() = viewport.top
 
     // 已提交笔迹缓存，由页面和选区版本决定。
     private var committed: Picture = Picture()
+    private val outlines = StrokeOutlineCache(mmToPx)
     private var committedKey: Long = Long.MIN_VALUE
 
     /** 本会话是否见过笔(DESIGN-V0 §3.4:TYPE_STYLUS 存在时手指只导航;无笔时单指=合法书写,双指=缩放) */
@@ -210,12 +249,15 @@ class InkSurfaceView @JvmOverloads constructor(
         set(value) {
             if (field == value) return
             field = value
+            stopNavigation()
             if (value) {
+                clearSpecialInput(controller, cancel = true)
                 cancelInk(controller)
             }
         }
 
     // 套索/拖动输入状态(数据在 controller,这里只记路由)
+    private var selectionPointerId = MotionEvent.INVALID_POINTER_ID
     private var lassoStrokeActive = false
     private var dragActive = false
     private var dragAnchorX = 0f
@@ -244,33 +286,14 @@ class InkSurfaceView @JvmOverloads constructor(
 
     // 手势导航
     private val zoomEndDebounce = ZoomEndDebounce()
-    private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-        override fun onScale(detector: ScaleGestureDetector): Boolean {
-            userAdjusted = true
-            val newZoom = (zoom * detector.scaleFactor).coerceIn(0.35f, 6f)
-            val focusPageX = pageX(detector.focusX)
-            val focusPageY = pageY(detector.focusY)
-            zoom = newZoom
-            panX = detector.focusX - focusPageX * zoom
-            panY = detector.focusY - focusPageY * zoom
-            onViewportChanged?.invoke()
-            invalidate()
-            return true
-        }
-
-        override fun onScaleEnd(detector: ScaleGestureDetector) {
-            zoomEndDebounce.onScaleEnd(SystemClock.uptimeMillis())
-        }
-    })
+    private val density = resources.displayMetrics.density
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private val pageSwipe = PageSwipe(density, touchSlop)
     private var lastPanX = 0f
     private var lastPanY = 0f
-    private val edgeSizePx = 32f * resources.displayMetrics.density
-    private val edgeTurnDistancePx = 56f * resources.displayMetrics.density
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
-    private var edgeSwipeEdge: PageEdge? = null
-    private var edgeSwipeActive = false
-    private var edgeStartX = 0f
-    private var edgeStartY = 0f
+    private var lastSpan = 0f
+    private var navigationActive = false
+    private var lastZoomPercent = 100
 
     // ---------------- 前置缓冲出墨(DESIGN-V0 §3.1 双路径) ----------------
 
@@ -432,6 +455,8 @@ class InkSurfaceView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
+        stopNavigation()
+        outlines.clear()
         if (penHoldAnchor != null) cancelInk(controller)
         detachFrontRenderer()
         super.onDetachedFromWindow()
@@ -439,25 +464,60 @@ class InkSurfaceView @JvmOverloads constructor(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        val first = viewportW <= 0f
-        viewportW = w.toFloat(); viewportH = h.toFloat()
-        // 尺寸变化(旋转/insets)时自动重新适配;用户手动缩放过后则尊重用户状态
-        if (first || !userAdjusted) fitPage()
+        viewport.resize(w.toFloat(), h.toFloat(), pageWidthPx, pageHeightPx)
+        stopNavigation()
+        viewportChanged()
         if (frontWanted) attachFrontRenderer()
     }
 
-    /** 初始:页高适配视口高,水平居中 */
     fun fitPage() {
-        zoom = if (viewportH > 0) viewportH / pageHeightPx else 1f
-        panX = (viewportW - pageWidthPx * zoom) / 2f
-        panY = 0f
-        userAdjusted = false
+        if (isWriting()) return
+        stopNavigation()
+        viewport.fitPage()
+        viewportChanged()
+    }
+
+    /** Relative to whole-sheet fit, centered on the current writing position. */
+    fun zoomToPercent(percent: Int) {
+        if (isWriting()) return
+        stopNavigation()
+        viewport.zoomTo(percent / 100f)
+        viewportChanged()
+    }
+
+    private var presetZoom: ValueAnimator? = null
+
+    /** A finger or nib touching the sheet takes control at the displayed frame. */
+    fun centerZoom(percent: Int, durationMs: Int, easing: TimeInterpolator) {
+        if (isWriting() || selectionPointerId != MotionEvent.INVALID_POINTER_ID || navigationActive) return
+        stopNavigation()
+        val start = viewport.position()
+        val target = percent / 100f
+        if (durationMs <= 0 || !ValueAnimator.areAnimatorsEnabled()) {
+            viewport.centerAt(start, target, 1f)
+            viewportChanged()
+            return
+        }
+        val anim = ValueAnimator.ofFloat(0f, 1f)
+        presetZoom = anim
+        anim.duration = durationMs.toLong()
+        anim.interpolator = easing
+        anim.addUpdateListener {
+            viewport.centerAt(start, target, it.animatedFraction)
+            viewportChanged()
+            if (it.animatedFraction >= 1f) presetZoom = null
+        }
+        anim.start()
+    }
+
+    private fun viewportChanged() {
+        if (lastZoomPercent != zoomPercent) {
+            lastZoomPercent = zoomPercent
+            onZoomChanged?.invoke(zoomPercent)
+        }
         onViewportChanged?.invoke()
         invalidate()
     }
-
-    /** 用户手动缩放/平移过后,不再自动 fit */
-    private var userAdjusted = false
 
     private fun pageX(viewX: Float) = (viewX - panX) / zoom
     private fun pageY(viewY: Float) = (viewY - panY) / zoom
@@ -503,18 +563,20 @@ class InkSurfaceView @JvmOverloads constructor(
         }
         val pointerTool = event.getToolType(0)
         val inkIndex = event.findPointerIndex(inkPointerId)
+        val selectionIndex = event.findPointerIndex(selectionPointerId)
         if (pointerTool == MotionEvent.TOOL_TYPE_STYLUS || pointerTool == MotionEvent.TOOL_TYPE_ERASER) {
             runCatching { predictor?.record(event) }
         }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (isWriting()) cancelInk(c)
+                clearSpecialInput(c, cancel = true)
                 resetPenHold()
+                stopNavigation()
                 zoomEndDebounce.reset()
-                clearEdgeSwipe()
                 val tool = pointerTool
                 if (readingMode) {
-                    lastPanX = event.x; lastPanY = event.y
-                    scaleDetector.onTouchEvent(event)
+                    startNavigation(event)
                     return true
                 }
                 if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) {
@@ -528,34 +590,37 @@ class InkSurfaceView @JvmOverloads constructor(
                 if (routeSpecialDown(event, c, collectRaw(event))) {
                     return true
                 }
-                val edge = pageEdgeAt(event.x, width.toFloat(), edgeSizePx)
-                if (edge != null) {
-                    edgeSwipeEdge = edge
-                    edgeStartX = event.x; edgeStartY = event.y
-                    lastPanX = event.x; lastPanY = event.y
-                    scaleDetector.onTouchEvent(event)
-                } else if (stylusSeen || c == null) {
-                    lastPanX = event.x; lastPanY = event.y
-                    scaleDetector.onTouchEvent(event)
+                // 无笔时保留纸内单指书写；纸外留白和两侧窄带仍能导航。
+                val edge = pageEdgeAt(event.x, width.toFloat(), 32f * density)
+                val outside = pageX(event.x) !in 0f..pageWidthPx || pageY(event.y) !in 0f..pageHeightPx
+                if (stylusSeen || c == null || edge != null || outside) {
+                    startNavigation(event, if (stylusSeen || outside || c == null) null else edge)
                 } else {
                     beginInk(c, event.getPointerId(0), collectRaw(event), fixed = true)
                 }
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
-                if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) clearEdgeSwipe()
+                stopNavigation()
+                val added = event.actionIndex
+                val newTool = event.getToolType(added)
+                val nibDown = event.actionMasked == MotionEvent.ACTION_POINTER_DOWN &&
+                    (newTool == MotionEvent.TOOL_TYPE_STYLUS || newTool == MotionEvent.TOOL_TYPE_ERASER)
+                // 接触顺序不决定所有权。套索和变换跟随最初的笔尖，掌缘增减不能中断它们。
+                if (selectionIndex >= 0 && event.getToolType(selectionIndex) != MotionEvent.TOOL_TYPE_FINGER) {
+                    if (event.actionMasked == MotionEvent.ACTION_POINTER_UP && selectionIndex == event.actionIndex) {
+                        clearSpecialInput(c, cancel = event.flags and MotionEvent.FLAG_CANCELED != 0)
+                    }
+                    return true
+                }
                 if (fingerDrawing && event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
                     cancelInk(c)   // 双指:取消手指书写,转入缩放
                 }
                 if (event.actionMasked == MotionEvent.ACTION_POINTER_UP && inkIndex == event.actionIndex && c?.drawing == true) {
                     finishInk(c, event, inkIndex)
-                    syncLastPanToRemainingPointer(event)
                     return true
                 }
-                if (lassoStrokeActive && event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
-                    lassoStrokeActive = false
-                    c?.cancelLasso()
-                }
+                if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) clearSpecialInput(c, cancel = true)
                 if (cardDragActive && event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
                     cardDragActive = false
                     cardDownId = null
@@ -565,43 +630,38 @@ class InkSurfaceView @JvmOverloads constructor(
                     imageDragActive = false
                     c?.cancelImageDrag()
                 }
-                if (dragActive && event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
-                    dragActive = false
-                    c?.cancelSelectionDrag()
-                    // A finger on the PDF selects its image. Drop that selection when the gesture
-                    // becomes a pinch so the full-page bitmap stays underneath the ink.
-                    if (preservePdfInkColors && c?.page?.images?.any {
-                            it.isPdfBackdrop() && c.isSelected(PageElement.Image(it).ref)
-                        } == true
-                    ) c.clearSelection()
+                if (nibDown && !readingMode && !isWriting()) {
+                    stylusSeen = true
+                    val raw = collectRaw(event, added)
+                    if (!routeSpecialDown(event, c, raw, added)) {
+                        beginInk(c, event.getPointerId(added), raw, inverted = newTool == MotionEvent.TOOL_TYPE_ERASER)
+                    }
+                    return true
                 }
-                if (transformActive != null && event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
-                    transformActive = null
-                    c?.cancelSelectionTransform()
+                // Palm contacts cannot pan, zoom or arm a turn while a stylus owns the stream.
+                if (isWriting() || (0 until event.pointerCount).any { event.getToolType(it) != MotionEvent.TOOL_TYPE_FINGER }) return true
+                if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && event.pointerCount == 2) {
+                    navigationActive = true
+                    updatePinch(event)
+                } else if (event.actionMasked == MotionEvent.ACTION_POINTER_UP && event.pointerCount == 2) {
+                    navigationActive = true
+                    zoomEndDebounce.onScaleEnd(event.eventTime)
+                    val remaining = 1 - event.actionIndex
+                    lastPanX = event.getX(remaining)
+                    lastPanY = event.getY(remaining)
                 }
-                if (!isWriting() && !lassoStrokeActive && !dragActive && !cardDragActive && !imageDragActive && transformActive == null) scaleDetector.onTouchEvent(event)
-                if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) syncLastPanToRemainingPointer(event)
+                return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (selectionPointerId != MotionEvent.INVALID_POINTER_ID && selectionIndex < 0) {
+                    clearSpecialInput(c, cancel = true)
+                    return true
+                }
                 when {
-                    edgeSwipeEdge != null -> {
-                        val edge = edgeSwipeEdge!!
-                        val turn = edgeSwipeTurn(
-                            edge, edgeStartX, edgeStartY, event.x, event.y, touchSlop,
-                        )
-                        if (turn != null) edgeSwipeActive = true
-                        val dx = event.x - edgeStartX
-                        val dy = event.y - edgeStartY
-                        if (!edgeSwipeActive && abs(dy) > touchSlop && abs(dy) > abs(dx)) {
-                            clearEdgeSwipe()
-                            lastPanX = event.x; lastPanY = event.y
-                        }
-                        return true
-                    }
                     transformActive != null && c != null -> {
                         val t = c.selectionTransformSnapshot()
                         if (t != null) {
-                            val px = pageX(event.x); val py = pageY(event.y)
+                            val px = pageX(event.getX(selectionIndex)); val py = pageY(event.getY(selectionIndex))
                             if (transformActive == SelectionHandle.ROTATE) {
                                 val angle = ElementGeom.angleDeg(t.pivotX, t.pivotY, px, py)
                                 c.moveSelectionTransform(1f, angle - transformStartAngle)
@@ -625,14 +685,14 @@ class InkSurfaceView @JvmOverloads constructor(
                         return true
                     }
                     lassoStrokeActive && c != null -> {
-                        val batch = collectRaw(event).map(::toPage)
+                        val batch = collectRaw(event, selectionIndex).map(::toPage)
                         batch.forEach { c.extendLasso(it) }
                         return true
                     }
                     dragActive && c != null -> {
                         c.moveSelectionDrag(
-                            pageX(event.x) - dragAnchorX,
-                            pageY(event.y) - dragAnchorY,
+                            pageX(event.getX(selectionIndex)) - dragAnchorX,
+                            pageY(event.getY(selectionIndex)) - dragAnchorY,
                             10f * resources.displayMetrics.density / zoom,
                         )
                         return true
@@ -655,42 +715,30 @@ class InkSurfaceView @JvmOverloads constructor(
                         }
                         pushFrontBatch(batch)
                     }
-                    else -> {
-                        scaleDetector.onTouchEvent(event)
-                        if (!scaleDetector.isInProgress) {
-                            val dx = event.x - lastPanX
-                            val dy = event.y - lastPanY
-                            lastPanX = event.x; lastPanY = event.y
-                            if (event.pointerCount == 1 && !zoomEndDebounce.shouldSuppressPan(SystemClock.uptimeMillis())) {
-                                panX += dx
-                                panY += dy
-                                userAdjusted = true
-                                onViewportChanged?.invoke()
-                                invalidate()
-                            }
-                        }
-                    }
+                    navigationActive && event.pointerCount == 2 -> updatePinch(event)
+                    navigationActive && event.pointerCount == 1 -> moveNavigation(event)
                 }
                 return true
             }
             MotionEvent.ACTION_UP -> {
                 when {
-                    edgeSwipeEdge != null -> {
-                        scaleDetector.onTouchEvent(event)
-                        val turn = edgeSwipeTurn(
-                            edgeSwipeEdge!!, edgeStartX, edgeStartY, event.x, event.y, edgeTurnDistancePx,
-                        )
-                        clearEdgeSwipe()
+                    navigationActive -> {
+                        val appending = pageSwipe.appending
+                        val turn = if ((event.flags and MotionEvent.FLAG_CANCELED) == 0) {
+                            pageSwipe.release(event.x, event.y)
+                        } else null
+                        stopNavigation()
                         when (turn) {
                             PageTurn.PREVIOUS -> if (canTurnPrevious) onPreviousPage?.invoke()
-                            PageTurn.NEXT -> if (canTurnNext) onNextPage?.invoke() else onNextPageAtEnd?.invoke()
+                            PageTurn.NEXT -> {
+                                if (!appending && canTurnNext) onNextPage?.invoke()
+                                else if (appending && !canTurnNext) onNextPageAtEnd?.invoke()
+                            }
                             null -> Unit
                         }
                     }
-                    transformActive != null -> {
-                        transformActive = null
-                        c?.endSelectionTransform()
-                    }
+                    selectionPointerId != MotionEvent.INVALID_POINTER_ID ->
+                        clearSpecialInput(c, cancel = selectionIndex < 0 || event.flags and MotionEvent.FLAG_CANCELED != 0)
                     cardDragActive -> {
                         cardDragActive = false
                         // 未移动的短按 = 展开/收起卡
@@ -710,37 +758,15 @@ class InkSurfaceView @JvmOverloads constructor(
                         imageDragActive = false
                         c?.endImageDrag()   // 未位移(<1px)在 controller 内视为无记录
                     }
-                    lassoStrokeActive -> {
-                        lassoStrokeActive = false
-                        c?.endLasso()
-                    }
-                    dragActive -> {
-                        dragActive = false
-                        c?.endSelectionDrag()
-                    }
                     c?.drawing == true && inkIndex == event.actionIndex -> finishInk(c, event, inkIndex)
-                    else -> scaleDetector.onTouchEvent(event)
                 }
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
                 resetPenHold()
-                clearEdgeSwipe()
-                if (transformActive != null) {
-                    transformActive = null
-                    c?.cancelSelectionTransform()
-                }
-                if (isWriting()) {
-                    cancelInk(c)
-                }
-                if (lassoStrokeActive) {
-                    lassoStrokeActive = false
-                    c?.cancelLasso()
-                }
-                if (dragActive) {
-                    dragActive = false
-                    c?.cancelSelectionDrag()
-                }
+                stopNavigation()
+                clearSpecialInput(c, cancel = true)
+                if (isWriting()) cancelInk(c)
                 if (cardDragActive) {
                     cardDragActive = false
                     cardDownId = null
@@ -750,35 +776,92 @@ class InkSurfaceView @JvmOverloads constructor(
                     imageDragActive = false
                     c?.cancelImageDrag()
                 }
-                scaleDetector.onTouchEvent(event)
                 return true
             }
         }
         return super.onTouchEvent(event)
     }
 
-    private fun clearEdgeSwipe() {
-        edgeSwipeEdge = null
-        edgeSwipeActive = false
+    private fun clearSpecialInput(c: InkController?, cancel: Boolean) {
+        selectionPointerId = MotionEvent.INVALID_POINTER_ID
+        if (transformActive != null) {
+            transformActive = null
+            if (cancel) c?.cancelSelectionTransform() else c?.endSelectionTransform()
+        }
+        if (lassoStrokeActive) {
+            lassoStrokeActive = false
+            if (cancel) c?.cancelLasso() else c?.endLasso()
+        }
+        if (dragActive) {
+            dragActive = false
+            if (cancel) c?.cancelSelectionDrag() else c?.endSelectionDrag()
+        }
     }
 
-    private fun syncLastPanToRemainingPointer(event: MotionEvent) {
-        val lifted = event.actionIndex
-        val remaining = (0 until event.pointerCount).firstOrNull { it != lifted } ?: return
-        lastPanX = event.getX(remaining)
-        lastPanY = event.getY(remaining)
+    private fun startNavigation(event: MotionEvent, edge: PageEdge? = null) {
+        navigationActive = true
+        lastPanX = event.x
+        lastPanY = event.y
+        if (event.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER) return
+        val next = edge != PageEdge.LEFT && viewport.canStartTurn(previous = false)
+        pageSwipe.start(
+            event.x, event.y, width.toFloat(),
+            allowPrevious = edge != PageEdge.RIGHT && viewport.canStartTurn(previous = true) && canTurnPrevious,
+            allowNext = next && canTurnNext,
+            appendAtEnd = next && !canTurnNext && onNextPageAtEnd != null,
+        )
+    }
+
+    private fun stopNavigation() {
+        presetZoom?.cancel()
+        presetZoom = null
+        if (navigationActive) onPagePull?.invoke(0f)
+        navigationActive = false
+        pageSwipe.reset()
+        lastSpan = 0f
+    }
+
+    private fun moveNavigation(event: MotionEvent) {
+        val dx = event.x - lastPanX
+        val dy = event.y - lastPanY
+        lastPanX = event.x
+        lastPanY = event.y
+        if (zoomEndDebounce.shouldSuppressPan(event.eventTime)) return
+        val wasPulling = pageSwipe.progress != 0f
+        if (pageSwipe.consume(event.x, event.y)) {
+            onPagePull?.invoke(pageSwipe.progress)
+        } else {
+            if (wasPulling) onPagePull?.invoke(0f)
+            if (viewport.pan(dx, dy)) viewportChanged()
+        }
+    }
+
+    /** Track translation and scaling together. A pair moving in parallel pans at constant zoom. */
+    private fun updatePinch(event: MotionEvent) {
+        val x = (event.getX(0) + event.getX(1)) * 0.5f
+        val y = (event.getY(0) + event.getY(1)) * 0.5f
+        val span = hypot(event.getX(1) - event.getX(0), event.getY(1) - event.getY(0))
+        if (lastSpan > 0f) {
+            val ratio = if (minOf(lastSpan, span) >= touchSlop) span / lastSpan else 1f
+            if (viewport.transform(lastPanX, lastPanY, x, y, ratio)) viewportChanged()
+        }
+        lastPanX = x
+        lastPanY = y
+        lastSpan = span
     }
 
     /**
      * 控制柄 → 套索 → 已选区 → 手指单选。普通书写时笔在图片/文字上直接写字，
      * 不再进入旧的独立拖动；手指点按图片/文字则选中并开启变换套件。
      */
-    private fun routeSpecialDown(event: MotionEvent, c: InkController?, raw: List<InkPoint>): Boolean {
+    private fun routeSpecialDown(event: MotionEvent, c: InkController?, raw: List<InkPoint>, index: Int = 0): Boolean {
         if (c == null) return false
-        if (isEraserInput(c, event.getToolType(0))) return false
-        val px = pageX(event.x); val py = pageY(event.y)
+        val tool = event.getToolType(index)
+        if (isEraserInput(c, tool)) return false
+        val px = pageX(event.getX(index)); val py = pageY(event.getY(index))
         val handle = c.hitSelectionHandle(px, py, 24f * resources.displayMetrics.density / zoom, 48f * resources.displayMetrics.density / zoom)
         if (handle != null && c.beginSelectionTransform(handle)) {
+            selectionPointerId = event.getPointerId(index)
             transformActive = handle
             val t = c.selectionTransformSnapshot()!!
             transformStartDistance = hypot(px - t.pivotX, py - t.pivotY).coerceAtLeast(1f)
@@ -788,10 +871,10 @@ class InkSurfaceView @JvmOverloads constructor(
         val hold = holdActionProvider?.invoke()
         if (c.lassoArmed || hold == InkAction.LASO) {
             c.beginLasso(toPage(raw.first()))
+            selectionPointerId = event.getPointerId(index)
             lassoStrokeActive = true
             return true
         }
-        val tool = event.getToolType(0)
         val stylus = tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER
         if (stylus) {
             val onCard = c.page.cards.any { AnnotationCardRenderer.hit(it, px, py, it.id in expandedCards) }
@@ -804,12 +887,14 @@ class InkSurfaceView @JvmOverloads constructor(
         }
         if (c.hitSelection(px, py)) {
             c.beginSelectionDrag(px, py)
+            selectionPointerId = event.getPointerId(index)
             dragActive = true
             dragAnchorX = px; dragAnchorY = py
             return true
         }
-        if (!stylus && c.selectElementAt(px, py) != null) {
+        if (!stylus && c.selectElementAt(px, py, skipPdfBackdrop = true) != null) {
             c.beginSelectionDrag(px, py)
+            selectionPointerId = event.getPointerId(index)
             dragActive = true
             dragAnchorX = px; dragAnchorY = py
             return true
@@ -999,10 +1084,6 @@ class InkSurfaceView @JvmOverloads constructor(
         }
     }
 
-    // Older imports are ordinary images in the PDF asset directory.
-    private fun ImageElement.isPdfBackdrop(): Boolean =
-        kind == PageImageKind.PDF_PAGE || src.startsWith("images/pdf/")
-
     private fun hasPdfBackdrop(c: InkController?): Boolean =
         preservePdfInkColors && c?.page?.images?.any { it.isPdfBackdrop() } == true
 
@@ -1101,7 +1182,7 @@ class InkSurfaceView @JvmOverloads constructor(
             val key = c.renderStamp
             if (key != committedKey) rebuildCommitted(c, key, liftInk)
         }
-        canvas.drawPicture(committed)
+        if (c != null) canvas.drawPicture(committed)
 
         // 图片拖动预览:拖动中的图片不在 committed 缓存里(rebuildCommitted 已摘除),
         // 单独带偏移重画,跟随手指(页坐标偏移,随视口缩放生效)
@@ -1315,7 +1396,7 @@ class InkSurfaceView @JvmOverloads constructor(
             )
             is PageElement.Media -> MediaElementRenderer.draw(canvas, element.value)
             is PageElement.Ink -> {
-                val path = StrokeRenderer.buildPath(element.value, mmToPx)
+                val path = outlines.path(element.value)
                 if (halo) canvas.drawPath(path, selectionHaloPaint)
                 canvas.drawPath(path, paintFor(element.value.color, element.value.tool, liftInk))
             }
@@ -1326,8 +1407,9 @@ class InkSurfaceView @JvmOverloads constructor(
     }
 
     private fun rebuildCommitted(c: InkController, key: Long, liftInk: Boolean) {
+        outlines.retain(c.page.strokes)
         val p = Picture()
-        val canvas = p.beginRecording(pageWidthPx.toInt(), pageHeightPx.toInt())
+        val canvas = p.beginRecording(kotlin.math.ceil(pageWidthPx).toInt(), kotlin.math.ceil(pageHeightPx).toInt())
         val imgDragId = c.draggingImageId()
         val cardDragId = c.cardDragOffset()?.first
         for (element in c.page.orderedElements()) {

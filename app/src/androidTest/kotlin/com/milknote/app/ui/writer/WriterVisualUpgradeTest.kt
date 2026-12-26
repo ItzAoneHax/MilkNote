@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -94,6 +95,12 @@ class WriterVisualUpgradeTest {
             rule.onNodeWithTag("writer-undo").performClick()
             revealPrimary(1)
             rule.onNodeWithTag("writer-redo").performClick()
+            rule.onNodeWithTag("writer-zoom").assertIsDisplayed().performClick()
+            waitForZoom(200)
+            rule.onNodeWithText("200%").assertIsDisplayed()
+            rule.onNodeWithTag("writer-zoom").performClick()
+            waitForZoom(100)
+            rule.onNodeWithText("100%").assertIsDisplayed()
             checkDockSqueezesWhenPageRailOpens()
 
             for (theme in 0..2) {
@@ -111,14 +118,26 @@ class WriterVisualUpgradeTest {
 
             checkSettingsThroughMore()
             runBlocking { settings.setWriterDock(MinorDock.TOP) }
+            val directSplit = rule.onNodeWithTag("writer-split").isDisplayed()
             rule.onNodeWithTag("writer-more").performClick()
             val splitAction = rule.onNodeWithText("双开分屏")
-            splitAction.performScrollTo().performClick()
+            if (directSplit) {
+                splitAction.assertDoesNotExist()
+                InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                rule.onNodeWithTag("writer-split").performClick()
+            } else {
+                splitAction.performScrollTo().performClick()
+            }
             rule.waitUntil(10_000) { vm.state.value.splitEnabled }
             if (vm.state.value.splitNotebook?.id != pdf.id) {
                 rule.runOnIdle { vm.toggleSplit(pdf.id) }
                 rule.waitUntil(10_000) { vm.state.value.splitNotebook?.id == pdf.id }
             }
+            rule.onNodeWithTag("writer-split-zoom").assertIsDisplayed().performClick()
+            waitForZoom(200, split = true)
+            rule.onNodeWithText("100%").assertIsDisplayed()
+            rule.onNodeWithTag("writer-split-zoom").performClick()
+            waitForZoom(100, split = true)
             rule.runOnIdle { sampleInk(vm.splitController, x = 500f, y = 620f) }
             for (theme in 0..2) {
                 for (largeText in listOf(false, true)) {
@@ -155,6 +174,97 @@ class WriterVisualUpgradeTest {
                 repo.delete(notebook.id)
                 repo.delete(pdf.id)
             }
+        }
+    }
+
+    private fun waitForZoom(percent: Int, split: Boolean = false) {
+        rule.waitUntil(5_000) {
+            rule.runOnUiThread {
+                val sheets = findSurfaces(rule.activity.window.decorView)
+                (if (split) sheets.last() else sheets.first()).zoomPercent == percent
+            }
+        }
+    }
+
+    @Test
+    fun swipesKeepInkAndThumbnailsWithTheirPagesAndRespectTheLastPagePreference() {
+        val repo = ServiceLocator.repository
+        val settings = ServiceLocator.appSettings
+        val saved = runBlocking { settings.flow.first() }
+        val nb = repo.create("翻页", "#3B5BEC", "blank", "课堂笔记")
+        val first = repo.listPages(nb.id).single().pageId
+        val second = repo.newPage(nb.id)
+        val vm = WriterViewModel()
+        val cards = CardsViewModel()
+        fun swipePage(next: Boolean, split: Boolean = false) {
+            rule.onNodeWithTag(if (split) "writer-split-paper" else "writer-paper").performTouchInput {
+                val left = Offset(14.dp.toPx(), center.y)
+                val right = Offset(width - 14.dp.toPx(), center.y)
+                swipe(if (next) right else left, if (next) left else right, 240)
+            }
+        }
+        fun mainSheet() = findSurfaces(rule.activity.window.decorView).first()
+        try {
+            runBlocking {
+                settings.setWriterDock(MinorDock.TOP)
+                settings.setSwipeNewPage(false)
+            }
+            rule.runOnUiThread { vm.open(nb.id) }
+            rule.setContent {
+                MilkTheme(darkTheme = false) {
+                    WriterScreen(vm, cards, dark = false, onBack = {}, onOpenDiagnostics = {})
+                }
+            }
+            rule.waitUntil(10_000) { vm.state.value.currentPageId == second && vm.thumbs.value.size == 2 }
+            val blank = vm.thumbs.value.getValue(second).asAndroidBitmap()
+            rule.runOnIdle {
+                assertTrue(mainSheet().onNextPageAtEnd == null)
+                sampleInk(vm.controller, 400f, 380f)
+                vm.previousPage()
+            }
+            rule.waitUntil(5_000) { vm.state.value.currentPageId == first }
+            rule.runOnIdle { sampleInk(vm.controller, 720f, 1060f) }
+            rule.waitUntil(5_000) {
+                vm.thumbs.value.size == 2 && vm.thumbs.value.values.none { it.asAndroidBitmap().sameAs(blank) }
+            }
+            assertTrue(!vm.thumbs.value.getValue(first).asAndroidBitmap().sameAs(vm.thumbs.value.getValue(second).asAndroidBitmap()))
+            swipePage(next = true)
+            rule.waitUntil(5_000) { vm.state.value.currentPageId == second }
+            rule.runOnIdle { assertEquals(6, vm.controller.page.strokes.size) }
+            swipePage(next = true)
+            rule.waitForIdle()
+            assertEquals(2, repo.listPages(nb.id).size)
+            swipePage(next = false)
+            rule.waitUntil(5_000) { vm.state.value.currentPageId == first }
+            rule.runOnIdle { assertEquals(6, vm.controller.page.strokes.size) }
+            swipePage(next = true)
+            rule.waitUntil(5_000) { vm.state.value.currentPageId == second }
+
+            runBlocking { settings.setSwipeNewPage(true) }
+            rule.waitUntil(5_000) { rule.runOnUiThread { mainSheet().onNextPageAtEnd != null } }
+            swipePage(next = true)
+            rule.waitUntil(5_000) { vm.state.value.currentPageIndex == 2 }
+            rule.runOnIdle {
+                assertTrue(vm.controller.page.strokes.isEmpty())
+                vm.toggleSplit(nb.id)
+            }
+            rule.waitUntil(5_000) { vm.state.value.splitEnabled }
+            swipePage(next = true, split = true)
+            rule.waitUntil(5_000) { vm.state.value.splitPageId == second }
+            rule.runOnIdle {
+                assertEquals(2, vm.state.value.currentPageIndex)
+                assertEquals(6, vm.splitController.page.strokes.size)
+                repeat(4) { vm.appendPageAtEnd() }
+            }
+            rule.waitUntil(5_000) { vm.state.value.currentPageIndex == 3 }
+            assertEquals(4, repo.listPages(nb.id).size)
+            assertEquals(4, vm.state.value.splitPages.size)
+        } finally {
+            runBlocking {
+                settings.setSwipeNewPage(saved.swipeNewPage)
+                settings.setWriterDock(saved.writerDock)
+            }
+            repo.delete(nb.id)
         }
     }
 

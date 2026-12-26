@@ -55,6 +55,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -109,6 +110,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -165,7 +167,6 @@ import com.milknote.app.ui.common.MilkSurfaceGroup
 import com.milknote.app.ui.common.MilkTextField
 import com.milknote.app.ui.common.MilkToast
 import com.milknote.app.ui.common.MilkToolConfirmBar
-import com.milknote.app.ui.common.MilkToolTraceList
 import com.milknote.app.ui.common.milkEdgeHairline
 import com.milknote.app.ui.common.milkGlassRim
 import com.milknote.app.ui.common.softClickable
@@ -523,7 +524,8 @@ private fun AgentDrawer(
             .fillMaxHeight()
             .softShadow(12.dp, RectangleShape)
             .background(MaterialTheme.colorScheme.surface)
-            .milkEdgeHairline(MaterialTheme.colorScheme.outline, left = true),
+            .milkEdgeHairline(MaterialTheme.colorScheme.outline, left = true)
+            .imePadding(),
     ) {
         DrawerHeader(
             state = state,
@@ -608,7 +610,19 @@ private fun AgentDrawer(
                                     .padding(bottom = MilkSpace.xs),
                             )
                         }
-                        Composer(state, pageIds, onSnipToAttachment)
+                        val question = state.pendingQuestion
+                        if (question != null) {
+                            androidx.compose.runtime.key(question) {
+                                QuestionComposer(
+                                    question,
+                                    onAnswer = { ServiceLocator.agentController.answerQuestion(question, it) },
+                                    onStop = { ServiceLocator.agentController.stop() },
+                                    modifier = Modifier.padding(horizontal = MilkSpace.md).padding(bottom = MilkSpace.sm),
+                                )
+                            }
+                        } else {
+                            Composer(state, pageIds, onSnipToAttachment)
+                        }
                     }
                 }
             }
@@ -1244,7 +1258,7 @@ private fun Messages(
     var editingText by remember { mutableStateOf("") }
     var retractingMessage by remember { mutableStateOf<UiMessage?>(null) }
     var sourceMessage by remember { mutableStateOf<UiMessage?>(null) }
-    val messageBusy = state.isAgentStreaming() || state.pendingConfirmation != null
+    val messageBusy = state.isAgentStreaming() || state.pendingConfirmation != null || state.pendingQuestion != null
     val copyMessage: (String) -> Unit = { text ->
         copyToClipboard(context, text)
         toast = "已复制"
@@ -1278,11 +1292,11 @@ private fun Messages(
     // A-20:条数增加 → 动画贴底一次;同一条流式追加 → 直接贴底,不反复起动画;
     // 流式结束且没有新消息 → 一律不动(展开思考块、复制、阅读都不能被掼回顶部)
     var prevSize by remember { mutableStateOf(-1) }
-    var prevPendingCallId by remember { mutableStateOf<String?>(null) }
+    var prevPendingCallId by remember { mutableStateOf<Any?>(null) }
     val streamingLength = state.messages.lastOrNull()?.let {
         Triple(it.text.length, it.reasoning.length, it.toolTraces.size)
     }
-    val pendingCallId = state.pendingConfirmation?.callId
+    val pendingCallId = state.pendingQuestion ?: state.pendingConfirmation?.callId
     LaunchedEffect(state.messages.size, streamingLength, pendingCallId) {
         val n = state.messages.size
         val initial = prevSize < 0
@@ -1937,7 +1951,7 @@ private fun AssistantMessage(
                 msg.toolTraces.isEmpty() && msg.segments.isEmpty() -> ThinkingDots()
 
             else -> {
-                if (msg.text.isNotBlank() || msg.segments.isNotEmpty()) {
+                if (msg.text.isNotBlank() || msg.segments.isNotEmpty() || msg.toolTraces.isNotEmpty()) {
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -1963,11 +1977,12 @@ private fun AssistantMessage(
                         } else {
                             Column {
                                 if (msg.toolTraces.isNotEmpty()) {
-                                    MilkToolTraceList(msg.toolTraces)
+                                    StudyToolResults(msg.toolTraces)
                                     Spacer(Modifier.height(8.dp))
                                 }
                                 if (msg.text.isNotBlank()) {
                                     AssistantMarkdown(
+                                        messageId = msg.id,
                                         text = msg.text,
                                         streaming = msg.streaming,
                                         state = state,
@@ -2138,6 +2153,8 @@ private fun AssistantTimeline(
     onToast: (String) -> Unit,
 ) {
     val lastTextIndex = segments.indexOfLast { it.kind == AssistantSegment.Kind.TEXT }
+    val firstPlan = segments.firstOrNull { it.trace?.isPlanUpdate == true }?.trace
+    val latestPlan = segments.lastOrNull { it.trace?.isPlanUpdate == true }?.trace
     Column(verticalArrangement = Arrangement.spacedBy(MilkSpace.xs)) {
         var index = 0
         while (index < segments.size) {
@@ -2154,6 +2171,7 @@ private fun AssistantTimeline(
             if (segment.kind == AssistantSegment.Kind.TEXT) {
                 if (segment.text.isNotBlank()) {
                     AssistantMarkdown(
+                        messageId = "$messageId-$index",
                         text = segment.text,
                         streaming = streaming && index == lastTextIndex,
                         state = state,
@@ -2170,7 +2188,7 @@ private fun AssistantTimeline(
                     segments[index].trace?.let(traces::add)
                     index++
                 }
-                if (traces.isNotEmpty()) MilkToolTraceList(traces)
+                if (traces.isNotEmpty()) StudyToolResults(traces, firstPlan, latestPlan)
             }
         }
     }
@@ -2178,6 +2196,7 @@ private fun AssistantTimeline(
 
 @Composable
 private fun AssistantMarkdown(
+    messageId: String,
     text: String,
     streaming: Boolean,
     state: AgentUiState,
@@ -2230,6 +2249,7 @@ private fun AssistantMarkdown(
             }
         },
         sessionId = state.currentSessionId,
+        messageId = messageId,
         notebookId = state.boundPage?.notebookId,
         onPreviewVisualImage = { title, subtitle, bytes ->
             onPreview(
@@ -2252,9 +2272,17 @@ private fun AssistantMarkdown(
             }
         },
         onQuizSubmitted = { summary -> agent.recordQuizSummary(summary) },
-        onLessonGate = { gate ->
-            agent.setDraftText("请开始：${gate.label}")
-            agent.send()
+        onLessonGate = if (state.phase == AgentMessage.Phase.STREAMING || state.phase == AgentMessage.Phase.SENDING) null
+        else { gate ->
+            val prompt = "请开始：${gate.label}"
+            val draft = state.draftText
+            // 有草稿或待发附件时留给用户确认，避免一键开始覆盖原文或误发附件。
+            if (draft.isBlank() && state.draftAttachments.isEmpty()) {
+                agent.setDraftText(prompt)
+                agent.send()
+            } else if (draft.lineSequence().firstOrNull() != prompt) {
+                agent.setDraftText(if (draft.isBlank()) prompt else "$prompt\n$draft")
+            }
         },
     )
 }
@@ -2489,63 +2517,14 @@ private fun Composer(
     val streaming = state.isAgentStreaming()
     // 无文字且无附件 → 发送禁用(hairline 灰底弱图标、disabled 语义),不产生空请求
     val canSend = !state.sessionLoading && (text.isNotBlank() || state.draftAttachments.isNotEmpty())
-    val studioActions = remember {
-        listOf(
-            StudioAction(
-                icon = MilkIcons.Shapes,
-                title = "画示意图",
-                subtitle = "先生成预览,确认后再插入当前页",
-                draft = "请画一张示意图。先用 milkdiagram 块给出可预览的受控 SVG,不要直接改纸。",
-            ),
-            StudioAction(
-                icon = MilkIcons.CheckBoxChecked,
-                title = "出测验",
-                subtitle = "单选/多选/判断/填空,提交后判题",
-                draft = "请根据当前内容出一份测验:用 milkquiz 块,包含单选/多选/判断/填空," +
-                    "每题写清分值、答案和解析。先给卡片预览,不要直接改纸。",
-            ),
-            StudioAction(
-                icon = MilkIcons.Play,
-                title = "分步实验",
-                subtitle = "逐帧播放受控 SVG 演示",
-                draft = "请用 milksteps 块做一个分步演示:每个 ::: step 标题 内放一个受控 SVG," +
-                    "先给卡片预览,不要直接改纸。",
-            ),
-            StudioAction(
-                icon = MilkIcons.Blocks,
-                title = "数据图表",
-                subtitle = "柱/折线/饼/面积/堆叠,可插入当前页",
-                draft = "请把上面的数据画成图表:用 milkchart 块,type=\"bar\"(或 line/pie/area/stacked)," +
-                    "正文每行写成「标签 | 数值」。先给卡片预览,不要直接改纸。",
-            ),
-            StudioAction(
-                icon = MilkIcons.Book,
-                title = "课程页",
-                subtitle = "讲次进度、门控与下一讲",
-                draft = "请用 milklesson 块生成课程页:包含讲次列表、完成状态、进度与 ::: gate 门控;" +
-                    "没有作答记录时不要伪造通过。",
-            ),
-            StudioAction(
-                icon = MilkIcons.CheckBoxChecked,
-                title = "学情报告",
-                subtitle = "分数、逐题网格、模块与趋势",
-                draft = "请用 milkstats 块生成学情报告:分数、逐题网格、题型、模块正确率、趋势与薄弱点;" +
-                    "不要手写分数,由 App 读取作答记录。",
-            ),
-            StudioAction(
-                icon = MilkIcons.Play,
-                title = "交互实验",
-                subtitle = "滑块、步进、标签页与本地重算",
-                draft = "请用 milkinteractive 块生成一个参数化实验:只选内置模板与参数,不要写 JS/HTML;" +
-                    "参数错误要可读,不要伪造计算结果。",
-            ),
-            StudioAction(
-                icon = MilkIcons.Blocks,
-                title = "函数图",
-                subtitle = "多曲线、区域填充、参考线与滑块",
-                draft = "请用 milkplot 块画函数图:声明视口,用 expr/shade/hline/vline/point 描述;" +
-                    "需要参数时用 slider,不要输出任意脚本。",
-            ),
+    val focus = LocalFocusManager.current
+    if (studioOpen) {
+        StudioMenu(
+            onDismiss = { studioOpen = false },
+            onChoose = { item ->
+                studioOpen = false
+                agent.setDraftText(item.withDraft(text))
+            },
         )
     }
 
@@ -2688,50 +2667,6 @@ private fun Composer(
                 }
             }
 
-            // + 创作:示意图 / 测验 / 分步实验 / 数据图表(AGENT-VISUAL §7.3)
-            if (studioOpen) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .milkGlassRim(RoundedCornerShape(MilkRadius.lg), LocalMilkDark.current, 10.dp)
-                        .heightIn(max = 360.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(4.dp),
-                ) {
-                    studioActions.forEach { item ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(MilkRadius.sm))
-                                .softClickable {
-                                    studioOpen = false
-                                    agent.setDraftText(item.draft)
-                                }
-                                .heightIn(min = 46.dp)
-                                .padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = item.icon,
-                                contentDescription = null,
-                                tint = cs.primary,
-                                modifier = Modifier.size(17.dp),
-                            )
-                            Spacer(Modifier.width(MilkSpace.sm))
-                            Column(Modifier.weight(1f)) {
-                                Text(item.title, style = MilkText.monoBody, color = cs.onSurface)
-                                Text(
-                                    item.subtitle,
-                                    style = MilkText.monoMicro,
-                                    color = cs.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
             // 草稿附件:真实缩略图 + ✕ 移除,随下一条消息发出;点按打开悬浮预览
             if (state.draftAttachments.isNotEmpty()) {
                 Row(
@@ -2774,10 +2709,11 @@ private fun Composer(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         MilkIconButton(
                             imageVector = MilkIcons.Add,
-                            contentDescription = if (studioOpen) "收起创作菜单" else "创作",
+                            contentDescription = "创作",
                             onClick = {
-                                studioOpen = !studioOpen
-                                if (studioOpen) attachOpen = false
+                                focus.clearFocus()
+                                attachOpen = false
+                                studioOpen = true
                             },
                             selected = studioOpen,
                             tint = if (studioOpen) cs.primary else cs.onSurfaceVariant,
@@ -2919,13 +2855,6 @@ private fun Composer(
         }
     }
 }
-
-private data class StudioAction(
-    val icon: androidx.compose.ui.graphics.vector.ImageVector,
-    val title: String,
-    val subtitle: String,
-    val draft: String,
-)
 
 /** 草稿附件卡片:真实缩略图 + 标题 + 尺寸 + ✕ 移除;点按进入悬浮预览 */
 @Composable

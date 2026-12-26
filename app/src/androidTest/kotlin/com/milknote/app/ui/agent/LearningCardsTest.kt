@@ -73,6 +73,7 @@ class LearningCardsTest {
 
     @Test
     fun `提交通过后门控解锁`() {
+        var started: LessonGateView? = null
         store.recordAttempt(
             "c",
             LearningAttempt(
@@ -89,10 +90,13 @@ class LearningCardsTest {
                     block = MarkdownLite.Block.Lesson(lessonSource, "第一章", "c", 50),
                     notebookId = null,
                     store = store,
+                    onGate = { started = it },
                 )
             }
         }
-        rule.onNodeWithText("开始").assertIsEnabled()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("开始").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("开始").assertIsEnabled().performClick()
+        rule.runOnIdle { assertTrue(started?.label == "开始第05讲" && started?.unlocked == true) }
         rule.onNodeWithText("已通过：85/100").assertExists()
     }
 

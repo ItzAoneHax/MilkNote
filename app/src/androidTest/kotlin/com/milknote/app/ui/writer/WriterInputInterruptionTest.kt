@@ -543,6 +543,196 @@ class WriterInputInterruptionTest {
         assertEquals(0, controller.page.strokes.size)
     }
 
+    @Test
+    fun fitSwipeAndFreshBoundarySwipeAreSeparateFromCornerWriting() = withSurface { surface, controller ->
+        surface.penConnected = true
+        surface.canTurnNext = true
+        surface.canTurnPrevious = true
+        var turns = 0
+        surface.onNextPage = { turns++ }
+        surface.onPreviousPage = { turns-- }
+        val w = surface.width.toFloat()
+        val h = surface.height.toFloat()
+        fun drag(dx: Float, dy: Float, cancel: Boolean = false) {
+            val x = if (dx < 0f) 0.88f * w else 0.12f * w
+            val y = if (dy < 0f) 0.88f * h else 0.12f * h
+            surface.send(MotionEvent.ACTION_DOWN, x, y, MotionEvent.TOOL_TYPE_FINGER)
+            for (k in 1..8) surface.send(MotionEvent.ACTION_MOVE, x + dx * k / 8, y + dy * k / 8, MotionEvent.TOOL_TYPE_FINGER)
+            surface.send(if (cancel) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP, x + dx, y + dy, MotionEvent.TOOL_TYPE_FINGER)
+        }
+        drag(-w * 0.6f, 0f)
+        assertEquals(1, turns)
+        surface.readingMode = true
+        drag(w * 0.6f, 0f)
+        assertEquals(0, turns)
+        drag(w * 0.6f, 0f, cancel = true)
+        drag(w * 0.6f, h * 0.6f)
+        drag(w * 0.03f, 0f)
+        assertEquals(0, turns)
+        surface.readingMode = false
+        for (dx in listOf(1f, -1f)) for (dy in listOf(1f, -1f)) {
+            surface.fitPage()
+            surface.zoomToPercent(200)
+            repeat(2) { drag(dx * w * 0.68f, dy * h * 0.68f) }
+            val x = if (dx > 0) 0f else 600f
+            val y = if (dy > 0) 0f else 600f
+            val (cx, cy) = surface.pageToView(x, y)
+            assertEquals(w / 2f, cx, 0.5f)
+            assertEquals(h / 2f, cy, 0.5f)
+            val bounds = surface.pageBoundsView()
+            surface.send(MotionEvent.ACTION_DOWN, cx + dx * 5f, cy + dy * 5f, MotionEvent.TOOL_TYPE_STYLUS)
+            surface.send(MotionEvent.ACTION_MOVE, cx + dx * 0.4f * w, cy + dy * 5f, MotionEvent.TOOL_TYPE_STYLUS)
+            surface.send(MotionEvent.ACTION_UP, cx + dx * 0.4f * w, cy + dy * 5f, MotionEvent.TOOL_TYPE_STYLUS)
+            assertEquals(bounds, surface.pageBoundsView())
+            assertEquals(0, turns)
+        }
+        assertEquals(4, controller.page.strokes.size)
+        drag(-0.6f * w, 0f)
+        assertEquals(1, turns)
+        surface.fitPage()
+        surface.canTurnNext = false
+        drag(-0.6f * w, 0f)
+        assertEquals(1, turns)
+        surface.onNextPageAtEnd = { turns += 10 }
+        drag(-0.6f * w, 0f)
+        assertEquals(11, turns)
+    }
+
+    @Test
+    fun pinchTranslatesWithBothFingersAndNeverFlipsFromResidualFinger() = withSurface { surface, controller ->
+        surface.readingMode = true
+        surface.canTurnPrevious = true
+        surface.canTurnNext = true
+        var turns = 0
+        surface.onPreviousPage = { turns++ }
+        surface.onNextPage = { turns++ }
+        val zooms = mutableListOf<Int>()
+        surface.onZoomChanged = { zooms.add(it) }
+        val cx = surface.width / 2f
+        val cy = surface.height / 2f
+        val start = SystemClock.uptimeMillis()
+        surface.send(MotionEvent.ACTION_DOWN, cx - 40, cy, MotionEvent.TOOL_TYPE_FINGER, time = start)
+        surface.sendTwoPointers(MotionEvent.ACTION_POINTER_DOWN, cx - 40, cy, cx + 40, cy, start + 8)
+        surface.sendTwoPointers(MotionEvent.ACTION_MOVE, cx - 80, cy, cx + 80, cy, start + 16)
+        surface.sendTwoPointers(MotionEvent.ACTION_MOVE, cx - 40, cy + 10, cx + 120, cy + 10, start + 24)
+        val (x, y) = surface.pageToView(300f, 300f)
+        assertEquals(cx + 40, x, 0.01f)
+        assertEquals(cy + 10, y, 0.01f)
+        assertEquals(listOf(200), zooms)
+        surface.sendTwoPointers(MotionEvent.ACTION_POINTER_UP, cx - 40, cy + 10, cx + 120, cy + 10, start + 32, actionIndex = 0)
+        surface.send(MotionEvent.ACTION_MOVE, 2f, cy + 10f, MotionEvent.TOOL_TYPE_FINGER, time = start + 50)
+        surface.send(MotionEvent.ACTION_UP, 2f, cy + 10f, MotionEvent.TOOL_TYPE_FINGER, time = start + 65)
+        assertEquals(0, turns)
+        assertEquals(x, surface.pageToView(300f, 300f).first, 0.01f)
+        assertTrue(controller.page.strokes.isEmpty())
+        surface.zoomToPercent(2000)
+        assertEquals(800, surface.zoomPercent)
+        surface.zoomToPercent(5)
+        assertEquals(50, surface.zoomPercent)
+        surface.fitPage()
+        assertEquals(100, surface.zoomPercent)
+    }
+
+    @Test
+    fun pageBackdropDoesNotInterceptNavigationOrMoveLikeAnInsertedPhoto() = withSurface { surface, controller ->
+        val pdf = com.milknote.ink.model.ImageElement("pdf", "images/pdf/1.png", 0f, 0f, 600f, 600f)
+        controller.addImageElement(pdf)
+        surface.penConnected = true
+        surface.preservePdfInkColors = true
+        surface.canTurnNext = true
+        var turns = 0
+        surface.onNextPage = { turns++ }
+        val y = surface.height / 2f
+        surface.send(MotionEvent.ACTION_DOWN, surface.width * 0.8f, y, MotionEvent.TOOL_TYPE_FINGER)
+        surface.send(MotionEvent.ACTION_MOVE, surface.width * 0.2f, y, MotionEvent.TOOL_TYPE_FINGER)
+        surface.send(MotionEvent.ACTION_UP, surface.width * 0.2f, y, MotionEvent.TOOL_TYPE_FINGER)
+        assertEquals(1, turns)
+        assertEquals(null, controller.selectionSnapshot())
+        assertEquals(pdf.x, controller.page.images.single().x, 0f)
+    }
+
+    @Test
+    fun pageBindingRemembersPositionAndInvalidatesStaleSwipes() = withSurface { surface, _ ->
+        val finger = MotionEvent.TOOL_TYPE_FINGER
+        surface.penConnected = true
+        val width = surface.width.toFloat()
+        surface.bindPage("book", "p1", 600f, 600f)
+        surface.zoomToPercent(275)
+        surface.send(MotionEvent.ACTION_DOWN, width * .87f, 300f, finger)
+        surface.send(MotionEvent.ACTION_MOVE, width * .2f, 130f, finger)
+        surface.send(MotionEvent.ACTION_UP, width * .2f, 130f, finger)
+        val original = surface.pageBoundsView()
+        surface.bindPage("book", "p2", 600f, 600f)
+        assertEquals(275, surface.zoomPercent)
+        assertTrue(surface.pageBoundsView().left >= 0f)
+        assertTrue(surface.pageBoundsView().top >= 0f)
+        surface.fitPage()
+        surface.bindPage("book", "p1", 600f, 600f)
+        assertEquals(original.left, surface.pageBoundsView().left, .5f)
+        assertEquals(original.top, surface.pageBoundsView().top, .5f)
+        surface.bindPage("book", "p2", 600f, 600f)
+        assertEquals(100, surface.zoomPercent)
+        var turns = 0
+        surface.onNextPage = { turns++ }
+        surface.onNextPageAtEnd = { turns += 10 }
+        surface.canTurnNext = true
+        fun startPull() {
+            surface.send(MotionEvent.ACTION_DOWN, width * .9f, 300f, finger)
+            surface.send(MotionEvent.ACTION_MOVE, width * .13f, 300f, finger)
+        }
+        startPull()
+        surface.canTurnNext = false
+        surface.send(MotionEvent.ACTION_UP, width * .13f, 300f, finger)
+        assertEquals(0, turns)
+        startPull()
+        surface.bindPage("another", "p1", 600f, 600f)
+        surface.send(MotionEvent.ACTION_UP, width * .13f, 300f, finger)
+        assertEquals(0, turns)
+        assertEquals(100, surface.zoomPercent)
+    }
+
+    @Test
+    fun stylusAfterPalmCommitsOnlyNibAndLassoKeepsItsPointer() = withSurface { surface, controller ->
+        surface.penConnected = true
+        surface.canTurnNext = true
+        var turns = 0
+        surface.onNextPage = { turns++ }
+        val finger = MotionEvent.TOOL_TYPE_FINGER
+        val pen = MotionEvent.TOOL_TYPE_STYLUS
+        fun pair(action: Int, x: Float, y: Float) {
+            surface.sendTwoPointers(action, 510f, 450f, x, y, firstTool = finger, secondTool = pen)
+        }
+        surface.send(MotionEvent.ACTION_DOWN, 510f, 450f, finger)
+        pair(MotionEvent.ACTION_POINTER_DOWN, 90f, 120f)
+        pair(MotionEvent.ACTION_MOVE, 200f, 150f)
+        pair(MotionEvent.ACTION_POINTER_UP, 235f, 160f)
+        surface.send(MotionEvent.ACTION_UP, 70f, 450f, finger)
+        assertEquals(0, turns)
+        val stroke = controller.page.strokes.single()
+        assertTrue(stroke.points.all { it.x < 280f && it.y < 210f })
+        controller.armLasso()
+        surface.send(MotionEvent.ACTION_DOWN, 510f, 450f, finger)
+        pair(MotionEvent.ACTION_POINTER_DOWN, 60f, 60f)
+        pair(MotionEvent.ACTION_MOVE, 260f, 60f)
+        pair(MotionEvent.ACTION_MOVE, 260f, 210f)
+        pair(MotionEvent.ACTION_MOVE, 60f, 210f)
+        assertTrue(controller.lassoLoopSnapshot().isNotEmpty())
+        assertTrue(controller.lassoLoopSnapshot().all { it.x < 300f })
+        pair(MotionEvent.ACTION_POINTER_UP, 60f, 60f)
+        surface.send(MotionEvent.ACTION_UP, 60f, 450f, finger)
+        assertTrue(controller.lassoLoopSnapshot().isEmpty())
+        assertEquals(1, controller.page.strokes.size)
+        controller.armLasso()
+        surface.send(MotionEvent.ACTION_DOWN, 60f, 60f, pen)
+        surface.sendTwoPointers(MotionEvent.ACTION_POINTER_DOWN, 60f, 60f, 510f, 450f)
+        surface.sendTwoPointers(MotionEvent.ACTION_MOVE, 260f, 60f, 500f, 440f)
+        surface.sendTwoPointers(MotionEvent.ACTION_POINTER_UP, 260f, 60f, 500f, 440f)
+        assertTrue(controller.lassoLoopSnapshot().isNotEmpty())
+        surface.send(MotionEvent.ACTION_CANCEL, 260f, 60f, pen)
+        assertTrue(controller.lassoLoopSnapshot().isEmpty())
+        assertEquals(0, turns)
+    }
+
     private fun InkSurfaceView.send(
         action: Int, x: Float, y: Float, toolType: Int,
         force: Float = 1f, time: Long = SystemClock.uptimeMillis(),
@@ -567,10 +757,12 @@ class WriterInputInterruptionTest {
     private fun InkSurfaceView.sendTwoPointers(
         action: Int, x1: Float, y1: Float, x2: Float, y2: Float, time: Long = SystemClock.uptimeMillis(),
         actionIndex: Int = 1,
+        firstTool: Int = if (readingMode) MotionEvent.TOOL_TYPE_FINGER else MotionEvent.TOOL_TYPE_STYLUS,
+        secondTool: Int = MotionEvent.TOOL_TYPE_FINGER,
     ) {
         val properties = arrayOf(
-            MotionEvent.PointerProperties().apply { id = 0; toolType = if (readingMode) MotionEvent.TOOL_TYPE_FINGER else MotionEvent.TOOL_TYPE_STYLUS },
-            MotionEvent.PointerProperties().apply { id = 1; toolType = MotionEvent.TOOL_TYPE_FINGER },
+            MotionEvent.PointerProperties().apply { id = 0; toolType = firstTool },
+            MotionEvent.PointerProperties().apply { id = 1; toolType = secondTool },
         )
         val coordinates = arrayOf(
             MotionEvent.PointerCoords().apply { x = x1; y = y1; pressure = 1f; size = 1f },

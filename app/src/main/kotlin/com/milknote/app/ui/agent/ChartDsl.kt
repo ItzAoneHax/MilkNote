@@ -54,7 +54,7 @@ object ChartDsl {
             "percent", "百分比", "%" -> ChartValueFormat.PERCENT
             else -> ChartValueFormat.NUMBER
         }
-        var reference = referenceHint?.trim()?.toFloatOrNull()
+        var reference = parseBound(referenceHint, "reference", issues)
         var referenceLabel = referenceLabelHint?.trim()?.takeIf { it.isNotEmpty() }
         val annotations = ArrayList<ChartAnnotation>()
         val points = ArrayList<ChartPoint>()
@@ -66,7 +66,7 @@ object ChartDsl {
             val first = line.substringBefore('|').trim()
             val head = DslAttrs.keyValue(first)
             if (head != null && head.first == "ref") {
-                val value = head.second.toFloatOrNull()
+                val value = head.second.toFloatOrNull()?.takeIf { it.isFinite() }
                 if (value == null || !value.isFinite()) {
                     issues.add(ChartIssue(lineNo, ChartSeverity.WARNING, "参考线数值「${head.second}」无效"))
                 } else {
@@ -85,7 +85,7 @@ object ChartDsl {
                 val text = parts.getOrNull(2)?.substringAfter(':', "").orEmpty().ifEmpty {
                     parts.getOrNull(2).orEmpty()
                 }
-                if (x == null || y == null) {
+                if (x == null || y == null || !x.isFinite() || !y.isFinite()) {
                     issues.add(ChartIssue(lineNo, ChartSeverity.WARNING, "note 需要「索引 | y | 文本」"))
                 } else {
                     annotations.add(ChartAnnotation(x, y, text.ifBlank { "标注" }))
@@ -101,7 +101,7 @@ object ChartDsl {
                 }
                 val label = parts.first().ifEmpty { "第 ${points.size + 1} 项" }
                 val values = parts.drop(1).mapNotNull { it.toFloatOrNull() }
-                if (values.isEmpty() || values.size != parts.size - 1) {
+                if (values.isEmpty() || values.size != parts.size - 1 || !values.sum().isFinite()) {
                     issues.add(ChartIssue(lineNo, ChartSeverity.WARNING, "堆叠行含无效数值,已忽略"))
                     return@forEachIndexed
                 }

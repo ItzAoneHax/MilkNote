@@ -80,23 +80,17 @@ internal fun CardsCard(block: MarkdownLite.Block.Cards) {
             Text("没有卡片内容", style = MilkText.caption, color = cs.onSurfaceVariant)
         } else {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val singleColumn = doc.columns <= 1 || maxWidth < 380.dp
-                if (singleColumn) {
-                    doc.cards.forEach { card ->
-                        MilkCardView(card, Modifier.fillMaxWidth())
-                        Spacer(Modifier.height(MilkSpace.xs))
-                    }
-                } else {
-                    doc.cards.chunked(doc.columns).forEach { rowCards ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs)) {
-                            rowCards.forEach { card ->
-                                MilkCardView(card, Modifier.weight(1f))
-                            }
-                            repeat(doc.columns - rowCards.size) {
-                                Spacer(Modifier.weight(1f))
-                            }
+                val columns = minOf(doc.columns, when {
+                    maxWidth < 380.dp -> 1
+                    maxWidth < 570.dp -> 2
+                    else -> 3
+                })
+                Column(verticalArrangement = Arrangement.spacedBy(MilkSpace.xs)) {
+                    doc.cards.chunked(columns).forEach { rowCards ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs)) {
+                            rowCards.forEach { card -> MilkCardView(card, Modifier.weight(1f)) }
+                            repeat(columns - rowCards.size) { Spacer(Modifier.weight(1f)) }
                         }
-                        Spacer(Modifier.height(MilkSpace.xs))
                     }
                 }
             }

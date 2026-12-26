@@ -348,7 +348,7 @@ fun MilkIconButton(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && !reduced) 0.93f else 1f,
+        targetValue = if (pressed && !reduced) 0.96f else 1f,
         animationSpec = tween(MilkMotion.press, easing = MilkMotion.EaseOut),
         label = "milkIconButtonScale",
     )
@@ -375,6 +375,7 @@ fun MilkIconButton(
                 .clip(shape)
                 .background(
                     when {
+                        pressed && enabled -> effectiveTint.copy(alpha = if (selected) 0.17f else 0.09f)
                         selected -> cs.primary.copy(alpha = 0.12f)
                         container -> cs.surfaceVariant.copy(alpha = 0.85f)
                         else -> Color.Transparent

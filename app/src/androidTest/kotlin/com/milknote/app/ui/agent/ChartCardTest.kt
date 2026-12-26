@@ -2,6 +2,8 @@ package com.milknote.app.ui.agent
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -54,8 +56,8 @@ class ChartCardTest {
         }
 
         rule.waitUntil(8_000) {
-            rule.onAllNodesWithText("插入当前页").fetchSemanticsNodes().isNotEmpty() &&
-                rule.onAllNodesWithText("受控 SVG", substring = true).fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodes(hasText("插入当前页") and isEnabled()).fetchSemanticsNodes().isNotEmpty() &&
+                rule.onAllNodes(hasText("预览") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
         rule.onNodeWithText("预览").performClick()
         rule.onNodeWithText("插入当前页").assertIsEnabled().performClick()
@@ -65,6 +67,24 @@ class ChartCardTest {
             assertTrue(insertedSvg.contains("<rect"))
             assertTrue(insertedSvg.contains("<svg"))
         }
+    }
+
+    @Test
+    fun chartAndSortableTableShareValues() {
+        rule.setContent {
+            MilkTheme { ChartCard(MarkdownLite.Block.Chart("样本甲 | 10\n样本乙 | 2", "对比", "bar")) }
+        }
+        rule.onNodeWithText("数据表").performClick()
+        rule.onNodeWithText("数值").performClick()
+        fun top(label: String) = rule.onNodeWithText(label).fetchSemanticsNode().boundsInRoot.top
+        assertTrue(top("样本乙") < top("样本甲"))
+        rule.onNodeWithText("均值 6", substring = true).assertExists()
+        rule.onNodeWithText("复制表格").assertExists()
+        rule.onNodeWithText("导出 CSV").assertExists()
+        rule.onNodeWithText("数值").performClick()
+        assertTrue(top("样本甲") < top("样本乙"))
+        rule.onNodeWithText("图表").performClick()
+        rule.onNodeWithText("导出 CSV").assertDoesNotExist()
     }
 
     @Test

@@ -712,10 +712,11 @@ class BuiltinToolsTest {
     private val registry = BuiltinTools.createDefaultRegistry()
 
     @Test
-    fun `注册十一个工具与确认默认值`() {
+    fun `注册内置工具与确认默认值`() {
         assertEquals(
             listOf(
-                "web_search", "calculate", "add_page", "delete_page", "insert_markdown",
+                "web_search", "calculate", "analyze_data", "request_user_input", "update_plan",
+                "add_page", "delete_page", "insert_markdown",
                 "insert_function_graph", "list_page_elements", "modify_page_element", "get_element_timestamps",
                 "read_skill", "create_skill",
             ),
@@ -758,6 +759,49 @@ class BuiltinToolsTest {
                 mapOf("test_only_tool" to ToolConfig("test_only_tool", enabled = false)),
             ).none { it.name == "test_only_tool" },
         )
+    }
+
+    @Test
+    fun `数据分析使用全体配对样本并标明无法定义的量`() = runTest {
+        val tool = registry.get("analyze_data")!!
+        val result = tool.execute(ToolArgs.parse("""{"x":[1,2,3,4],"y":[1,3,5,7]}"""), ctx())
+        assertTrue(result.ok)
+        val analysis = Json.decodeFromString<DataAnalysis>(result.output)
+        assertEquals(1.75, analysis.x.q1, 0.0)
+        assertEquals(2.5, analysis.x.median, 0.0)
+        assertEquals(3.25, analysis.x.q3, 0.0)
+        assertEquals(kotlin.math.sqrt(5.0 / 3), analysis.x.sampleStdDev!!, 1e-12)
+        assertEquals(2.0, analysis.fit!!.slope!!, 1e-12)
+        assertEquals(-1.0, analysis.fit!!.intercept!!, 1e-12)
+        assertEquals(1.0, analysis.fit!!.pearsonR!!, 1e-12)
+        val constant = DataAnalysis.of(listOf(2.0, 2.0), listOf(5.0, 6.0))
+        assertNull(constant.fit?.slope)
+        assertNull(constant.fit?.pearsonR)
+        assertNull(DataAnalysis.of(listOf(0.0)).x.sampleStdDev)
+        val cancellation = DataAnalysis.of(listOf(1e20, 1.0, -1e20))
+        assertEquals(1.0, cancellation.x.sum, 0.0)
+        assertEquals(1.0 / 3, cancellation.x.mean, 1e-12)
+        val shifted = DataAnalysis.of(listOf(1e15, 1e15 + 1.0, 1e15 + 2.0), listOf(4.0, 1.0, -2.0))
+        assertEquals(-3.0, shifted.fit!!.slope!!, 1e-12)
+        assertEquals(-1.0, shifted.fit!!.pearsonR!!, 1e-12)
+        for (raw in listOf(
+            """{"x":[]}""", """{"x":[4,null,6]}""", """{"x":[1,2],"y":[1]}""",
+            """{"x":[1],"y":["NaN"]}""", """{"x":[1e300]}""",
+            """{"x":[${List(DataAnalysis.MAX_SAMPLES + 1) { 1 }.joinToString()}]}""",
+        )) {
+            assertFalse(tool.execute(ToolArgs.parse(raw), ctx()).ok)
+        }
+    }
+
+    @Test
+    fun `进度验证完整步骤和已完成范围`() = runTest {
+        val tool = registry.get("update_plan")!!
+        val args = ToolArgs.parse("""{"steps":["读取数据","作图"],"completed":1}""")
+        assertTrue(tool.execute(args, ctx()).summary.contains("作图"))
+        assertNull(StudyPlan.parse("""{"steps":["读题","验算"],"completed":3}"""))
+        assertNull(StudyPlan.parse("""{"steps":["","验算"],"completed":0}"""))
+        assertNull(StudyPlan.parse("""{"steps":[{},false]}"""))
+        assertNull(StudyPlan.parse("not json"))
     }
 
     @Test
@@ -907,6 +951,64 @@ class AgentControllerToolLoopTest {
         controller.addProfile("glm", "", "", "sk-test")
         controller.setSummaryConfig(SummaryConfig(enabled = false))
         return ToolRig(controller, store, provider, workspace)
+    }
+
+    private fun askScript(index: Int) = if (index < 2) listOf(
+        ChatEvent.ToolCallReady(ToolCall(
+            "ask$index", "request_user_input", """{"question":"选择范围","options":["本页","全部","本页"]}""",
+        )),
+        ChatEvent.Done("tool_calls"),
+    ) else listOf(ChatEvent.Delta("已整理"), ChatEvent.Done("stop"))
+
+    @Test
+    fun `追问允许手填与跳过且旧回调不能回答下一题`() = runTest {
+        val rig = rig(CoroutineScope(StandardTestDispatcher(testScheduler))) { _, i -> askScript(i) }
+        val agent = rig.controller
+        agent.openDrawer(PageRef("nb", "p1"))
+        agent.sendWithIntent(Intents.Id.EXPLAIN)
+        advanceUntilIdle()
+        val question = agent.state.value.pendingQuestion!!
+        assertEquals(listOf("本页", "全部"), question.options)
+        assertEquals(1, rig.provider.requests.size)
+        agent.answerQuestion(question, "  ")
+        assertTrue(agent.state.value.pendingQuestion === question)
+        agent.answerQuestion(question, "前两页")
+        advanceUntilIdle()
+        val next = agent.state.value.pendingQuestion!!
+        assertTrue(rig.provider.requests[1].continuationMessages.last().content.contains("前两页"))
+        agent.answerQuestion(question, "全部")
+        advanceUntilIdle()
+        assertTrue(agent.state.value.pendingQuestion === next)
+        agent.answerQuestion(next, null)
+        advanceUntilIdle()
+        assertNull(agent.state.value.pendingQuestion)
+        assertTrue(rig.provider.requests.last().continuationMessages.last().content.contains("跳过"))
+        assertEquals("已整理", agent.state.value.messages.last().text)
+        assertEquals(2, agent.state.value.messages.last().toolTraces.size)
+    }
+
+    @Test
+    fun `停止翻页或清空时撤销追问且不回传回答`() = runTest {
+        repeat(3) { action ->
+            val rig = rig(CoroutineScope(StandardTestDispatcher(testScheduler))) { _, i -> askScript(i) }
+            val agent = rig.controller
+            agent.openDrawer(PageRef("nb", "p1"))
+            agent.sendWithIntent(Intents.Id.EXPLAIN)
+            advanceUntilIdle()
+            val old = agent.state.value.pendingQuestion!!
+            when (action) {
+                0 -> agent.stop()
+                1 -> agent.bindPage(PageRef("nb", "p2"))
+                else -> agent.clearSession()
+            }
+            assertNull(agent.state.value.pendingQuestion)
+            agent.answerQuestion(old, "本页")
+            advanceUntilIdle()
+            assertEquals(1, rig.provider.requests.size)
+            if (action == 0) {
+                assertEquals(ToolTrace.Status.DENIED, agent.state.value.messages.last().toolTraces.last().status)
+            } else assertTrue(agent.state.value.messages.isEmpty())
+        }
     }
 
     @Test
@@ -1306,7 +1408,7 @@ class AgentControllerToolLoopTest {
         val controller = rig.controller
 
         assertEquals(BuiltinSkills.all.size, controller.state.value.skills.size)
-        assertEquals(11, controller.state.value.toolSpecs.size)
+        assertEquals(14, controller.state.value.toolSpecs.size)
 
         // 内置:关闭/改名/改正文/删除一律无效
         controller.toggleSkill("cornell_notes", false)

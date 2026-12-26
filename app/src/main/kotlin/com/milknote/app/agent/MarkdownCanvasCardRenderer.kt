@@ -20,6 +20,7 @@ import android.text.style.UnderlineSpan
 import com.milknote.app.ui.agent.LatexAstParser
 import com.milknote.app.ui.agent.LatexUnicode
 import com.milknote.app.ui.agent.MarkdownLite
+import com.milknote.app.ui.agent.CardsDsl
 import com.milknote.app.ui.agent.plainText
 import com.milknote.ink.model.AnnotationCard
 import com.milknote.ink.model.CardTextAlign
@@ -524,7 +525,17 @@ private class CardLayoutBuilder(
             is MarkdownLite.Block.Stats -> addLabel("［学情报告］", block.title, width)
             is MarkdownLite.Block.Interactive -> addLabel("［交互实验］", block.title, width)
             is MarkdownLite.Block.Plot -> addLabel("［函数图像］", block.title, width)
-            is MarkdownLite.Block.Cards -> addLabel("［卡片］", block.title, width)
+            is MarkdownLite.Block.Cards -> {
+                addLabel(if (block.flashcards) "［闪卡］" else "［卡片］", block.title, width)
+                val doc = CardsDsl.parseCards(block.source, block.title, block.columns)
+                doc.cards.forEach { card ->
+                    val heading = inlineText(MarkdownLite.parseInline(card.title), boldAll = true)
+                    addSpaced(textPainter(heading, width, basePx, headingColor()), PARAGRAPH_GAP)
+                    listOfNotNull(card.value, card.description).filter { it.isNotBlank() }.forEach { answer ->
+                        addBlock(MarkdownLite.Block.Paragraph(MarkdownLite.parseInline(answer)), width, depth)
+                    }
+                }
+            }
             is MarkdownLite.Block.Derivation -> addLabel("［推导链］", block.title, width)
             is MarkdownLite.Block.PendingVisual -> addSpaced(
                 textPainter(

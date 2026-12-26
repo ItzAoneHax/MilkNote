@@ -3,6 +3,7 @@ package com.milknote.app.ui.bookshelf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -60,7 +61,7 @@ class NotebookDialogRefinementTest {
             }
         }
 
-        rule.onNodeWithText("书架封面预览").assertIsDisplayed()
+        rule.onNodeWithContentDescription("书架封面预览").assertIsDisplayed()
         rule.onNodeWithText("A x = λ x").assertDoesNotExist()
         rule.onNodeWithText("未命名").assertIsDisplayed()
     }

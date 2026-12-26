@@ -102,26 +102,32 @@ class AgentDrawerTrustTest {
 
     @Test
     fun `异步打开抽屉从加载态恢复到空态`() {
-        ServiceLocator.agentController.openDrawer(PageRef("agent-async-test", "p0001"), async = true)
-        rule.setContent {
-            MilkTheme {
-                Box(Modifier.width(480.dp).height(700.dp)) {
-                    AgentDrawerHost(
-                        onOpenSettings = {},
-                        onSnip = {},
-                        onExplainPage = {},
-                        onSummarizeChapter = {},
-                        pageLabel = "第 1 页",
-                    )
+        val profileId = configureVisionModel()
+        try {
+            ServiceLocator.agentController.openDrawer(PageRef("agent-async-test", "p0001"), async = true)
+            rule.setContent {
+                MilkTheme {
+                    Box(Modifier.width(480.dp).height(700.dp)) {
+                        AgentDrawerHost(
+                            onOpenSettings = {},
+                            onSnip = {},
+                            onExplainPage = {},
+                            onSummarizeChapter = {},
+                            pageLabel = "第 1 页",
+                        )
+                    }
                 }
             }
+            rule.waitUntil(8_000) {
+                rule.onAllNodesWithText("讲解本页").fetchSemanticsNodes().isNotEmpty()
+            }
+            assertTrue(
+                rule.onAllNodesWithText("正在恢复会话…").fetchSemanticsNodes().isEmpty(),
+            )
+        } finally {
+            ServiceLocator.agentController.closeDrawer()
+            ServiceLocator.agentController.removeProfile(profileId)
         }
-        rule.waitUntil(8_000) {
-            rule.onAllNodesWithText("讲解本页").fetchSemanticsNodes().isNotEmpty()
-        }
-        assertTrue(
-            rule.onAllNodesWithText("正在恢复会话…").fetchSemanticsNodes().isEmpty(),
-        )
     }
 
     /** 测试环境没有 Writer,页序提供方为 null:临时注入单页笔记本供「笔记页面」二级面板使用 */
@@ -148,6 +154,34 @@ class AgentDrawerTrustTest {
         // 已有历史配置时 addProfile 不会切换 active profile,测试显式切到新建项
         agent.setActiveProfile(profile.id)
         return profile.id
+    }
+
+    @Test
+    fun changingCreationToolsKeepsDraftAndMention() {
+        val profile = configureVisionModel()
+        val agent = ServiceLocator.agentController
+        try {
+            showDrawer()
+            val draft = "请用 @第1页 和我上传的表格"
+            rule.runOnIdle { agent.setDraftText(draft) }
+            rule.onNodeWithContentDescription("创作").performClick()
+            rule.onNodeWithText("复习闪卡").assertIsDisplayed().performClick()
+            rule.runOnIdle {
+                assertTrue(agent.state.value.draftText.contains("闪卡"))
+                assertTrue(agent.state.value.draftText.endsWith(draft))
+            }
+            rule.onNodeWithContentDescription("创作").performClick()
+            rule.onNodeWithText("数据分析").performScrollTo().performClick()
+            rule.runOnIdle {
+                val text = agent.state.value.draftText
+                assertTrue(text.contains("统计量") && "闪卡" !in text && text.endsWith(draft))
+                assertTrue(agent.state.value.messages.isEmpty())
+            }
+        } finally {
+            agent.setDraftText("")
+            agent.closeDrawer()
+            agent.removeProfile(profile)
+        }
     }
 
     @Test

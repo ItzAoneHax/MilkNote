@@ -58,12 +58,12 @@ class SettingsSearchInteractionTest {
             runBlocking { store.setSwipeNewPage(true) }
             showSearch()
             rule.onNodeWithTag("settings-search").performTextInput("追加空白页")
-            val toggle = rule.onNodeWithContentDescription("末页右滑自动新建页")
+            val toggle = rule.onNodeWithContentDescription(SWIPE_NEW_PAGE_TITLE)
             toggle.assertIsOn().performClick()
             runBlocking { withTimeout(5_000) { store.flow.first { !it.swipeNewPage } } }
             toggle.assertIsOff()
             rule.onNodeWithText("搜索结果").assertIsDisplayed()
-            rule.onNodeWithContentDescription("前往书写：末页右滑自动新建页").performClick()
+            rule.onNodeWithContentDescription("前往书写：$SWIPE_NEW_PAGE_TITLE").performClick()
             rule.onNodeWithText("压感曲线").assertIsDisplayed()
             rule.onNodeWithText("搜索结果").assertDoesNotExist()
         } finally {

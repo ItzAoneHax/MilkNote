@@ -77,14 +77,19 @@ class DefaultPenInputPort(
 
     // 防误掌状态
     private var stylusWriting = false
-    private var stylusUpAt = 0L
+    private var stylusUpAt = -PALM_GRACE_MS
+    private var rejectedFingerDown: Long? = null
     private var lastLoggedButtonState = 0
 
     // 双路按键去重:(btn, 边沿) → 上次见到的时间
     private val keyEdgeSeen = HashMap<String, Long>()
 
     override fun onDispatchTouchEvent(event: MotionEvent): Boolean {
-        val tool = event.getToolType(0)
+        // Pointer zero can be a palm that reached the screen before the nib.
+        val pen = (0 until event.pointerCount).firstOrNull {
+            event.getToolType(it) == MotionEvent.TOOL_TYPE_STYLUS || event.getToolType(it) == MotionEvent.TOOL_TYPE_ERASER
+        }
+        val tool = event.getToolType(pen ?: 0)
         val action = MotionEvent.actionToString(event.actionMasked)
             .removePrefix("ACTION_")
 
@@ -100,18 +105,23 @@ class DefaultPenInputPort(
 
         when (tool) {
             MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.TOOL_TYPE_ERASER -> {
+                val index = pen ?: 0
+                val actionOnNib = event.actionIndex == index
                 stylusWriting = event.actionMasked != MotionEvent.ACTION_UP &&
                     event.actionMasked != MotionEvent.ACTION_CANCEL &&
-                    event.actionMasked != MotionEvent.ACTION_HOVER_EXIT
-                if (!stylusWriting) stylusUpAt = event.downTime
-                if (event.actionMasked == MotionEvent.ACTION_DOWN) gesture.onWritingStart()
+                    event.actionMasked != MotionEvent.ACTION_HOVER_EXIT &&
+                    !(event.actionMasked == MotionEvent.ACTION_POINTER_UP && actionOnNib)
+                if (!stylusWriting) stylusUpAt = event.eventTime
+                if (event.actionMasked == MotionEvent.ACTION_DOWN ||
+                    (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && actionOnNib)) gesture.onWritingStart()
+                if (event.pointerCount > 1) rejectedFingerDown = event.downTime
 
                 // ---- 压力直方图采样(接触事件;悬停恒 0 不计) ----
                 if (event.actionMasked != MotionEvent.ACTION_HOVER_MOVE &&
                     event.actionMasked != MotionEvent.ACTION_HOVER_ENTER &&
                     event.actionMasked != MotionEvent.ACTION_HOVER_EXIT
                 ) {
-                    histogram.sample(event.pressure)
+                    histogram.sample(event.getPressure(index))
                 }
 
                 // ---- 按键位(通路①) ----
@@ -127,20 +137,24 @@ class DefaultPenInputPort(
                     if (event.actionMasked == MotionEvent.ACTION_MOVE) lastMoveLog = event.eventTime
                     eventLog.log(
                         "$action  tool=${if (tool == MotionEvent.TOOL_TYPE_STYLUS) "pen" else "eraser"}  " +
-                            "p=${"%.3f".format(event.pressure)}  btn=0x${Integer.toHexString(event.buttonState)}"
+                            "p=${"%.3f".format(event.getPressure(index))}  btn=0x${Integer.toHexString(event.buttonState)}"
                     )
                 }
                 return false // 书写事件交给视图处理
             }
             MotionEvent.TOOL_TYPE_FINGER -> {
                 // ---- 防误掌:笔在写 / 笔刚抬起 → 手指全部拒绝 ----
-                if (stylusWriting || event.eventTime - stylusUpAt < PALM_GRACE_MS) {
+                // Reject the rest of a rejected stream, including its final UP.
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) rejectedFingerDown = null
+                if (stylusWriting || rejectedFingerDown == event.downTime ||
+                    event.eventTime - stylusUpAt < PALM_GRACE_MS) {
+                    rejectedFingerDown = event.downTime
                     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                         eventLog.log("PALM-REJECT  finger rejected (stylus active)")
                     }
                     return true
                 }
-                eventLog.log("$action  tool=finger")
+                if (event.actionMasked != MotionEvent.ACTION_MOVE) eventLog.log("$action  tool=finger")
                 return false // 纯手指导航 → 视图处理
             }
             else -> {

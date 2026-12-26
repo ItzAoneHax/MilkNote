@@ -26,7 +26,7 @@ data class AgentSkill(
 )
 
 @Serializable
-enum class ToolCategory { SEARCH, PAGE, CANVAS, COMPUTE, SKILL }
+enum class ToolCategory { SEARCH, PAGE, CANVAS, COMPUTE, SKILL, INTERACTION }
 
 @Serializable
 data class ToolParameter(
@@ -143,6 +143,8 @@ data class ToolContext(
      * 只在该次调用经用户同意后由控制器注入,绑定调用发起页;不落盘、不跨调用。
      */
     val elementTimestampsPage: PageRef? = null,
+    /** 仅对发起当次提问的工具开放。空回答表示主动跳过，停止和换页取消协程。 */
+    val requestInput: (suspend (UserQuestion) -> String?)? = null,
 )
 
 data class ToolExecResult(

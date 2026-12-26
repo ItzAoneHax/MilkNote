@@ -412,26 +412,18 @@ private fun SettingsSearchField(
 
 // ==================== 页面与分区 ====================
 
-/** 页头:页面标题 + 可选灰说明(无说明时不占多余间距) */
 @Composable
 internal fun SettingsPageHeader(title: String, subtitle: String? = null) {
-    Column(Modifier.fillMaxWidth().padding(bottom = MilkSpace.xxs)) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, style = MilkText.pageTitle, color = MaterialTheme.colorScheme.onBackground)
-        if (!subtitle.isNullOrBlank()) {
-            Spacer(Modifier.height(MilkSpace.xs))
-            Text(subtitle, style = MilkText.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        subtitle?.let { Text(it, style = MilkText.caption, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 
-/**
- * 分区标签:眉标字 + 可选说明。
- * 上留白略大于下留白(6/8),让标题清晰归属于下方卡片,而不是浮在两个分区之间。
- */
 @Composable
 internal fun SettingsSectionHeader(title: String, description: String? = null) {
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp)) {
-        Text(title, style = MilkText.label, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
+        Text(title, style = MilkText.groupTitle, color = MaterialTheme.colorScheme.onSurface)
         description?.let {
             Spacer(Modifier.height(2.dp))
             Text(
@@ -446,7 +438,7 @@ internal fun SettingsSectionHeader(title: String, description: String? = null) {
 /**
  * 分区组:一个分区标题 + 其卡片。
  * 组内不再额外加间距——8dp 的「标题→卡片」距离由 [SettingsSectionHeader] 的底部留白承担,
- * 组与组之间由页面级 22dp 拉开,避免 8+8 叠成松散的 16dp。
+ * 组与组之间由页面级 18dp 拉开,避免 8+8 叠成松散的 16dp。
  */
 @Composable
 internal fun SettingsGroup(

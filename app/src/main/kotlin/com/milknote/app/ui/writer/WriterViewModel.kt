@@ -155,7 +155,7 @@ class WriterViewModel(
                 // 按页持久化一次:整次变更作为单条日志进写队列(画面 + 撤销/重做可重放)
                 repo.appendDrawingChange(nb, page, change)
                 mirrorMainPaneToDuplicateSplit()
-                scheduleFlush()
+                scheduleFlush(PageRef(nb, page))
             }
         }
         addInvalidator { syncToolbarState() }
@@ -216,10 +216,10 @@ class WriterViewModel(
      * 不再按层分别读 pb/ann/img/media 造成跨层不一致。
      */
     private suspend fun pageDataSnapshot(page: PageRef): AgentBridge.PageData? {
-        if (page.notebookId != notebookId) return null
-        val nb = _state.value.notebook ?: return null
-        if (page.pageId != mainPageId) return null
-        val snapshot = withContext(Dispatchers.Main) { PageSnapshot.of(controller.page) }
+        val nb = _state.value.notebook?.takeIf { it.id == page.notebookId } ?: return null
+        val snapshot = withContext(Dispatchers.Main.immediate) {
+            if (isCurrentPageOpen(page)) PageSnapshot.of(controller.page) else null
+        } ?: return null
         val spec = nb.pageSpec(page.pageId)
         return AgentBridge.PageData(
             strokes = snapshot.strokes,
@@ -229,7 +229,7 @@ class WriterViewModel(
             orientation = nb.orientation,
             images = snapshot.images,
             media = snapshot.media,
-            imageDir = repo.notebookDir(notebookId).absolutePath,
+            imageDir = repo.notebookDir(nb.id).absolutePath,
             paperColor = spec.paperColor,
             pageWidthMm = spec.widthMm,
             pageHeightMm = spec.heightMm,
@@ -309,8 +309,8 @@ class WriterViewModel(
                 if (switchTo) {
                     openPageOnMain(pageId)
                 } else {
-                    withContext(Dispatchers.Main) { _state.value = _state.value.copy(pages = pages) }
-                    refreshThumbFromDisk(PageRef(notebookId, pageId))
+                    withContext(Dispatchers.Main) { setNotebookPages(pages) }
+                    refreshThumb(PageRef(notebookId, pageId))
                 }
             }
             val index = pages.indexOfFirst { it.pageId == pageId } + 1
@@ -344,15 +344,18 @@ class WriterViewModel(
                     if (controller.drawing) controller.cancelStroke()
                     controller.loadDrawing(loaded)
                     mainPageId = target
-                    _state.value = _state.value.copy(pages = pages, currentPageId = target)
+                    setNotebookPages(pages, target)
                     mirrorMainPaneToDuplicateSplit()
                     bindAgent(notebookId, target)
                 }
             } else {
-                withContext(Dispatchers.Main) { _state.value = _state.value.copy(pages = pages) }
+                withContext(Dispatchers.Main) { setNotebookPages(pages) }
             }
-            withContext(Dispatchers.Main) { thumbs.value = thumbs.value - pageId }
-            refreshAllThumbs()
+            withContext(Dispatchers.Main) {
+                thumbRequests.remove(pageId)
+                thumbs.value = thumbs.value - pageId
+            }
+            fillMissingThumbs()
             return true
         }
 
@@ -387,7 +390,7 @@ class WriterViewModel(
                 } ?: false
             }
             if (!inserted) return null
-            refreshThumbAfterPageEdit(page)
+            refreshThumb(page)
             return card.id
         }
 
@@ -497,7 +500,7 @@ class WriterViewModel(
                     it.moveElementById(kind, elementId, targetX, targetY, dx, dy)
                 } ?: false
             }
-            if (moved) refreshThumbAfterPageEdit(page)
+            if (moved) refreshThumb(page)
             return moved
         }
 
@@ -512,7 +515,7 @@ class WriterViewModel(
                 }
                 else -> editOffscreenPage(page) { it.deleteElementById(kind, elementId) } ?: false
             }
-            if (deleted) refreshThumbAfterPageEdit(page)
+            if (deleted) refreshThumb(page)
             return deleted
         }
 
@@ -545,11 +548,16 @@ class WriterViewModel(
     }
 
     /** 该页的平面列表:已打开的页取同帧内存,其余页用单次 loadDrawing 读盘(null = 页不存在) */
-    private suspend fun capturePageSnapshot(page: PageRef): PageSnapshot? = when {
-        isCurrentPageOpen(page) -> withContext(Dispatchers.Main) { PageSnapshot.of(controller.page) }
-        isSplitPageOpen(page) -> withContext(Dispatchers.Main) { PageSnapshot.of(splitController.page) }
-        else -> withContext(Dispatchers.IO) {
-            if (repo.listPages(page.notebookId).none { it.pageId == page.pageId }) null
+    private suspend fun capturePageSnapshot(page: PageRef, knownPage: Boolean = false): PageSnapshot? {
+        // 归属判断和复制必须在同一帧，避免后台请求等到主线程时已经翻页。
+        return withContext(Dispatchers.Main.immediate) {
+            when {
+                isCurrentPageOpen(page) -> PageSnapshot.of(controller.page)
+                isSplitPageOpen(page) -> PageSnapshot.of(splitController.page)
+                else -> null
+            }
+        } ?: withContext(Dispatchers.IO) {
+            if (!knownPage && repo.listPages(page.notebookId).none { it.pageId == page.pageId }) null
             else PageSnapshot.of(repo.loadDrawing(page.notebookId, page.pageId))
         }
     }
@@ -669,33 +677,8 @@ class WriterViewModel(
                 true
             } ?: false
         }
-        if (inserted) refreshThumbAfterPageEdit(page)
+        if (inserted) refreshThumb(page)
         return inserted
-    }
-
-    private suspend fun refreshThumbAfterPageEdit(page: PageRef) {
-        if (page.notebookId != notebookId) return
-        if (page.pageId == mainPageId) refreshThumbOf(page.pageId) else refreshThumbFromDisk(page)
-    }
-
-    /** 非当前页的改动只落在磁盘日志:从磁盘重绘该页缩略图(不影响当前页内存内容) */
-    private suspend fun refreshThumbFromDisk(page: PageRef) {
-        if (page.notebookId != notebookId) return
-        val nb = withContext(Dispatchers.IO) { repo.getNotebook(page.notebookId) } ?: return
-        val spec = nb.pageSpec(page.pageId)
-        val snapshot = withContext(Dispatchers.IO) {
-            PageSnapshot.of(repo.loadDrawing(page.notebookId, page.pageId))
-        }
-        val bmp = withContext(Dispatchers.Default) {
-            renderPageThumb(
-                snapshot.strokes, snapshot.cards, spec.paper, nb.pageSize, nb.orientation,
-                images = snapshot.images, media = snapshot.media,
-                imageDir = repo.notebookDir(page.notebookId).absolutePath,
-                paperColor = spec.paperColor, pageWidthMm = spec.widthMm, pageHeightMm = spec.heightMm,
-            )
-        }
-        if (page.notebookId != notebookId) return   // 期间已切本:旧缩略图不写入
-        thumbs.value = thumbs.value + (page.pageId to bmp)
     }
 
     /** 手动插入文字框:沿用批注卡的拖动、撤销、落盘与导出链路。 */
@@ -1202,8 +1185,6 @@ class WriterViewModel(
 
     fun clearSelection() = controller.clearSelection()
 
-    fun refreshSelectionOverlay() = syncToolbarState()
-
     fun reorderSelection(up: Boolean) = controller.reorderSelection(up)
 
     fun toggleSelectionSnap() = controller.toggleSelectionSnap()
@@ -1400,7 +1381,7 @@ class WriterViewModel(
             // 同页重复窗格只读,状态由主窗格整体镜像;这里再兜一次底避免双写
             if (nb.isNotEmpty() && page.isNotEmpty() && !isDuplicateSplitPane()) {
                 repo.appendDrawingChange(nb, page, change)
-                scheduleFlush()
+                scheduleFlush(PageRef(nb, page))
             }
         }
     }
@@ -1452,7 +1433,6 @@ class WriterViewModel(
         openRequestNotebookId = nbId
         pageSwitchJob?.cancel()
         splitPageSwitchJob?.cancel()
-        flushJob?.cancel()          // 旧本的缩略图/更新时间防抖作废,避免回写到新本
         pendingPageId = null
         pendingSplitPageId = null
         openJob?.cancel()
@@ -1468,6 +1448,9 @@ class WriterViewModel(
                 // 旧请求直接丢弃:不覆盖最新页,也不留下它未完成打开的标签
                 if (seq != openRequestSeq) return@withContext
                 openRequestNotebookId = null
+                thumbJob?.cancel()
+                thumbRequests.clear()
+                thumbs.value = emptyMap()
                 notebookId = nbId
                 val tabIds = (_state.value.openTabs.map { it.id } + nbId).distinct()
                 val resolvedTabs = tabIds.mapNotNull { id -> allLive.firstOrNull { it.id == id } }
@@ -1484,7 +1467,7 @@ class WriterViewModel(
                 controller.loadDrawing(drawing)
                 mainPageId = cur
                 bindAgent(nb.id, cur)
-                refreshAllThumbs()
+                fillMissingThumbs()
                 if (asSplit) toggleSplit() else mirrorMainPaneToDuplicateSplit()
             }
         }
@@ -1717,6 +1700,31 @@ class WriterViewModel(
         ServiceLocator.agentController.bindPage(PageRef(nbId, pageId))
     }
 
+    /** 分屏查看同一本时同步页序。副窗原页被删除则跟随主窗，保持只读镜像。 */
+    private fun setNotebookPages(
+        pages: List<NotebookPage>,
+        currentPageId: String = _state.value.currentPageId,
+        markdown: String = _state.value.pageMarkdown,
+    ) {
+        val state = _state.value
+        val shared = state.splitEnabled && state.splitNotebook?.id == notebookId
+        val removed = shared && pages.none { it.pageId == state.splitPageId }
+        if (removed) {
+            splitPageSwitchJob?.cancel()
+            pendingSplitPageId = null
+            if (splitController.drawing) splitController.cancelStroke()
+            splitPageId = currentPageId
+        }
+        _state.value = state.copy(
+            pages = pages,
+            currentPageId = currentPageId,
+            pageMarkdown = markdown,
+            splitPages = if (shared) pages else state.splitPages,
+            splitPageId = if (removed) currentPageId else state.splitPageId,
+        )
+        if (removed) mirrorMainPaneToDuplicateSplit()
+    }
+
     fun switchPage(pageId: String) {
         val st = _state.value
         if (st.pages.none { it.pageId == pageId } || pageId == pendingPageId) return
@@ -1761,26 +1769,43 @@ class WriterViewModel(
         adjacentPageId(st.pages, basePageId, delta)?.let(::switchPage)
     }
 
-    /** 缘滑到末页后继续翻页(千本:滑过末页自动新建空白页);仅缘滑路径进入,按钮不受影响 */
+    private var appendJob: Job? = null
+
+    /** 末页滑动只提交一次，等新页载入后才允许下一次追加。 */
     fun appendPageAtEnd() {
         val st = _state.value
-        if (st.pages.isEmpty()) return
-        val basePageId = pendingPageId ?: st.currentPageId
-        if (st.pages.last().pageId != basePageId) return
-        insertPage(PageInsertPosition.END, basePageId)
-        toast("已新建第 ${st.pages.size + 1} 页")
+        val notebook = notebookId
+        if (notebook.isEmpty() || appendJob?.isActive == true || pendingPageId != null) return
+        if (st.pages.lastOrNull()?.pageId != st.currentPageId) return
+        appendJob = viewModelScope.launch {
+            try {
+                val (id, pages) = withContext(Dispatchers.IO) {
+                    val id = repo.insertPage(notebook, PageInsertPosition.END, st.currentPageId)
+                    id to repo.listPages(notebook)
+                }
+                if (notebook != notebookId || openRequestNotebookId != null) return@launch
+                val current = _state.value
+                setNotebookPages(pages)
+                if (current.currentPageId == st.currentPageId && pendingPageId == null) switchPage(id)
+                refreshThumb(PageRef(notebook, id))
+            } catch (_: java.io.IOException) {
+                if (notebook == notebookId) toast("无法新建页面")
+            }
+        }
     }
 
     /** 页面重排(千本缩略图长按拖拽):落盘 pageOrder 后按新序刷新列表与缩略图。 */
     fun movePage(pageId: String, toIndex: Int) {
-        if (notebookId.isEmpty()) return
+        val nb = notebookId.takeIf { it.isNotEmpty() } ?: return
         viewModelScope.launch(Dispatchers.IO) {
-            val order = repo.reorderPage(notebookId, pageId, toIndex)
+            val order = repo.reorderPage(nb, pageId, toIndex)
+            val pages = repo.listPages(nb)
             withContext(Dispatchers.Main) {
+                if (notebookId != nb) return@withContext
                 if (order == null) {
                     toast("移动失败:页面不存在")
                 } else {
-                    _state.value = _state.value.copy(pages = repo.listPages(notebookId))
+                    setNotebookPages(pages)
                     toast("已移动到第 ${(toIndex.coerceAtLeast(0)) + 1} 页")
                 }
             }
@@ -1795,12 +1820,12 @@ class WriterViewModel(
      * 不实现「替换页面」(无数据模型支持,宁可暂缺也不伪造)。
      */
     fun insertPage(position: PageInsertPosition, anchorPageId: String? = _state.value.currentPageId) {
-        if (notebookId.isEmpty()) return
+        val nb = notebookId.takeIf { it.isNotEmpty() } ?: return
         pageSwitchJob?.cancel()
         pendingPageId = null
         viewModelScope.launch(Dispatchers.IO) {
-            val newPageId = repo.insertPage(notebookId, position, anchorPageId)
-            openPageOnMain(newPageId)
+            val newPageId = repo.insertPage(nb, position, anchorPageId)
+            openPageOnMain(newPageId, nb)
         }
     }
 
@@ -1851,8 +1876,7 @@ class WriterViewModel(
                 }
             }
             if (cleared == true) {
-                refreshThumbFromDisk(splitPage)
-                refreshAllThumbs()
+                refreshThumb(splitPage)
             }
         }
     }
@@ -1886,7 +1910,7 @@ class WriterViewModel(
             }
             val targetDrawing = if (currentMissing) repo.loadDrawing(notebookId, target) else null
             withContext(Dispatchers.Main) {
-                _state.value = _state.value.copy(pages = pages, currentPageId = target)
+                setNotebookPages(pages, target)
                 if (targetDrawing != null) {
                     if (controller.drawing) controller.cancelStroke()
                     controller.loadDrawing(targetDrawing)
@@ -1894,29 +1918,29 @@ class WriterViewModel(
                     mirrorMainPaneToDuplicateSplit()
                     bindAgent(notebookId, target)
                 }
+                thumbRequests.remove(pageId)
                 thumbs.value = thumbs.value - pageId
                 toast("已删除页面 $pageId")
             }
-            refreshAllThumbs()
+            fillMissingThumbs()
         }
     }
 
     /** IO 线程读页 → 主线程替换页状态与控制器(页面管理共用;调用方可在任意线程) */
-    private suspend fun openPageOnMain(pageId: String) = withContext(Dispatchers.IO) {
-        val nb = notebookId
+    private suspend fun openPageOnMain(pageId: String, nb: String = notebookId) = withContext(Dispatchers.IO) {
         val pages = repo.listPages(nb)
         val drawing = repo.loadDrawing(nb, pageId)
         val md = repo.loadPageMarkdown(nb, pageId)
         withContext(Dispatchers.Main) {
             if (notebookId != nb) return@withContext   // 期间已切本:旧结果作废
-            _state.value = _state.value.copy(pages = pages, currentPageId = pageId, pageMarkdown = md)
+            setNotebookPages(pages, pageId, md)
             if (controller.drawing) controller.cancelStroke()
             controller.loadDrawing(drawing)
             mainPageId = pageId
             mirrorMainPaneToDuplicateSplit()
             bindAgent(nb, pageId)
         }
-        refreshAllThumbs()
+        fillMissingThumbs()
     }
 
     fun rotateCurrentPage() {
@@ -2097,13 +2121,16 @@ class WriterViewModel(
 
     // ---- 持久化(变更整次进单条日志队列;300ms 防抖刷缩略图与元数据) ----
 
-    private var flushJob: Job? = null
-    private fun scheduleFlush() {
-        flushJob?.cancel()
-        flushJob = viewModelScope.launch {
+    private val flushJobs = mutableMapOf<PageRef, Job>()
+
+    private fun scheduleFlush(page: PageRef) {
+        // 两个窗格或连续翻页可以各自有未刷新的内容，不能用后一次落笔取消前一页的任务。
+        flushJobs.remove(page)?.cancel()
+        flushJobs[page] = viewModelScope.launch {
             delay(300)
-            repo.touchUpdatedAt(notebookId)
-            renderCurrentThumb()
+            flushJobs.remove(page)
+            withContext(Dispatchers.IO) { repo.touchUpdatedAt(page.notebookId) }
+            refreshThumb(page)
         }
     }
 
@@ -2125,53 +2152,52 @@ class WriterViewModel(
 
     // ---- 缩略图 ----
 
-    private fun refreshAllThumbs() {
+    /** 主线程登记请求。单页编辑优先于打开笔记时较早发出的同页渲染。 */
+    private val thumbRequests = mutableMapOf<String, Any>()
+
+    private fun fillMissingThumbs() {
         viewModelScope.launch {
-            val nbId = notebookId
-            val nb = _state.value.notebook ?: return@launch
-            val pages = withContext(Dispatchers.IO) { repo.listPages(nbId) }
-            val snapshots = withContext(Dispatchers.IO) {
-                pages.map { p ->
-                    val spec = nb.pageSpec(p.pageId)
-                    Triple(p.pageId, spec, PageSnapshot.of(repo.loadDrawing(nbId, p.pageId)))
+            thumbJob?.cancel()
+            thumbJob?.join()
+            val state = _state.value
+            val nbId = state.notebook?.id ?: return@launch
+            thumbJob = launch {
+                // 按页释放回放结果，避免长笔记同时保留所有笔迹和撤销栈。
+                for (page in state.pages) {
+                    if (page.pageId !in thumbs.value && page.pageId !in thumbRequests) {
+                        refreshThumb(PageRef(nbId, page.pageId))
+                    }
                 }
             }
-            val map = withContext(Dispatchers.Default) {
-                snapshots.associate { (pageId, spec, snapshot) ->
-                    pageId to renderPageThumb(
-                        snapshot.strokes, snapshot.cards, spec.paper, nb.pageSize, nb.orientation,
-                        images = snapshot.images, media = snapshot.media,
-                        imageDir = repo.notebookDir(nbId).absolutePath,
-                        paperColor = spec.paperColor, pageWidthMm = spec.widthMm, pageHeightMm = spec.heightMm,
-                    )
-                }
-            }
-            if (notebookId != nbId) return@launch   // 期间已切本:旧缩略图不覆盖新本
-            thumbs.value = map
         }
     }
 
-    private suspend fun renderCurrentThumb() {
-        renderThumbOf(_state.value.currentPageId)
-    }
+    private suspend fun refreshThumbOf(pageId: String) = refreshThumb(PageRef(notebookId, pageId))
 
-    private suspend fun refreshThumbOf(pageId: String) {
-        renderThumbOf(pageId)
-    }
-
-    private suspend fun renderThumbOf(pageId: String) {
-        val nb = _state.value.notebook ?: return
-        val spec = nb.pageSpec(pageId)
-        val snapshot = withContext(Dispatchers.Main) { PageSnapshot.of(controller.page) }
-        val bmp = withContext(Dispatchers.Default) {
-            renderPageThumb(
-                snapshot.strokes, snapshot.cards, spec.paper, nb.pageSize, nb.orientation,
-                images = snapshot.images, media = snapshot.media,
-                imageDir = repo.notebookDir(notebookId).absolutePath,
-                paperColor = spec.paperColor, pageWidthMm = spec.widthMm, pageHeightMm = spec.heightMm,
-            )
+    private suspend fun refreshThumb(page: PageRef) = withContext(Dispatchers.Main.immediate) {
+        val state = _state.value
+        val nb = state.notebook?.takeIf { it.id == page.notebookId } ?: return@withContext
+        val id = page.pageId
+        if (state.pages.none { it.pageId == id }) return@withContext
+        val token = Any()
+        thumbRequests[id] = token
+        try {
+            val spec = nb.pageSpec(id)
+            val snapshot = capturePageSnapshot(page, knownPage = true) ?: return@withContext
+            val bmp = withContext(Dispatchers.Default) {
+                renderPageThumb(
+                    snapshot.strokes, snapshot.cards, spec.paper, nb.pageSize, nb.orientation,
+                    images = snapshot.images, media = snapshot.media,
+                    imageDir = repo.notebookDir(nb.id).absolutePath,
+                    paperColor = spec.paperColor, pageWidthMm = spec.widthMm, pageHeightMm = spec.heightMm,
+                )
+            }
+            if (thumbRequests[id] === token && notebookId == nb.id && _state.value.pages.any { it.pageId == id }) {
+                thumbs.value = thumbs.value + (id to bmp)
+            }
+        } finally {
+            if (thumbRequests[id] === token) thumbRequests.remove(id)
         }
-        thumbs.value = thumbs.value + (pageId to bmp)
     }
 
     fun toast(text: String) {

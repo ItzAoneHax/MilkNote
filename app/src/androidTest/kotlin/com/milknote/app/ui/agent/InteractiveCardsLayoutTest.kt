@@ -91,7 +91,8 @@ class InteractiveCardsLayoutTest {
         }
         rule.onNodeWithText("A. $longOption").assertExists()
         rule.onNodeWithText("上一帧").assertExists()
-        rule.onNodeWithText("复制 DSL").assertExists()
+        rule.onNodeWithText("数据表").assertExists()
+        rule.onNodeWithText("查看源").assertExists()
         rule.runOnIdle { assertTrue(true) }
     }
 }

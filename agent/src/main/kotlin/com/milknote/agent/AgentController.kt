@@ -54,6 +54,7 @@ data class AgentUiState(
     val toolSpecs: List<ToolSpec> = emptyList(),
     val toolConfigs: Map<String, ToolConfig> = emptyMap(),
     val pendingConfirmation: PendingToolConfirmation? = null,
+    val pendingQuestion: UserQuestion? = null,
 )
 
 /** 摘要提示词(短、稳定;只要会话主题,不要复述细节) */
@@ -126,6 +127,10 @@ class AgentController(
 
     /** 待确认工具调用:等待 UI 批准/拒绝 */
     @Volatile private var confirmDeferred: CompletableDeferred<Boolean>? = null
+    private class QuestionWait(val question: UserQuestion, val startedAt: Long) {
+        val answer = CompletableDeferred<String?>()
+    }
+    private var waitingForInput: QuestionWait? = null
 
     /** 技能端口:读状态内存,写回 store(工具 create_skill 直接调用) */
     private val skillManager: SkillManagerPort = object : SkillManagerPort {
@@ -302,7 +307,52 @@ class AgentController(
         update { it.copy(toolConfigs = next) }
     }
 
-    // ---- 高危工具确认 ----
+    // ---- 工具追问与确认 ----
+
+    /** null 表示跳过。用实例身份和绑定代际同时隔离快速连点、跨页面和相同文案的下一题。 */
+    fun answerQuestion(question: UserQuestion, answer: String?) {
+        val text = answer?.trim()
+        if (text != null && text.length !in 1..UserQuestion.MAX_ANSWER_LENGTH) return
+        val wait = synchronized(bindingLock) {
+            val current = waitingForInput ?: return
+            if (current.question !== question) return
+            detachQuestionLocked(current)
+            current
+        }
+        wait.answer.complete(text)
+    }
+
+    private fun detachQuestionLocked(wait: QuestionWait) {
+        if (waitingForInput !== wait) return
+        waitingForInput = null
+        val elapsed = (clockMs() - wait.startedAt).coerceAtLeast(0L)
+        generationStartedAt += elapsed
+        if (generationFirstTokenAt > 0L) generationFirstTokenAt += elapsed
+        update { it.copy(pendingQuestion = null) }
+    }
+
+    private fun cancelQuestionLocked() {
+        val wait = waitingForInput ?: return
+        detachQuestionLocked(wait)
+        wait.answer.cancel()
+    }
+
+    private suspend fun askQuestion(binding: TurnBinding, question: UserQuestion): String? {
+        val wait = QuestionWait(question, clockMs())
+        synchronized(bindingLock) {
+            if (!bindingActive(binding)) throw CancellationException("会话已切换")
+            cancelQuestionLocked()
+            waitingForInput = wait
+            update { it.copy(pendingQuestion = question) }
+        }
+        return try {
+            val answer = wait.answer.await()
+            if (!bindingActive(binding)) throw CancellationException("会话已切换")
+            answer
+        } finally {
+            synchronized(bindingLock) { detachQuestionLocked(wait) }
+        }
+    }
 
     fun approvePendingTool() {
         if (_state.value.pendingConfirmation == null) return
@@ -657,6 +707,7 @@ class AgentController(
             return
         }
         openSessionJob?.cancel()
+        synchronized(bindingLock) { cancelQuestionLocked() }
         // 先在空消息 + loading 状态展开:抽屉动画与首帧不依赖磁盘
         update {
             it.copy(
@@ -712,7 +763,7 @@ class AgentController(
             departing?.let { store.saveSession(it) }
             bindingEpoch++
             session = fresh
-            cancelPendingTimestampsLocked()
+            cancelBoundPromptsLocked()
         }
         val left = departing
         if (left != null) maybeScheduleAutoSummary(left, leaving = true)
@@ -1213,6 +1264,7 @@ class AgentController(
             confirmDeferred?.complete(false)
         }
         sendJob?.cancel()
+        synchronized(bindingLock) { cancelQuestionLocked() }
         lastProvider?.cancel()
         val s = _state.value
         val idx = s.messages.indexOfLast { it.streaming }
@@ -1220,7 +1272,14 @@ class AgentController(
             val msgs = s.messages.toMutableList()
             val m = msgs[idx]
             val genMs = measuredGenerationMs(generationStartedAt, generationFirstTokenAt, m.completionTokens)
+            fun ToolTrace.interrupted() = when (status) {
+                ToolTrace.Status.PENDING_CONFIRM, ToolTrace.Status.RUNNING ->
+                    copy(status = ToolTrace.Status.DENIED, resultSummary = "已停止")
+                else -> this
+            }
             msgs[idx] = m.copy(
+                toolTraces = m.toolTraces.map { it.interrupted() },
+                segments = m.segments.map { it.copy(trace = it.trace?.interrupted()) },
                 phase = AgentMessage.Phase.INTERRUPTED,
                 streaming = false,
                 generationMs = if (m.generationMs > 0L) m.generationMs else genMs,
@@ -1422,7 +1481,7 @@ class AgentController(
     private fun isBusyForMessageMutation(): Boolean {
         val s = _state.value
         return sendJob?.isActive == true ||
-            s.pendingConfirmation != null ||
+            s.pendingConfirmation != null || s.pendingQuestion != null ||
             s.phase == AgentMessage.Phase.STREAMING ||
             s.phase == AgentMessage.Phase.SENDING ||
             s.messages.any { it.streaming }
@@ -1455,12 +1514,13 @@ class AgentController(
             bindingEpoch++
             session = target
             lastQuizSummary = null
-            cancelPendingTimestampsLocked()
+            cancelBoundPromptsLocked()
         }
     }
 
-    /** 真实导航后撤掉等待中的时序读取确认,避免用户在新页同意旧页读取 */
-    private fun cancelPendingTimestampsLocked() {
+    /** 换页或换会话时撤掉旧页面的待答问题与时序授权。 */
+    private fun cancelBoundPromptsLocked() {
+        cancelQuestionLocked()
         val pending = _state.value.pendingConfirmation ?: return
         if (pending.toolId != BuiltinTools.ELEMENT_TIMESTAMPS_TOOL_ID) return
         update { it.copy(pendingConfirmation = null) }
@@ -1517,6 +1577,7 @@ class AgentController(
         val safeIntent = if (intent == Intents.Id.PROFICIENCY) Intents.Id.EXPLAIN else intent
         val binding = TurnBinding(page, currentSession.id, bindingEpoch)
         sendJob?.cancel()
+        synchronized(bindingLock) { cancelQuestionLocked() }
 
         val spec = safeIntent?.let { Intents.byId(it) }
         val intentForChips = safeIntent
@@ -1661,7 +1722,7 @@ class AgentController(
             var usageCompletion = 0
             var request = req
             var round = 0
-            var timestampTouched = false
+            var boundToolUsed = false
             generationStartedAt = clockMs()
             generationFirstTokenAt = 0L
 
@@ -1671,12 +1732,12 @@ class AgentController(
                 }
             }
 
-            /** 时序授权随真实导航失效:不再向模型续轮,也不把结果写进任何会话 */
-            fun abortTimestampsTurn() {
+            /** 页面授权与用户回答随真实导航失效:不再向模型续轮,也不把结果写进任何会话 */
+            fun abortBoundTurn() {
                 update { s ->
                     val present = s.messages.any { it.id == asstMsg.id }
                     if (!present) {
-                        s.copy(toast = "页面或会话已切换,本次读取已撤销")
+                        s.copy(toast = "页面或会话已切换，本次操作已撤销")
                     } else {
                         s.copy(
                             messages = s.messages.map {
@@ -1687,7 +1748,7 @@ class AgentController(
                                 }
                             },
                             phase = AgentMessage.Phase.INTERRUPTED,
-                            toast = "页面或会话已切换,本次读取已撤销",
+                            toast = "页面或会话已切换，本次操作已撤销",
                         )
                     }
                 }
@@ -1779,8 +1840,8 @@ class AgentController(
             )
 
             fun finishDone() {
-                if (timestampTouched && !bindingActive(binding)) {
-                    abortTimestampsTurn()
+                if (boundToolUsed && !bindingActive(binding)) {
+                    abortBoundTurn()
                     return
                 }
                 val usage = successUsage()
@@ -1803,13 +1864,13 @@ class AgentController(
                 persistWith(
                     userMsg, asstMsg, text.toString(), AgentMessage.Phase.DONE, intent, usage,
                     model.id, thinking.toString(), genMs, usage.promptTokens, usage.completionTokens, snapshot,
-                    segments.toList(), binding, timestampTouched,
+                    segments.toList(), binding, boundToolUsed,
                 )
             }
 
             fun finishFailed(error: AgentError) {
-                if (timestampTouched && !bindingActive(binding)) {
-                    abortTimestampsTurn()
+                if (boundToolUsed && !bindingActive(binding)) {
+                    abortBoundTurn()
                     return
                 }
                 val usage = accumulatedUsage()
@@ -1833,13 +1894,13 @@ class AgentController(
                     userMsg, asstMsg, text.toString(), AgentMessage.Phase.FAILED, intent, usage,
                     model.id, thinking.toString(), genMs,
                     usage?.promptTokens ?: 0, usage?.completionTokens ?: 0, snapshot,
-                    segments.toList(), binding, timestampTouched,
+                    segments.toList(), binding, boundToolUsed,
                 )
             }
 
             fun finishInterrupted() {
-                if (timestampTouched && !bindingActive(binding)) {
-                    abortTimestampsTurn()
+                if (boundToolUsed && !bindingActive(binding)) {
+                    abortBoundTurn()
                     return
                 }
                 val usage = accumulatedUsage()
@@ -1863,7 +1924,7 @@ class AgentController(
                     userMsg, asstMsg, text.toString(), AgentMessage.Phase.INTERRUPTED, intent, usage,
                     model.id, thinking.toString(), genMs,
                     usage?.promptTokens ?: 0, usage?.completionTokens ?: 0, snapshot,
-                    segments.toList(), binding, timestampTouched,
+                    segments.toList(), binding, boundToolUsed,
                 )
             }
 
@@ -1984,9 +2045,9 @@ class AgentController(
                         return@launch
                     }
 
-                    // 本轮已读过时序且绑定失效(导航):不再向模型续轮,也不落盘
-                    if (timestampTouched && !bindingActive(binding)) {
-                        abortTimestampsTurn()
+                    // 本轮已有绑定工具且绑定失效(导航):不再向模型续轮,也不落盘
+                    if (boundToolUsed && !bindingActive(binding)) {
+                        abortBoundTurn()
                         return@launch
                     }
                     round++
@@ -1996,17 +2057,19 @@ class AgentController(
                     for (call in roundCalls) {
                         val outcome = executeToolCall(call, traces, binding) { applyTraces() }
                         if (outcome.aborted) {
-                            abortTimestampsTurn()
+                            abortBoundTurn()
                             return@launch
                         }
-                        if (call.name == BuiltinTools.ELEMENT_TIMESTAMPS_TOOL_ID) timestampTouched = true
+                        if (call.name == BuiltinTools.ELEMENT_TIMESTAMPS_TOOL_ID || call.name == BuiltinTools.REQUEST_INPUT_TOOL_ID) {
+                            boundToolUsed = true
+                        }
                         continuation.add(
                             WireMessage("tool", outcome.output, toolCallId = call.id, toolName = call.name),
                         )
                     }
                     // 执行完成后再次复验:导航发生在工具返回与续轮之间时不发送原始数据
-                    if (timestampTouched && !bindingActive(binding)) {
-                        abortTimestampsTurn()
+                    if (boundToolUsed && !bindingActive(binding)) {
+                        abortBoundTurn()
                         return@launch
                     }
                     applyTraces()
@@ -2221,7 +2284,12 @@ class AgentController(
         }
 
         val result = try {
-            tool.execute(args, toolContext(config, callGrant?.turn?.page))
+            val context = toolContext(config, callGrant?.turn?.page)
+            if (spec.id == BuiltinTools.REQUEST_INPUT_TOOL_ID) {
+                tool.execute(args, context.copy(requestInput = { askQuestion(binding, it) }))
+            } else {
+                tool.execute(args, context)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
@@ -2295,7 +2363,7 @@ class AgentController(
         toolTraces: List<ToolTrace> = emptyList(),
         segments: List<AssistantSegment> = emptyList(),
         binding: TurnBinding,
-        timestampsTouched: Boolean,
+        boundToolUsed: Boolean,
     ) {
         fun writeExchange(s: AgentSession): AgentSession {
             val now = clockMs()
@@ -2339,9 +2407,9 @@ class AgentController(
             return synced
         }
 
-        // 时序轮落盘必须与导航换绑互斥:在锁内同时复验代际、会话快照与当前页,
+        // 绑定工具所在轮次的落盘必须与导航换绑互斥:在锁内同时复验代际、会话快照与当前页,
         // 命中「finish 守卫通过后、取会话快照前」的切页窗口时直接放弃写入。
-        val saved = if (timestampsTouched) {
+        val saved = if (boundToolUsed) {
             synchronized(bindingLock) {
                 val snapshot = session
                 if (snapshot == null || !bindingStillBoundLocked(binding, snapshot)) {

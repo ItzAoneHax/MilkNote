@@ -43,8 +43,11 @@ import kotlinx.coroutines.launch
 
 internal const val THEME_DESCRIPTION = "导出与缩略图恒为浅色纸"
 internal const val PRESSURE_DESCRIPTION = "示意笔迹从左到右逐渐加力"
-internal const val FRONT_BUFFER_DESCRIPTION = "实验性 · GL 前置缓冲，<10ms 出墨；关闭 = Canvas 路径"
-internal const val SWIPE_NEW_PAGE_DESCRIPTION = "滑过最后一页继续右滑时追加空白页；关闭后仅按钮/菜单新建"
+internal const val FRONT_BUFFER_DESCRIPTION = "实验性，可降低部分设备的出墨延迟"
+internal const val SWIPE_NEW_PAGE_TITLE = "滑过末页时新建"
+internal const val SWIPE_NEW_PAGE_DESCRIPTION = "在末页继续左滑，追加空白页"
+internal const val ZOOM_DESCRIPTION = "双指平移或捏合，轻点倍率切换整页与放大"
+internal const val TURN_DESCRIPTION = "左滑下一页，右滑上一页。放大后移到边界，松手再滑"
 internal const val TRASH_DAYS_DESCRIPTION = "超过天数的笔记本在下次打开书架时自动清理；永久保留则不自动清理"
 internal const val EMPTY_TRASH_DESCRIPTION = "书架删除的笔记本会先移入回收站，可随时恢复或永久清空"
 internal const val PEN_MAPPING_DESCRIPTION = "MilkNote 按键仅在书写时生效"
@@ -143,8 +146,9 @@ internal fun settingsSearchEntries(
                 writes.launch { settings.setFrontBufferInk(checked) }
             }
         })
-        add(SettingsSearchEntry("swipe-new-page", "writing", "末页右滑自动新建页", SWIPE_NEW_PAGE_DESCRIPTION, section = "出墨与翻页") {
-            SearchSwitch("末页右滑自动新建页", appSettings.swipeNewPage) { checked ->
+        add(SettingsSearchEntry("swipe-new-page", "writing", SWIPE_NEW_PAGE_TITLE, SWIPE_NEW_PAGE_DESCRIPTION,
+            listOf("自动新建页", "末页左滑", "翻页"), section = "出墨与翻页") {
+            SearchSwitch(SWIPE_NEW_PAGE_TITLE, appSettings.swipeNewPage) { checked ->
                 writes.launch { settings.setSwipeNewPage(checked) }
             }
         })
@@ -183,8 +187,8 @@ internal fun settingsSearchEntries(
         add(SettingsSearchEntry("shortcuts-search", "shortcuts", "搜索与命令面板", "⌘ K", section = "外接键盘"))
         add(SettingsSearchEntry("shortcuts-agent", "shortcuts", "右侧 AI / 伴随笔记面板", "⌥ A", section = "外接键盘"))
         add(SettingsSearchEntry("shortcuts-ask", "shortcuts", "框选提问", "笔键长按 / 笔匣框选", section = "外接键盘"))
-        add(SettingsSearchEntry("gestures-zoom", "shortcuts", "手指平移与缩放", "书写时手指仅用于平移与双指缩放，不落墨", section = "触控手势"))
-        add(SettingsSearchEntry("gestures-turn", "shortcuts", "缘滑翻页", "在页面左右边缘滑动翻页；末页继续右滑可在「书写」中关闭自动新建", section = "触控手势"))
+        add(SettingsSearchEntry("gestures-zoom", "shortcuts", "手指平移与缩放", ZOOM_DESCRIPTION, section = "触控手势"))
+        add(SettingsSearchEntry("gestures-turn", "shortcuts", "滑动翻页", TURN_DESCRIPTION, section = "触控手势"))
         addAll(agentSearchEntries(agentState))
         addAll(capabilitySearchEntries(agentState))
         add(SettingsSearchEntry("storage", "storage", "存储目录", "本地零账号优先 · notebooks/*.milk", section = "本地数据"))

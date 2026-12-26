@@ -55,24 +55,29 @@ internal object PlotSvgBuilder {
 
     private fun appendAxes(out: StringBuilder, model: PlotModel) {
         val viewport = model.viewport
-        for (i in 0..5) {
-            val y = TOP + (BOTTOM - TOP) * i / 5f
+        val xLabels = plotTickLabels(viewport.xMin, viewport.xMax)
+        val yLabels = plotTickLabels(viewport.yMax, viewport.yMin)
+        for (i in 0..4) {
+            val y = TOP + (BOTTOM - TOP) * i / 4f
+            val x = LEFT + (RIGHT - LEFT) * i / 4f
             out.append("<line x1=\"${fmt(LEFT)}\" y1=\"${fmt(y)}\" x2=\"${fmt(RIGHT)}\" y2=\"${fmt(y)}\"")
             out.append(" stroke=\"$GRID\" stroke-width=\"1\" stroke-dasharray=\"4,4\"/>")
-            val value = viewport.yMax - (viewport.yMax - viewport.yMin) * i / 5.0
-            appendText(out, LEFT - 8f, y + 4f, 11f, MUTED, "end", fmt(value))
+            out.append("<line x1=\"${fmt(x)}\" y1=\"${fmt(TOP)}\" x2=\"${fmt(x)}\" y2=\"${fmt(BOTTOM)}\"")
+            out.append(" stroke=\"$GRID\" stroke-width=\"1\" stroke-dasharray=\"4,4\"/>")
+            appendText(out, LEFT - 8f, y + 4f, 11f, MUTED, "end", yLabels[i])
+            appendText(out, x, BOTTOM + 18f, 11f, MUTED, if (i == 4) "end" else "middle", xLabels[i])
         }
         val zeroY = py(0.0, model)
         val zeroX = px(0.0, model)
-        if (zeroY in TOP..BOTTOM) {
+        if (0.0 in viewport.yMin..viewport.yMax) {
             out.append("<line x1=\"${fmt(LEFT)}\" y1=\"${fmt(zeroY)}\" x2=\"${fmt(RIGHT)}\" y2=\"${fmt(zeroY)}\"")
             out.append(" stroke=\"$MUTED\" stroke-width=\"1.6\"/>")
         }
-        if (zeroX in LEFT..RIGHT) {
+        if (0.0 in viewport.xMin..viewport.xMax) {
             out.append("<line x1=\"${fmt(zeroX)}\" y1=\"${fmt(TOP)}\" x2=\"${fmt(zeroX)}\" y2=\"${fmt(BOTTOM)}\"")
             out.append(" stroke=\"$MUTED\" stroke-width=\"1.6\"/>")
         }
-        appendText(out, RIGHT - 4f, BOTTOM + 18f, 12f, MUTED, "end", "x")
+        appendText(out, (LEFT + RIGHT) / 2f, BOTTOM + 35f, 12f, MUTED, "middle", "x")
         appendText(out, LEFT + 6f, TOP + 12f, 12f, MUTED, "start", "y")
     }
 
@@ -92,7 +97,7 @@ internal object PlotSvgBuilder {
     }
 
     private fun appendCurves(out: StringBuilder, model: PlotModel) {
-        model.curves.forEach { curveModel ->
+        model.visibleCurves.forEach { curveModel ->
             curveModel.segments.forEach { segment ->
                 if (segment.size < 2) return@forEach
                 val points = segment.joinToString(" ") {
@@ -139,8 +144,11 @@ internal object PlotSvgBuilder {
         model.points.forEach { point ->
             val x = px(point.x, model)
             val y = py(point.y, model)
-            out.append("<circle cx=\"${fmt(x)}\" cy=\"${fmt(y)}\" r=\"5\" fill=\"#2563EB\"/>")
-            point.label?.let {
+            val visible = point.inView(model.viewport)
+            val style = if (visible) "fill=\"#2563EB\"" else "fill=\"none\" stroke=\"#2563EB\" stroke-width=\"2\""
+            out.append("<circle cx=\"${fmt(x)}\" cy=\"${fmt(y)}\" r=\"5\" $style/>")
+            val label = if (visible) point.label else listOfNotNull(point.label, "(${studyNumber(point.x)}, ${studyNumber(point.y)})").joinToString(" ")
+            label?.let {
                 appendText(
                     out,
                     (x + 8f).coerceIn(LEFT, RIGHT - 30f),

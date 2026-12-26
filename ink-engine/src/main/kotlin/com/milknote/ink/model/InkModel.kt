@@ -87,6 +87,10 @@ data class ImageElement(
     val kind: PageImageKind = PageImageKind.IMAGE,
 )
 
+/** Older PDF imports used regular images in the same asset directory. */
+internal fun ImageElement.isPdfBackdrop(): Boolean =
+    kind == PageImageKind.PDF_PAGE || src.startsWith("images/pdf/")
+
 /** 当前笔设置(工具条状态) */
 data class ToolConfig(
     val tool: InkTool = InkTool.PEN,

@@ -41,8 +41,8 @@ object PlotDsl {
         val xMax = parseDouble(xMaxHint, 6.0, "xMax", issues)
         val yMin = parseDouble(yMinHint, if (type == PlotType.DENSITY) -3.0 else 0.0, "yMin", issues)
         val yMax = parseDouble(yMaxHint, if (type == PlotType.DENSITY) 3.0 else 1.0, "yMax", issues)
-        if (xMin >= xMax) issues.add(PlotIssue(1, PlotSeverity.ERROR, "xMin 必须小于 xMax"))
-        if (yMin >= yMax) issues.add(PlotIssue(1, PlotSeverity.ERROR, "yMin 必须小于 yMax"))
+        if (xMin >= xMax || !(xMax - xMin).isFinite()) issues.add(PlotIssue(1, PlotSeverity.ERROR, "xMin 必须小于 xMax"))
+        if (yMin >= yMax || !(yMax - yMin).isFinite()) issues.add(PlotIssue(1, PlotSeverity.ERROR, "yMin 必须小于 yMax"))
 
         val sliderLines = ArrayList<Pair<Int, List<String>>>()
         val contentLines = ArrayList<Pair<Int, List<String>>>()
@@ -87,11 +87,18 @@ object PlotDsl {
             segments.drop(1).forEach { segment ->
                 DslAttrs.assignment(segment)?.let { attrs[it.first] = it.second }
             }
-            val min = attrs["min"]?.toDoubleOrNull() ?: (value - 5.0)
-            val max = attrs["max"]?.toDoubleOrNull() ?: (value + 5.0)
-            val step = attrs["step"]?.toDoubleOrNull() ?: ((max - min) / 20.0).takeIf { it > 0 } ?: 0.1
-            if (min >= max) {
-                issues.add(PlotIssue(line, PlotSeverity.ERROR, "slider $name 的 min 必须小于 max"))
+            fun option(key: String, default: Double) =
+                attrs[key]?.let { it.toDoubleOrNull() ?: Double.NaN } ?: default
+            val min = option("min", value - 5.0)
+            val max = option("max", value + 5.0)
+            val step = option("step", (max - min) / 20.0)
+            if (!min.isFinite() || !max.isFinite() || min >= max || !(max - min).isFinite()) {
+                issues.add(PlotIssue(line, PlotSeverity.ERROR, "slider $name 需要有限范围且 min 必须小于 max"))
+                return@forEach
+            }
+            if (!step.isFinite() || step <= 0.0 || !((max - min) / step).isFinite()) {
+                issues.add(PlotIssue(line, PlotSeverity.ERROR, "slider $name 步长必须是正数"))
+                return@forEach
             }
             sliders.add(
                 PlotSlider(
@@ -99,7 +106,7 @@ object PlotDsl {
                     min = min,
                     max = max,
                     value = value.coerceIn(min, max),
-                    step = step.coerceAtLeast(0.001),
+                    step = step,
                     label = attrs["label"] ?: "参数 $name",
                 ),
             )
@@ -159,7 +166,7 @@ object PlotDsl {
 
                 "hline" -> {
                     val y = first.second.removePrefix("y=").trim().toDoubleOrNull()
-                    if (y == null) {
+                    if (y == null || !y.isFinite()) {
                         issues.add(PlotIssue(line, PlotSeverity.ERROR, "hline 需要「y=数值」"))
                     } else {
                         hlines.add(PlotHLine(y, attrs["label"]))
@@ -168,7 +175,7 @@ object PlotDsl {
 
                 "vline" -> {
                     val x = first.second.removePrefix("x=").trim().toDoubleOrNull()
-                    if (x == null) {
+                    if (x == null || !x.isFinite()) {
                         issues.add(PlotIssue(line, PlotSeverity.ERROR, "vline 需要「x=数值」"))
                     } else {
                         vlines.add(PlotVLine(x, attrs["label"]))
@@ -179,7 +186,7 @@ object PlotDsl {
                     val x = first.second.removePrefix("x=").trim().toDoubleOrNull()
                         ?: parsePair(first.second)?.first
                     val y = attrs["y"]?.toDoubleOrNull() ?: parsePair(first.second)?.second
-                    if (x == null || y == null) {
+                    if (x == null || y == null || !x.isFinite() || !y.isFinite()) {
                         issues.add(PlotIssue(line, PlotSeverity.ERROR, "point 需要 x/y 数值"))
                     } else {
                         points.add(PlotPoint(x, y, attrs["label"]))
@@ -197,13 +204,13 @@ object PlotDsl {
         }
         val density = if (type == PlotType.DENSITY) {
             DensityParams(
-                muX = headerParams["mux"]?.toDoubleOrNull() ?: 0.0,
-                muY = headerParams["muy"]?.toDoubleOrNull() ?: 0.0,
-                sigmaX = (headerParams["sigmax"]?.toDoubleOrNull() ?: 1.0)
+                muX = parseDouble(headerParams["mux"], 0.0, "muX", issues),
+                muY = parseDouble(headerParams["muy"], 0.0, "muY", issues),
+                sigmaX = parseDouble(headerParams["sigmax"], 1.0, "sigmaX", issues)
                     .takeIf { it > 0 } ?: 1.0,
-                sigmaY = (headerParams["sigmay"]?.toDoubleOrNull() ?: 1.0)
+                sigmaY = parseDouble(headerParams["sigmay"], 1.0, "sigmaY", issues)
                     .takeIf { it > 0 } ?: 1.0,
-                rho = (headerParams["rho"]?.toDoubleOrNull() ?: 0.0).coerceIn(-0.95, 0.95),
+                rho = parseDouble(headerParams["rho"], 0.0, "rho", issues).coerceIn(-0.95, 0.95),
             )
         } else {
             null
@@ -326,7 +333,9 @@ data class PlotShade(
 
 data class PlotHLine(val y: Double, val label: String?)
 data class PlotVLine(val x: Double, val label: String?)
-data class PlotPoint(val x: Double, val y: Double, val label: String?)
+data class PlotPoint(val x: Double, val y: Double, val label: String?) {
+    fun inView(viewport: GraphViewport) = x in viewport.xMin..viewport.xMax && y in viewport.yMin..viewport.yMax
+}
 
 data class PlotSlider(
     val name: String,
@@ -335,7 +344,14 @@ data class PlotSlider(
     val value: Double,
     val step: Double,
     val label: String,
-)
+) {
+    fun snap(fraction: Float): Double {
+        if (fraction <= 0f) return min
+        if (fraction >= 1f) return max
+        val ticks = kotlin.math.round((max - min) * fraction / step)
+        return (min + ticks * step).coerceIn(min, max)
+    }
+}
 
 data class DensityParams(
     val muX: Double,
@@ -386,7 +402,66 @@ data class PlotModel(
     val sliders: List<PlotSlider>,
     val density: DensityModel? = null,
     val issues: List<PlotIssue> = emptyList(),
-)
+) {
+    /** 采样值保留给读数和阴影计算。显示时按交点裁切，防止视口外的曲线被压成水平线。 */
+    val visibleCurves: List<PlotCurveModel> = curves.map { model ->
+        model.copy(segments = model.segments.flatMap { clipCurve(it, viewport) })
+    }
+
+    /** 按公式和当前参数重新求值，不在采样点间猜测，也不跨越断点连线。 */
+    fun read(fraction: Float): PlotReading {
+        val x = viewport.xMin + (viewport.xMax - viewport.xMin) * fraction.coerceIn(0f, 1f)
+        val params = sliders.associate { it.name to it.value }
+        return PlotReading(x, curves.map {
+            PlotEvaluator.sampleValue(it.curve.normalized, x, params)?.takeIf { y -> y.isFinite() }
+        })
+    }
+}
+
+data class PlotReading(val x: Double, val values: List<Double?>)
+
+/** 预览、插入和交互图共用五个刻度，十进制等分避免零刻度变成极小数。 */
+internal fun plotTickLabels(from: Double, to: Double): List<String> {
+    val a = from.toBigDecimal()
+    val step = (to.toBigDecimal() - a).divide(4.toBigDecimal())
+    val ticks = List(5) { (a + step * it.toBigDecimal()).stripTrailingZeros() }
+    for (precision in 4..17) {
+        val labels = ticks.map { value ->
+            val rounded = value.round(java.math.MathContext(precision)).stripTrailingZeros()
+            val plain = rounded.toPlainString()
+            if (plain.length <= 7) plain else rounded.toString().replace("E+", "E")
+        }
+        if (labels.distinct().size == ticks.size) return labels
+    }
+    return ticks.map { it.toString() }
+}
+
+private fun clipCurve(points: List<GraphSamplePoint>, view: GraphViewport): List<List<GraphSamplePoint>> {
+    val range = view.yMin..view.yMax
+    if (points.all { it.y in range }) return listOf(points)
+    val segments = mutableListOf<List<GraphSamplePoint>>()
+    var current = mutableListOf<GraphSamplePoint>()
+    fun edge(from: GraphSamplePoint, to: GraphSamplePoint): GraphSamplePoint {
+        if (from.y in range) return from
+        val y = from.y.coerceIn(view.yMin, view.yMax)
+        val x = from.x + (to.x - from.x) * ((y - from.y) / (to.y - from.y))
+        return GraphSamplePoint(x, y)
+    }
+    fun finish() {
+        if (current.size >= 2) segments.add(current)
+        current = mutableListOf()
+    }
+    for (i in 1 until points.size) {
+        val a = points[i - 1]
+        val b = points[i]
+        if (a.y < view.yMin && b.y < view.yMin || a.y > view.yMax && b.y > view.yMax) continue
+        if (current.isEmpty()) current.add(edge(a, b))
+        current.add(edge(b, a))
+        if (b.y !in range) finish()
+    }
+    finish()
+    return segments
+}
 
 data class DensityModel(
     val params: DensityParams,
@@ -488,8 +563,8 @@ object PlotEvaluator {
             viewport = document.viewport(),
             curves = curves,
             shades = shades,
-            hlines = document.hlines,
-            vlines = document.vlines,
+            hlines = document.hlines.filter { it.y in document.yMin..document.yMax },
+            vlines = document.vlines.filter { it.x in document.xMin..document.xMax },
             points = document.points,
             sliders = resolvedSliders,
             density = density,
@@ -500,7 +575,7 @@ object PlotEvaluator {
     private fun buildDensity(document: PlotDocument, params: DensityParams): DensityModel {
         val columns = 36
         val rows = 28
-        val values = ArrayList<Float>(columns * rows)
+        val values = ArrayList<Double>(columns * rows)
         var minValue = Double.POSITIVE_INFINITY
         var maxValue = Double.NEGATIVE_INFINITY
         val norm = 1.0 / (2.0 * Math.PI * params.sigmaX * params.sigmaY *
@@ -513,8 +588,8 @@ object PlotEvaluator {
                 val dy = (y - params.muY) / params.sigmaY
                 val exponent = -(dx * dx - 2 * params.rho * dx * dy + dy * dy) /
                     (2 * (1 - params.rho * params.rho))
-                val value = norm * exp(exponent)
-                values.add(value.toFloat())
+                val value = (norm * exp(exponent)).takeIf { it.isFinite() } ?: 0.0
+                values.add(value)
                 if (value < minValue) minValue = value
                 if (value > maxValue) maxValue = value
             }
@@ -526,7 +601,7 @@ object PlotEvaluator {
             rows = rows,
             minValue = minValue,
             maxValue = maxValue,
-            values = values.map { ((it - minValue) / range).toFloat() },
+            values = values.map { ((it - minValue) / range).coerceIn(0.0, 1.0).toFloat() },
         )
     }
 

@@ -14,6 +14,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -100,6 +104,7 @@ fun MilkMarkdownView(
     onInsertSvg: ((svg: String, title: String?, style: String) -> Unit)? = null,
     onQuizSubmitted: ((summary: String) -> Unit)? = null,
     onLessonGate: ((LessonGateView) -> Unit)? = null,
+    messageId: String? = null,
 ) {
     val blocks = remember(text) { MarkdownLite.parse(text) }
     val actions = MarkdownActions(
@@ -118,6 +123,7 @@ fun MilkMarkdownView(
         onInsertSvg = onInsertSvg,
         onQuizSubmitted = onQuizSubmitted,
         onLessonGate = onLessonGate,
+        messageId = messageId,
     )
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -143,6 +149,7 @@ private class MarkdownActions(
     val onInsertSvg: ((svg: String, title: String?, style: String) -> Unit)? = null,
     val onQuizSubmitted: ((summary: String) -> Unit)? = null,
     val onLessonGate: ((LessonGateView) -> Unit)? = null,
+    val messageId: String? = null,
 )
 
 @Composable
@@ -163,7 +170,7 @@ private fun MilkMarkdownBlock(
             onOpenZoom = actions.onFormulaClick?.let { click -> { click(block.latex) } },
         )
         is MarkdownLite.Block.TagLine -> TagLineBlock(block.tags)
-        is MarkdownLite.Block.Table -> TableBlock(block, actions)
+        is MarkdownLite.Block.Table -> TableBlock(block, actions, interactive = !streaming)
         is MarkdownLite.Block.CodeBlock -> CodeBlockView(block)
         is MarkdownLite.Block.Quote -> QuoteBlock(block, streaming, actions)
         MarkdownLite.Block.HorizontalRule -> HorizontalDivider(
@@ -217,7 +224,11 @@ private fun MilkMarkdownBlock(
                 { svg, title -> insert(svg, title, "print") }
             },
         )
-        is MarkdownLite.Block.Cards -> CardsCard(block)
+        is MarkdownLite.Block.Cards -> if (block.flashcards) {
+            FlashcardDeck(block, actions.notebookId, actions.sessionId, actions.messageId, blockIndex)
+        } else {
+            CardsCard(block)
+        }
         is MarkdownLite.Block.Derivation -> DerivationCard(block)
         is MarkdownLite.Block.PendingVisual -> PendingVisualCard(block)
     }
@@ -503,7 +514,18 @@ private inline fun AnnotatedString.Builder.styled(style: SpanStyle, block: Annot
 // ---------------- 表格 ----------------
 
 @Composable
-private fun TableBlock(block: MarkdownLite.Block.Table, actions: MarkdownActions) {
+internal fun StudyTable(block: MarkdownLite.Block.Table) {
+    TableBlock(block, MarkdownActions(), interactive = true)
+}
+
+@Composable
+private fun TableBlock(block: MarkdownLite.Block.Table, actions: MarkdownActions, interactive: Boolean) {
+    val data = remember(block) { TableRows.from(block) }
+    var order by remember(block) { mutableStateOf<TableOrder?>(null) }
+    var page by remember(block) { mutableStateOf(0) }
+    val indices = remember(data, order) { data.indices(order) }
+    val rows = if (interactive) indices.drop(page * TABLE_PAGE_SIZE).take(TABLE_PAGE_SIZE) else indices
+    val canSort = interactive && data.rows.size > 1
     val cs = MaterialTheme.colorScheme
     val dark = LocalMilkDark.current
     val widths = remember(block) { columnWidths(block) }
@@ -526,10 +548,19 @@ private fun TableBlock(block: MarkdownLite.Block.Table, actions: MarkdownActions
                         align = block.alignments.getOrNull(idx),
                         header = true,
                         actions = actions,
+                        sortedAscending = order?.takeIf { it.column == idx }?.ascending,
+                        onSort = if (!canSort) null else ({
+                            order = when (val old = order) {
+                                null -> TableOrder(idx)
+                                else -> old.toggle(idx)
+                            }
+                            page = 0
+                        }),
                     )
                 }
             }
-            block.rows.forEachIndexed { rowIndex, row ->
+            rows.forEachIndexed { rowIndex, original ->
+                val row = block.rows[original]
                 val shade = if (rowIndex % 2 == 1 && block.rows.size > 1) {
                     cs.onSurface.copy(alpha = if (dark) 0.035f else 0.022f)
                 } else {
@@ -549,6 +580,9 @@ private fun TableBlock(block: MarkdownLite.Block.Table, actions: MarkdownActions
             }
         }
     }
+    if (interactive && indices.isNotEmpty()) {
+        StudyTableActions(data, indices, order, page) { page = it }
+    }
 }
 
 @Composable
@@ -558,6 +592,8 @@ private fun TableCell(
     align: MarkdownLite.TableAlign?,
     header: Boolean,
     actions: MarkdownActions,
+    sortedAscending: Boolean? = null,
+    onSort: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val alignment = when (align) {
@@ -568,6 +604,18 @@ private fun TableCell(
     Box(
         Modifier
             .width(widthDp.dp)
+            .then(
+                if (onSort == null) Modifier else Modifier
+                    .clickable(onClickLabel = "排序", onClick = onSort)
+                    .heightIn(min = 44.dp)
+                    .semantics {
+                        stateDescription = when (sortedAscending) {
+                            true -> "升序"
+                            false -> "降序"
+                            null -> "原顺序"
+                        }
+                    },
+            )
             .background(Color.Transparent)
             .border(0.5.dp, cs.outline.copy(alpha = 0.45f))
             .padding(horizontal = MilkSpace.sm, vertical = MilkSpace.xs),
@@ -578,15 +626,28 @@ private fun TableCell(
         } else {
             InlineRichText(
                 spans = spans,
+                modifier = if (onSort != null) Modifier.padding(end = 18.dp) else Modifier,
                 style = if (header) MilkText.label else MilkText.caption,
                 actions = actions,
                 color = cs.onSurface,
             )
         }
+        if (onSort != null) {
+            Icon(
+                when (sortedAscending) {
+                    true -> MilkIcons.ChevronUp
+                    false -> MilkIcons.ChevronDown
+                    null -> MilkIcons.Sort
+                },
+                contentDescription = null,
+                tint = if (sortedAscending == null) cs.onSurfaceVariant else cs.primary,
+                modifier = Modifier.size(14.dp).align(Alignment.CenterEnd),
+            )
+        }
     }
 }
 
-/** 列宽按字符数估算(等宽数格子),夹在 64–240dp;宽表整体横向滚动 */
+/** 列宽按字符数估算(等宽数格子),夹在 76–240dp;宽表整体横向滚动 */
 private fun columnWidths(block: MarkdownLite.Block.Table): IntArray {
     val cols = block.headers.size.coerceAtLeast(1)
     return IntArray(cols) { idx ->
@@ -594,7 +655,7 @@ private fun columnWidths(block: MarkdownLite.Block.Table): IntArray {
         block.rows.forEach { row ->
             longest = max(longest, row.getOrNull(idx)?.spanLength() ?: 0)
         }
-        (longest * 8 + 26).coerceIn(64, 240)
+        max(longest * 8 + 26, (block.headers.getOrNull(idx)?.spanLength() ?: 0) * 13 + 40).coerceIn(76, 240)
     }
 }
 

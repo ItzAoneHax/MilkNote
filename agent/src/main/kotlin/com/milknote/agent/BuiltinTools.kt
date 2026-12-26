@@ -5,9 +5,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * 11 个内置工具(定义只读,用户不能改开关/确认/名称/说明/设置):
+ * 内置工具(定义只读,用户不能改开关/确认/名称/说明/设置):
  * - SEARCH  web_search
- * - COMPUTE calculate
+ * - COMPUTE calculate / analyze_data
+ * - INTERACTION request_user_input / update_plan
  * - PAGE    add_page / delete_page(确认)
  * - CANVAS  insert_markdown / insert_function_graph / list_page_elements / modify_page_element(确认)
  * - TIME    get_element_timestamps(内置强制确认;用户同意后只读本次调用页)
@@ -23,6 +24,10 @@ object BuiltinTools {
     /** 一次插入一张多曲线函数图像 */
     const val INSERT_FUNCTION_GRAPH_TOOL_ID = "insert_function_graph"
 
+    const val REQUEST_INPUT_TOOL_ID = "request_user_input"
+    const val UPDATE_PLAN_TOOL_ID = "update_plan"
+    const val ANALYZE_DATA_TOOL_ID = "analyze_data"
+
     private const val TIMESTAMP_PAGE_DEFAULT = 20
     private const val TIMESTAMP_PAGE_MAX = 30
 
@@ -32,6 +37,9 @@ object BuiltinTools {
     fun createDefaultRegistry(): ToolRegistry = ToolRegistry().apply {
         register(WebSearchTool())
         register(CalculateTool())
+        register(AnalyzeDataTool)
+        register(RequestUserInputTool)
+        register(UpdatePlanTool)
         register(AddPageTool())
         register(DeletePageTool())
         register(InsertMarkdownTool())
@@ -470,8 +478,8 @@ object BuiltinTools {
             defaultDisplayName = "插入函数图像",
             defaultDescription = "在当前页插入一张由本地真实采样的函数图像,一次包含全部 1-6 条函数曲线。" +
                 "expressions 填一个或多个函数式(普通式或常用 LaTeX,如 x^2、x^3、sin(x)、\\frac{1}{x});" +
-                "所有函数图像(含四次及以上多项式)、零点/极值/切线图优先用本工具,不要用 milkdiagram 的少量折线近似。" +
-                "colors 可选,与曲线一一对应。x/y/width 与 insert_markdown 相同;只在用户要求画图或直观图像明显有帮助时使用。",
+                "插入纸面的所有函数图像(含四次及以上多项式)、零点/极值/切线图优先用本工具，不要用 milkdiagram 的少量折线近似。" +
+                "colors 可选,与曲线一一对应。x/y/width 与 insert_markdown 相同;只在用户要求写入纸面时使用。对话内预览、读数和参数实验用 milkplot。",
             category = ToolCategory.CANVAS,
             defaultEnabled = true,
             defaultRequireConfirmation = false,

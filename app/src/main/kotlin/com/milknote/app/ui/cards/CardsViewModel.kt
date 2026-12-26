@@ -20,19 +20,25 @@ data class CardsUiState(
     val tag: CardTagFilter = CardTagFilter.All,
     val color: String? = null,
     val sourceLabels: Map<String, String> = emptyMap(),
+    val totalCount: Int = 0,
 )
 
 class CardsViewModel : ViewModel() {
     private val repo = ServiceLocator.cardRepository
     private val _state = MutableStateFlow(CardsUiState())
     val state: StateFlow<CardsUiState> = _state
-    private var refreshGeneration = 0L
+    private val refreshGeneration = java.util.concurrent.atomic.AtomicLong()
 
     init { refresh() }
 
     fun search(query: String) { _state.value = _state.value.copy(query = query); refresh() }
     fun filterTag(tag: CardTagFilter) { _state.value = _state.value.copy(tag = tag); refresh() }
     fun filterColor(color: String?) { _state.value = _state.value.copy(color = color); refresh() }
+
+    fun clearFilters() {
+        _state.value = _state.value.copy(query = "", tag = CardTagFilter.All, color = null)
+        refresh()
+    }
 
     fun save(existing: NoteCard?, title: String, body: String, tags: List<String>, color: String) {
         val now = System.currentTimeMillis()
@@ -63,7 +69,7 @@ class CardsViewModel : ViewModel() {
     }
 
     fun refresh() {
-        val generation = ++refreshGeneration
+        val generation = refreshGeneration.incrementAndGet()
         val current = _state.value
         viewModelScope.launch(Dispatchers.IO) {
             val all = repo.listCards()
@@ -81,8 +87,8 @@ class CardsViewModel : ViewModel() {
                 card.id to cardSourceLabel(notebooks[sourceId]?.name, pageIds[sourceId].orEmpty(), card.sourcePageId)
             }.toMap()
             withContext(Dispatchers.Main) {
-                if (generation == refreshGeneration) {
-                    _state.value = _state.value.copy(cards = filtered, allTags = tags, sourceLabels = sourceLabels)
+                if (generation == refreshGeneration.get()) {
+                    _state.value = _state.value.copy(cards = filtered, allTags = tags, sourceLabels = sourceLabels, totalCount = all.size)
                 }
             }
         }

@@ -230,6 +230,13 @@ internal fun WriterMajorToolbar(
                     expanded = moreExpanded, onDismiss = onMoreDismiss,
                     anchorHeight = WriterMajorToolbarHeight, minWidth = 224.dp, scrollable = true,
                 ) {
+                    if (!showSplit) {
+                        MilkMenuRow(MilkPanelAction(
+                            if (state.splitEnabled) "关闭双开分屏" else "双开分屏",
+                            icon = MilkIcons.SplitView,
+                            onClick = { onMoreDismiss(); onToggleSplit() },
+                        ))
+                    }
                     if (!showRecord) MilkMenuRow(MilkPanelAction(if (recording) "录音中" else "录音", icon = MilkIcons.Mic, onClick = { onMoreDismiss(); onRecord() }))
                     if (!showFocus) MilkMenuRow(MilkPanelAction("专注模式", icon = MilkIcons.FocusExpand, onClick = { onMoreDismiss(); onEnterFocus() }))
                     if (!showAgent) MilkMenuRow(MilkPanelAction(agentLabel, icon = MilkIcons.Sparkle, onClick = { onMoreDismiss(); onAgent() }))

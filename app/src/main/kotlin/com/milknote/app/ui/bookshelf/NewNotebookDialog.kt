@@ -14,7 +14,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,23 +34,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.milknote.app.ui.common.MilkBookCover
 import com.milknote.app.ui.common.MilkButton
 import com.milknote.app.ui.common.MilkButtonVariant
 import com.milknote.app.ui.common.MilkCenterPanel
-import com.milknote.app.ui.common.MilkColorDot
+import com.milknote.app.ui.common.CoverColorSelector
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkSectionLabel
 import com.milknote.app.ui.common.MilkTextField
 import com.milknote.app.ui.common.NotebookAdvancedOptions
 import com.milknote.app.ui.common.PaperKindSelector
 import com.milknote.app.ui.common.paperColorFromHex
-import com.milknote.app.ui.common.coverColorName
+import com.milknote.notes.model.COVER_COLORS
 import com.milknote.app.ui.common.paperColorName
-import com.milknote.app.ui.theme.CoverPalette
 import com.milknote.app.ui.theme.LocalMilkMotion
 import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkSpace
@@ -62,7 +63,7 @@ fun NewNotebookDialog(
     defaultPaperColor: String = "#FFFFFF",
 ) {
     var name by rememberSaveable { mutableStateOf("") }
-    var coverIdx by rememberSaveable { mutableStateOf(0) }
+    var cover by rememberSaveable { mutableStateOf(COVER_COLORS.first()) }
     var paper by rememberSaveable { mutableStateOf(defaultPaper) }
     var paperColor by rememberSaveable { mutableStateOf(defaultPaperColor) }
     var pageSize by rememberSaveable { mutableStateOf("B5") }
@@ -72,7 +73,7 @@ fun NewNotebookDialog(
     val reducedMotion = LocalMilkMotion.current
 
     fun submit() {
-        onCreate(name.trim().ifBlank { "未命名笔记" }, CoverPalette[coverIdx].toArgbHex(), paper, purpose, pageSize, orientation, paperColor)
+        onCreate(name.trim().ifBlank { "未命名笔记" }, cover, paper, purpose, pageSize, orientation, paperColor)
     }
 
     val previewName = name.trim().ifBlank { "未命名" }
@@ -85,13 +86,11 @@ fun NewNotebookDialog(
         maxHeight = 720.dp,
         footer = {
             MilkButton(
-                label = if (showAdvanced) "收起更多设置" else "更多设置",
+                label = if (showAdvanced) "收起设置" else "更多设置",
                 onClick = { showAdvanced = !showAdvanced },
                 variant = MilkButtonVariant.TEXT,
             )
             Spacer(Modifier.weight(1f))
-            MilkButton(label = "取消", onClick = onDismiss, variant = MilkButtonVariant.SECONDARY)
-            Spacer(Modifier.width(MilkSpace.sm))
             MilkButton(label = "创建", onClick = { submit() })
         },
     ) {
@@ -101,57 +100,13 @@ fun NewNotebookDialog(
                 .verticalScroll(rememberScrollState()),
         ) {
             Spacer(Modifier.height(MilkSpace.md))
-            Row(Modifier.fillMaxWidth()) {
-                Column(Modifier.width(164.dp)) {
-                    Text(
-                        "书架封面预览",
-                        style = MilkText.label,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(MilkSpace.sm))
-                    MilkBookCover(
-                        name = previewName,
-                        cover = CoverPalette[coverIdx],
-                        paperColor = sheetColor,
-                        paper = paper,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(0.76f),
-                        shadowElevation = 4.dp,
-                    )
-                }
-                Spacer(Modifier.width(MilkSpace.xxl))
-                Column(Modifier.weight(1f)) {
-                    MilkTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        placeholder = "笔记本名称",
-                        mono = false,
-                        leading = {
-                            Icon(
-                                MilkIcons.Book,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        },
-                        imeAction = ImeAction.Done,
-                        onDone = { submit() },
-                    )
-                    Spacer(Modifier.height(MilkSpace.lg))
-                    MilkSectionLabel("封面色", description = coverColorName(CoverPalette[coverIdx].toArgbHex()))
-                    Spacer(Modifier.height(MilkSpace.xs))
-                    // 色点命中框 48dp、视觉圆点 16dp:整行左移 16dp,首枚色点左缘与上方输入框齐平
-                    Row(Modifier.offset(x = (-16).dp)) {
-                        CoverPalette.forEachIndexed { i, color ->
-                            val hex = color.toArgbHex()
-                            MilkColorDot(
-                                color = color,
-                                selected = i == coverIdx,
-                                onClick = { coverIdx = i },
-                                contentDescription = "封面色 ${coverColorName(hex)}",
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val compact = maxWidth < 540.dp
+                val direction = PAGE_ORIENTATIONS.firstOrNull { it.first == orientation }?.second ?: orientation
+                val summary = "$pageSize · $direction · ${paperColorName(paperColor)} · $purpose"
+                val appearance: @Composable () -> Unit = {
+                    CoverColorSelector(cover) { cover = it }
+                    Spacer(Modifier.height(MilkSpace.md))
                     MilkSectionLabel("纸纹")
                     Spacer(Modifier.height(MilkSpace.sm))
                     PaperKindSelector(
@@ -159,15 +114,45 @@ fun NewNotebookDialog(
                         onSelect = { paper = it },
                         paperColor = sheetColor,
                     )
-                    Spacer(Modifier.height(MilkSpace.sm))
-                    if (!showAdvanced) {
-                        val direction = PAGE_ORIENTATIONS.firstOrNull { it.first == orientation }?.second ?: orientation
-                        Text(
-                            "$pageSize · $direction · ${paperColorName(paperColor)} · $purpose",
-                            style = MilkText.caption,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
+                }
+                Column {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(if (compact) MilkSpace.md else MilkSpace.xxl),
+                        verticalAlignment = if (compact) Alignment.CenterVertically else Alignment.Top,
+                    ) {
+                        MilkBookCover(
+                            name = previewName,
+                            cover = Color(android.graphics.Color.parseColor(cover)),
+                            paperColor = sheetColor,
+                            paper = paper,
+                            modifier = Modifier.width(if (compact) 96.dp else 164.dp).aspectRatio(0.76f)
+                                .semantics { contentDescription = "书架封面预览" },
+                            shadowElevation = 4.dp,
                         )
+                        Column(Modifier.weight(1f)) {
+                            MilkTextField(
+                                value = name,
+                                onValueChange = { name = it },
+                                placeholder = "笔记本名称",
+                                mono = false,
+                                leading = if (compact) null else {
+                                    { Icon(MilkIcons.Book, null, Modifier.size(18.dp), MaterialTheme.colorScheme.onSurfaceVariant) }
+                                },
+                                imeAction = ImeAction.Done,
+                                onDone = { submit() },
+                            )
+                            Spacer(Modifier.height(MilkSpace.sm))
+                            Text(summary, style = MilkText.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (!compact) {
+                                Spacer(Modifier.height(MilkSpace.lg))
+                                appearance()
+                            }
+                        }
+                    }
+                    if (compact) {
+                        Spacer(Modifier.height(MilkSpace.lg))
+                        appearance()
                     }
                 }
             }
@@ -211,6 +196,3 @@ fun NewNotebookDialog(
         }
     }
 }
-
-internal fun androidx.compose.ui.graphics.Color.toArgbHex(): String =
-    String.format("#%06X", 0xFFFFFF and toArgb())

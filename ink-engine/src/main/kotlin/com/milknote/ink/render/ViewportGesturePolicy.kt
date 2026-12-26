@@ -38,9 +38,73 @@ internal fun edgeSwipeTurn(
 ): PageTurn? {
     val dx = endX - startX
     val dy = endY - startY
-    if (abs(dx) < minimumDistance || abs(dx) <= abs(dy)) return null
+    if (abs(dx) < minimumDistance || abs(dx) < 1.8f * abs(dy)) return null
     return when (edge) {
         PageEdge.LEFT -> if (dx > 0f) PageTurn.PREVIOUS else null
         PageEdge.RIGHT -> if (dx < 0f) PageTurn.NEXT else null
+    }
+}
+
+/** A single finger owns a single gesture. Once panning starts, it cannot become a turn. */
+internal class PageSwipe(private val density: Float, private val slop: Float) {
+    private var originX = 0f
+    private var originY = 0f
+    private var previous = false
+    private var next = false
+    private var threshold = 0f
+    private var append = false
+    val appending: Boolean get() = append
+    private var edge: PageEdge? = null
+    var progress = 0f
+        private set
+
+    fun start(x: Float, y: Float, width: Float, allowPrevious: Boolean, allowNext: Boolean, appendAtEnd: Boolean) {
+        reset()
+        originX = x
+        originY = y
+        previous = allowPrevious
+        next = allowNext || appendAtEnd
+        append = appendAtEnd && !allowNext
+        threshold = (width * 0.16f).coerceIn(64f * density, 112f * density)
+            .coerceAtMost(width * 0.35f).coerceAtLeast(2f * slop)
+    }
+
+    /** Positive progress points to the previous page. Negative points to the next. */
+    fun consume(x: Float, y: Float): Boolean {
+        if (!previous && !next) return false
+        val dx = x - originX
+        val dy = y - originY
+        if (edge == null) {
+            if (maxOf(abs(dx), abs(dy)) <= slop) return true
+            edge = when {
+                dx > 0f && previous -> PageEdge.LEFT
+                dx < 0f && next -> PageEdge.RIGHT
+                else -> null
+            }
+        }
+        val side = edge
+        if (side == null || edgeSwipeTurn(side, originX, originY, x, y, 0f) == null) {
+            reset()
+            return false
+        }
+        val distance = if (side == PageEdge.RIGHT && append) threshold * 1.4f else threshold
+        progress = (dx / distance).coerceIn(-1f, 1f)
+        return true
+    }
+
+    fun release(x: Float, y: Float): PageTurn? {
+        val turn = if (consume(x, y) && abs(progress) >= 1f) {
+            if (progress > 0f) PageTurn.PREVIOUS else PageTurn.NEXT
+        } else null
+        reset()
+        return turn
+    }
+
+    fun reset() {
+        previous = false
+        next = false
+        append = false
+        edge = null
+        progress = 0f
     }
 }

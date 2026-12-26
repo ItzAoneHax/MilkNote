@@ -1,5 +1,8 @@
 package com.milknote.app.ui.bookshelf
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -94,7 +97,6 @@ import com.milknote.app.ui.cards.CardFilterRow
 import com.milknote.app.ui.cards.CardsViewModel
 import com.milknote.app.ui.cards.InsertCardPanel
 import com.milknote.app.ui.cards.MilkNoteCard
-import com.milknote.app.ui.common.BookCoverShape
 import com.milknote.app.ui.common.MilkActionPanel
 import com.milknote.app.ui.common.MilkAnchoredMenu
 import com.milknote.app.ui.common.MilkBookCover
@@ -111,7 +113,6 @@ import com.milknote.app.ui.common.MilkPanelAction
 import com.milknote.app.ui.common.MilkTextField
 import com.milknote.app.ui.common.MilkToast
 import com.milknote.app.ui.common.MonoText
-import com.milknote.app.ui.common.dashedBorder
 import com.milknote.app.ui.common.formatRelative
 import com.milknote.app.ui.common.milkEdgeHairline
 import com.milknote.app.ui.common.softShadow
@@ -161,7 +162,7 @@ fun BookshelfScreen(
     val trashedNotebooks by vm.trashedNotebooks.collectAsState()
     val nav by vm.nav.collectAsState()
     val listView by vm.listView.collectAsState()
-    val railCollapsed by vm.railCollapsed.collectAsState()
+    val railHidden by vm.railCollapsed.collectAsState()
     val customFolders by vm.customFolders.collectAsState()
     val sortMode by vm.sortMode.collectAsState()
     val importing by vm.importing.collectAsState()
@@ -297,8 +298,8 @@ fun BookshelfScreen(
     // ---- 滚动边缘(Scroll Edge)----
     // 每个滚动容器一个 state;当前页的第一项是否离顶决定顶栏底缘 hairline 是否浮现。
     val reducedMotion = LocalMilkMotion.current
-    val notebooksGridState = rememberLazyGridState()
-    val notebooksListState = rememberLazyListState()
+    val notebooksGridState = androidx.compose.runtime.key(nav) { rememberLazyGridState() }
+    val notebooksListState = androidx.compose.runtime.key(nav) { rememberLazyListState() }
     val cardsGridState = rememberLazyGridState()
     // 空态页没有滚动容器:不沿用上一页残留的滚动位置来显示分隔线
     val notebooksEmpty = notebooks.isEmpty()
@@ -317,7 +318,35 @@ fun BookshelfScreen(
     }
 
     // 外层铺满全屏(不施加 safeDrawing):侧栏底色因此能通栏延伸进状态栏/导航栏
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        // Keep the content full-width when a persistent rail would leave too little room.
+        val overlayRail = maxWidth < 680.dp
+        var drawerOpen by remember(overlayRail) { mutableStateOf(false) }
+        val railCollapsed = overlayRail || railHidden
+        val emptyShelf = nav is BookshelfNav.All && liveNotebooks.isEmpty() && folders.isEmpty()
+        val toggleRail: () -> Unit = { if (overlayRail) drawerOpen = !drawerOpen else vm.toggleRail() }
+        val sideRail: @Composable () -> Unit = {
+            BookshelfSideRail(
+                nav = nav,
+                allCount = liveNotebooks.size,
+                pinnedCount = liveNotebooks.count { it.pinned },
+                cardsCount = cardsState.totalCount,
+                trashCount = trashedNotebooks.size,
+                folders = folders,
+                folderCount = { folder -> folderBooks[folder]?.size ?: 0 },
+                battery = battery,
+                onSelectNav = { target ->
+                    drawerOpen = false
+                    if (target is BookshelfNav.Cards) cardsVm.refresh()
+                    vm.setNav(target)
+                },
+                onAddFolder = { showNewFolderDialog = true },
+                onCollapseRail = toggleRail,
+                onOpenPenSettings = { drawerOpen = false; onOpenPenSettings() },
+                onOpenDiagnostics = onOpenDiagnostics,
+                onOpenSettings = { drawerOpen = false; onOpenSettings() },
+            )
+        }
         Row(Modifier.fillMaxSize()) {
             // 侧栏:Apple 抽屉式编排(宽度 EaseDrawer 260/190ms,淡化 200/130ms 各自计时);
             // 减弱动效退化为 60ms 淡化,不做宽度位移。
@@ -340,25 +369,7 @@ fun BookshelfScreen(
                     ) + fadeOut(tween(MilkMotion.exit, easing = MilkMotion.EaseOut))
                 },
             ) {
-                BookshelfSideRail(
-                    nav = nav,
-                    allCount = liveNotebooks.size,
-                    pinnedCount = liveNotebooks.count { it.pinned },
-                    cardsCount = cardsState.cards.size,
-                    trashCount = trashedNotebooks.size,
-                    folders = folders,
-                    folderCount = { folder -> liveNotebooks.count { it.folder == folder } },
-                    battery = battery,
-                    onSelectNav = { target ->
-                        if (target is BookshelfNav.Cards) cardsVm.refresh()
-                        vm.setNav(target)
-                    },
-                    onAddFolder = { showNewFolderDialog = true },
-                    onCollapseRail = vm::toggleRail,
-                    onOpenPenSettings = onOpenPenSettings,
-                    onOpenDiagnostics = onOpenDiagnostics,
-                    onOpenSettings = onOpenSettings,
-                )
+                sideRail()
             }
 
             // 右侧主区:侧栏展开时只避让上/下/结束边,侧栏收起时才需要避让起始边
@@ -386,7 +397,9 @@ fun BookshelfScreen(
                     isTrash = nav is BookshelfNav.Trash,
                     hasTrash = trashedNotebooks.isNotEmpty(),
                     listView = listView,
-                    onExpandRail = vm::toggleRail,
+                    onExpandRail = toggleRail,
+                    emptyShelf = emptyShelf,
+                    showLibrarySearch = nav !is BookshelfNav.Cards,
                     onSearch = onOpenPalette,
                     onToggleListView = vm::toggleListView,
                     sortExpanded = sortExpanded,
@@ -409,7 +422,6 @@ fun BookshelfScreen(
                     BookshelfNav.Cards -> {
                         BookshelfCardsContent(
                             vm = cardsVm,
-                            onNewCard = { creatingCard = true },
                             onEditCard = { editingCard = it },
                             onDeleteCard = { deletingCard = it },
                             onInsertCard = { insertingCard = it },
@@ -423,7 +435,7 @@ fun BookshelfScreen(
                         val showFolders = current is BookshelfNav.All && folders.isNotEmpty()
                         val displayedNotebooks =
                             if (showFolders) notebooks.filter { it.folder.isBlank() } else notebooks
-                        val isEmptyView = notebooks.isEmpty() &&
+                        val isEmptyView = emptyShelf || notebooks.isEmpty() &&
                             (current is BookshelfNav.Trash || current is BookshelfNav.Pinned || current is BookshelfNav.Folder)
                         if (isEmptyView) {
                             Box(
@@ -431,22 +443,21 @@ fun BookshelfScreen(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 when (current) {
+                                    is BookshelfNav.All -> EmptyBookshelf(
+                                        onCreate = { showCreate = true },
+                                        onImport = { showCreateActions = true },
+                                    )
                                     is BookshelfNav.Trash -> MilkEmptyState(
                                         title = "回收站为空",
-                                        description = "移入回收站的笔记本会先停在这里，可随时恢复",
                                         icon = MilkIcons.Trash,
                                     )
                                     is BookshelfNav.Pinned -> MilkEmptyState(
-                                        title = "还没有星标笔记",
-                                        description = "在笔记本「…」菜单里加星标，常用的会置顶",
+                                        title = "暂无星标笔记",
                                         icon = MilkIcons.Star,
                                     )
                                     is BookshelfNav.Folder -> MilkEmptyState(
-                                        title = "「${current.name}」还是空的",
-                                        description = "新建的笔记本会自动归入这个文件夹",
+                                        title = "文件夹为空",
                                         icon = MilkIcons.Folder,
-                                        actionLabel = "新建笔记本",
-                                        onAction = { showCreate = true },
                                     )
                                     else -> Unit
                                 }
@@ -489,27 +500,6 @@ fun BookshelfScreen(
                                         menu = { bookActions(nb).forEach { MilkMenuRow(it) } },
                                     )
                                 }
-                                if (current !is BookshelfNav.Trash) {
-                                    item(key = "__new_list__") {
-                                        Box(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .padding(top = 6.dp)
-                                                .height(48.dp)
-                                                .clip(RoundedCornerShape(MilkRadius.md))
-                                                .dashedBorder(MaterialTheme.colorScheme.outline, 1.dp, cornerRadius = MilkRadius.md)
-                                                .clickable { showCreate = true },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                MilkIcons.Add,
-                                                contentDescription = "新建笔记本",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(22.dp),
-                                            )
-                                        }
-                                    }
-                                }
                             }
                         } else {
                             LazyVerticalGrid(
@@ -551,20 +541,32 @@ fun BookshelfScreen(
                                         )
                                     }
                                 }
-                                if (current !is BookshelfNav.Trash) {
-                                    item(key = "__new__") {
-                                        PortraitNewBookSlot(
-                                            onNew = { showCreate = true },
-                                            onLongNew = { showCreateActions = true },
-                                        )
-                                    }
-                                }
                             }
                         }
                     }
                 }
             }
         }
+        BackHandler(enabled = overlayRail && drawerOpen) { drawerOpen = false }
+        AnimatedVisibility(
+            visible = overlayRail && drawerOpen,
+            enter = MilkMotion.pageEnter(reducedMotion),
+            exit = MilkMotion.pageExit(reducedMotion),
+        ) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f))
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                    onClickLabel = "收起侧栏",
+                ) { drawerOpen = false })
+        }
+        AnimatedVisibility(
+            visible = overlayRail && drawerOpen,
+            enter = if (reducedMotion) MilkMotion.pageEnter(true)
+                else slideInHorizontally(tween(MilkMotion.drawerEnter, easing = MilkMotion.EaseDrawer)) { -it },
+            exit = if (reducedMotion) MilkMotion.pageExit(true)
+                else slideOutHorizontally(tween(MilkMotion.drawerExit, easing = MilkMotion.EaseDrawer)) { -it },
+        ) { sideRail() }
         // 应用内轻提示(DESIGN-V2 toast):底部居中深色胶囊,避开导航栏
         MilkToast(
             visible = toastText.isNotEmpty(),
@@ -592,23 +594,16 @@ fun BookshelfScreen(
 
     if (showCreateActions) {
         MilkActionPanel(
-            title = "创建与导入",
-            subtitle = "零账号本地存储（.milk 目录）",
+            title = "导入",
             actions = listOf(
-                MilkPanelAction("新建笔记本", icon = MilkIcons.Add, onClick = {
-                    showCreateActions = false; showCreate = true
-                }),
-                MilkPanelAction("新建文件夹", icon = MilkIcons.Folder, onClick = {
-                    showCreateActions = false; showNewFolderDialog = true
-                }),
-                MilkPanelAction("导入 PDF / .milk.zip 备份", icon = MilkIcons.ImportDoc, onClick = {
+                MilkPanelAction("PDF 或 .milk.zip 备份", icon = MilkIcons.ImportDoc, onClick = {
                     showCreateActions = false
                     importLauncher.launch(arrayOf("application/pdf", "application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*"))
                 }),
-                MilkPanelAction("从图片创建笔记", icon = MilkIcons.Image, onClick = {
+                MilkPanelAction("从相册选择", icon = MilkIcons.Image, onClick = {
                     showCreateActions = false; imageLauncher.launch("image/*")
                 }),
-                MilkPanelAction("拍照创建笔记", icon = MilkIcons.Camera, onClick = {
+                MilkPanelAction("拍照", icon = MilkIcons.Camera, onClick = {
                     showCreateActions = false
                     val dir = java.io.File(context.cacheDir, "camera").apply { mkdirs() }
                     val file = java.io.File(dir, "capture-${System.currentTimeMillis()}.jpg")
@@ -951,6 +946,7 @@ private fun BookshelfSideRail(
             ) {
                 val dark = LocalMilkDark.current
                 val dotColor = when {
+                    battery < 0 -> cs.onSurfaceVariant
                     battery in 0..19 -> LocalMilkWarning.current
                     else -> if (dark) GreenOkDark else GreenOk
                 }
@@ -961,14 +957,15 @@ private fun BookshelfSideRail(
                             onClick = onOpenPenSettings,
                             onLongClick = onOpenDiagnostics,
                         )
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .defaultMinSize(minHeight = 48.dp)
+                        .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
-                    Spacer(Modifier.width(7.dp))
+                    Icon(MilkIcons.PenDock, null, Modifier.size(18.dp), tint = dotColor)
+                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (battery >= 0) "$battery%" else "Focus Pen",
-                        style = MilkText.monoMeta,
+                        text = if (battery >= 0) "$battery%" else "触控笔",
+                        style = if (battery >= 0) MilkText.monoBody else MilkText.body,
                         color = cs.onSurfaceVariant,
                     )
                 }
@@ -1010,7 +1007,7 @@ private fun SideNavRow(
             .clip(RoundedCornerShape(MilkRadius.sm))
             .background(bg)
             .clickable(role = Role.Button, onClick = onClick)
-            .defaultMinSize(minHeight = 38.dp)
+            .defaultMinSize(minHeight = 48.dp)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1031,7 +1028,7 @@ private fun SideNavRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Text(
+        if (count > 0) Text(
             count.toString(),
             style = MilkText.monoMeta,
             color = if (selected) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.75f),
@@ -1062,6 +1059,8 @@ internal fun BookshelfHeaderBar(
     scrolled: Boolean = false,
     showBack: Boolean = false,
     onBack: () -> Unit = {},
+    emptyShelf: Boolean = false,
+    showLibrarySearch: Boolean = true,
 ) {
     val cs = MaterialTheme.colorScheme
     // 滚动边缘分隔线(Apple scroll-edge):停在顶部时完全干净,内容滚到顶栏下方才 150ms 淡入 1dp hairline
@@ -1074,6 +1073,8 @@ internal fun BookshelfHeaderBar(
         // 窄宽断点对所有页签生效:搜索收成图标、CTA 回到「新建」
         // 返回位是固定 48dp 槽位:带着它时提前收窄搜索胶囊,标题才不会被挤成一个「…」
         val compact = maxWidth < (if (showBack) 700.dp else 580.dp)
+        val overflow = !isCards && maxWidth < (if (showBack) 500.dp else 440.dp)
+        val iconOnly = maxWidth < (if (showBack) 386.dp else 335.dp) && !isCards
         Row(
             Modifier
                 .fillMaxWidth()
@@ -1114,22 +1115,25 @@ internal fun BookshelfHeaderBar(
             Spacer(Modifier.width(MilkSpace.md))
 
             // ---- 次级操作:搜索 → 视图切换 → 排序 → 导入 ----
-            if (compact) {
+            if (showLibrarySearch && compact) {
                 MilkIconButton(
                     imageVector = MilkIcons.Search,
                     contentDescription = "搜索",
                     onClick = onSearch,
                     iconSize = 18.dp,
                 )
-            } else {
+            } else if (showLibrarySearch) {
                 SearchCommandPill(onClick = onSearch)
                 Spacer(Modifier.width(MilkSpace.xs))
             }
 
-            if (!isCards) {
+            if (emptyShelf) return@Row
+
+            val modeLabel = if (listView) "切换网格视图" else "切换列表视图"
+            if (!isCards && !overflow) {
                 MilkIconButton(
                     imageVector = if (listView) MilkIcons.GridView else MilkIcons.ListBullet,
-                    contentDescription = "切换列表视图",
+                    contentDescription = modeLabel,
                     onClick = onToggleListView,
                     selected = listView,
                     iconSize = 18.dp,
@@ -1153,10 +1157,44 @@ internal fun BookshelfHeaderBar(
             }
 
             // 导入只属于「可用书架」:卡片页与回收站页都不该出现(回收站没有可导入的目标)
-            if (!isCards && !isTrash) {
+            if (overflow) {
+                Box {
+                    MilkIconButton(
+                        imageVector = MilkIcons.MoreDots,
+                        contentDescription = "书架选项",
+                        onClick = onSortToggle,
+                        selected = sortExpanded,
+                    )
+                    MilkAnchoredMenu(
+                        expanded = sortExpanded,
+                        onDismiss = onSortDismiss,
+                        anchorHeight = 48.dp,
+                        minWidth = 200.dp,
+                        scrollable = true,
+                    ) {
+                        if (!isTrash) MilkMenuRow(MilkPanelAction(
+                            label = "导入", icon = MilkIcons.ImportDoc, onClick = { onSortDismiss(); onPrimaryMoreCreate() },
+                        ))
+                        MilkMenuRow(MilkPanelAction(
+                            label = modeLabel,
+                            icon = if (listView) MilkIcons.GridView else MilkIcons.ListBullet,
+                            onClick = { onSortDismiss(); onToggleListView() },
+                        ))
+                        com.milknote.app.ui.common.MilkMenuDivider()
+                        sortContent()
+                        if (isTrash && hasTrash) {
+                            com.milknote.app.ui.common.MilkMenuDivider()
+                            MilkMenuRow(MilkPanelAction(
+                                label = "清空回收站", icon = MilkIcons.Trash, destructive = true,
+                                onClick = { onSortDismiss(); onEmptyTrash() },
+                            ))
+                        }
+                    }
+                }
+            } else if (!isCards && !isTrash) {
                 MilkIconButton(
                     imageVector = MilkIcons.ImportDoc,
-                    contentDescription = "导入 PDF 或备份",
+                    contentDescription = "导入",
                     onClick = onPrimaryMoreCreate,
                     iconSize = 18.dp,
                 )
@@ -1166,7 +1204,7 @@ internal fun BookshelfHeaderBar(
 
             // ---- 主 CTA:永远锚定最右端 ----
             if (isTrash) {
-                if (hasTrash) {
+                if (hasTrash && !overflow) {
                     MilkButton(
                         label = "清空回收站",
                         onClick = onEmptyTrash,
@@ -1174,6 +1212,11 @@ internal fun BookshelfHeaderBar(
                         destructive = true,
                     )
                 }
+            } else if (iconOnly) {
+                MilkIconButton(
+                    imageVector = MilkIcons.Add, contentDescription = "新建笔记本",
+                    onClick = onPrimaryNew, selected = true,
+                )
             } else {
                 MilkButton(
                     label = if (isCards && !compact) "新建卡片" else "新建",
@@ -1318,29 +1361,43 @@ private fun PortraitBookItem(
 private fun parseColor(hex: String, fallback: Color): Color =
     runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(fallback)
 
-/** 虚线新建空位:仅一枚居中 `+`,无多余文字说明 (DESIGN-V2 §1) */
-@OptIn(ExperimentalFoundationApi::class)
+/** 空书架将创建和导入移到视线中央，不再在网格末尾重复放置空书。 */
 @Composable
-private fun PortraitNewBookSlot(
-    onNew: () -> Unit,
-    onLongNew: () -> Unit,
-) {
+private fun EmptyBookshelf(onCreate: () -> Unit, onImport: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .aspectRatio(0.76f)
-            .clip(BookCoverShape)
-            .dashedBorder(cs.outline, 1.dp, cornerRadius = MilkRadius.lg)
-            .combinedClickable(onClick = onNew, onLongClick = onLongNew),
-        contentAlignment = Alignment.Center,
+    Column(
+        Modifier.verticalScroll(rememberScrollState()).padding(24.dp).testTag("bookshelf-empty"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        Icon(
-            MilkIcons.Add,
-            contentDescription = "新建笔记本",
-            tint = cs.onSurfaceVariant.copy(alpha = 0.7f),
-            modifier = Modifier.size(26.dp),
-        )
+        Box(Modifier.size(width = 152.dp, height = 128.dp), contentAlignment = Alignment.Center) {
+            listOf("line", "grid", "dot").forEachIndexed { index, paper ->
+                val angle = when (index) { 0 -> -13f; 1 -> 12f; else -> 0f }
+                Box(
+                    Modifier.size(width = 76.dp, height = 100.dp)
+                        .graphicsLayer {
+                            rotationZ = angle
+                            translationX = (angle * 1.9f).dp.toPx()
+                            translationY = if (index == 2) 4.dp.toPx() else 0f
+                        }
+                        .softShadow(4.dp, com.milknote.app.ui.common.BookCoverShape)
+                        .clip(com.milknote.app.ui.common.BookCoverShape)
+                        .background(cs.surface)
+                        .border(1.dp, cs.outline, com.milknote.app.ui.common.BookCoverShape),
+                ) {
+                    com.milknote.app.ui.common.NotebookPaperPattern(
+                        paper, Modifier.fillMaxSize(), miniature = true, paperColor = cs.surface,
+                    )
+                    Box(Modifier.width(6.dp).fillMaxHeight().background(
+                        if (index == 2) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.5f),
+                    ))
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(MilkSpace.md), verticalAlignment = Alignment.CenterVertically) {
+            MilkButton("导入", onImport, variant = MilkButtonVariant.SECONDARY)
+            MilkButton("新建笔记本", onCreate, leading = { Icon(MilkIcons.Add, null, Modifier.size(16.dp), cs.onPrimary) })
+        }
     }
 }
 
@@ -1719,7 +1776,6 @@ private class FolderCardShape(
 @Composable
 private fun BookshelfCardsContent(
     vm: CardsViewModel,
-    onNewCard: () -> Unit,
     onEditCard: (NoteCard) -> Unit,
     onDeleteCard: (NoteCard) -> Unit,
     onInsertCard: (NoteCard) -> Unit,
@@ -1772,22 +1828,14 @@ private fun BookshelfCardsContent(
                 if (filtered) {
                     MilkEmptyState(
                         title = "没有匹配的卡片",
-                        description = "换一个关键词，或清除标签与颜色筛选",
                         icon = MilkIcons.Search,
                         actionLabel = "清除筛选",
-                        onAction = {
-                            vm.search("")
-                            vm.filterTag(CardTagFilter.All)
-                            vm.filterColor(null)
-                        },
+                        onAction = vm::clearFilters,
                     )
                 } else {
                     MilkEmptyState(
                         title = "暂无卡片",
-                        description = "新建一张，或在书写页把摘取保存为卡片",
                         icon = MilkIcons.Cards,
-                        actionLabel = "新建卡片",
-                        onAction = onNewCard,
                     )
                 }
             }

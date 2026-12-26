@@ -51,7 +51,7 @@ data class AppSettings(
     val bookshelfListView: Boolean = false,    // 书架默认视图:false 网格 / true 列表
     val coverScale: CoverScale = CoverScale.STANDARD, // 网格封面尺寸
     val trashDays: Int = 30,               // 回收站保留天数;0 = 永久保留
-    val swipeNewPage: Boolean = true,      // 末页继续右滑自动新建页
+    val swipeNewPage: Boolean = true,      // 末页继续左滑自动新建页
     val penPresets: String = "",           // 笔盒收藏(编码字符串,见 WriterToolSettings.PenPreset)
     val eraserPresets: String = "",
     val penHoldActions: Set<PenHoldAction> = PenHoldAction.defaults,

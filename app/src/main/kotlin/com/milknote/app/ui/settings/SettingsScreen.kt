@@ -184,7 +184,7 @@ fun SettingsScreen(onBack: () -> Unit, initialPage: String = "appearance") {
         ) { p ->
             Column(
                 Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(22.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 when (p) {
                     "appearance" -> AppearancePage(
@@ -216,9 +216,9 @@ fun SettingsScreen(onBack: () -> Unit, initialPage: String = "appearance") {
                     )
                     "shortcuts" -> ShortcutsPage()
                     "agent" -> {
-                        SettingsPageHeader("模型与隐私", "配置 AI 教师使用的模型服务、会话总结，以及内容发送范围")
+                        SettingsPageHeader("模型与隐私")
                         SettingsGroup {
-                            SettingsSectionHeader("模型服务", "预设或自定义端点；Key 只写不读")
+                            SettingsSectionHeader("模型服务")
                             AgentSettingsSection()
                         }
                         AgentBehaviorSettingsSection()
@@ -491,7 +491,7 @@ private fun WritingPage(
             )
             Hairline()
             SettingsRow(
-                title = "末页右滑自动新建页",
+                title = SWIPE_NEW_PAGE_TITLE,
                 subtitle = SWIPE_NEW_PAGE_DESCRIPTION,
                 onClick = { setSwipeNewPage(!appSettings.swipeNewPage) },
                 trailing = { MilkSwitch(checked = appSettings.swipeNewPage, onChange = setSwipeNewPage) },
@@ -543,7 +543,7 @@ private fun PenPage(
     val router = ServiceLocator.penRouter
     val takeoverGranted = remember { com.milknote.app.pen.PenKeyTakeover.canWrite(ctx) }
 
-    SettingsPageHeader("触控笔", "小米焦点触控笔的按键映射、长按接管与电量")
+    SettingsPageHeader("触控笔")
     SettingsGroup {
         SettingsSectionHeader("长按接管", "接管后书写页内长按侧键不触发系统行为（无提示）")
         SettingsCard {
@@ -637,7 +637,7 @@ internal fun supportedTriggers(buttonCount: Int?): List<PenTrigger> = buildList 
 
 @Composable
 private fun ShortcutsPage() {
-    SettingsPageHeader("手势与快捷键", "外接键盘快捷键；触控笔按键映射见「触控笔」")
+    SettingsPageHeader("手势与快捷键")
     SettingsGroup {
         SettingsSectionHeader("外接键盘")
         SettingsCard {
@@ -651,9 +651,9 @@ private fun ShortcutsPage() {
     SettingsGroup {
         SettingsSectionHeader("触控手势")
         SettingsCard {
-            SettingsRow(title = "手指平移与缩放", subtitle = "书写时手指仅用于平移与双指缩放，不落墨")
+            SettingsRow(title = "手指平移与缩放", subtitle = ZOOM_DESCRIPTION)
             Hairline()
-            SettingsRow(title = "缘滑翻页", subtitle = "在页面左右边缘滑动翻页；末页继续右滑可在「书写」中关闭自动新建")
+            SettingsRow(title = "滑动翻页", subtitle = TURN_DESCRIPTION)
         }
     }
 }
@@ -664,13 +664,13 @@ private fun ShortcutsPage() {
 private fun StoragePage(appSettings: AppSettings, onToast: (String) -> Unit) {
     val settings = ServiceLocator.appSettings
 
-    SettingsPageHeader("存储与更新", "本地 .milk 目录存储、回收站清理与局域网更新")
+    SettingsPageHeader("存储与更新")
     SettingsGroup {
         SettingsSectionHeader("本地数据")
         SettingsCard {
             SettingsRow(
                 title = "存储目录",
-                subtitle = "本地零账号优先 · notebooks/*.milk",
+                subtitle = "notebooks/*.milk",
                 trailing = {
                     Text(
                         "本地",

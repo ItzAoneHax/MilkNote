@@ -203,7 +203,17 @@ internal object MarkdownHtmlRenderer {
             is Block.Stats -> noteBlock(sb, "学情报告", block.title)
             is Block.Interactive -> noteBlock(sb, "交互实验", block.title)
             is Block.Plot -> noteBlock(sb, "函数图像", block.title)
-            is Block.Cards -> noteBlock(sb, "卡片", block.title)
+            is Block.Cards -> {
+                val doc = CardsDsl.parseCards(block.source, block.title, block.columns)
+                noteBlock(sb, if (block.flashcards) "闪卡" else "卡片", block.title)
+                doc.cards.forEach { card ->
+                    sb.append("<p><strong>").append(renderSpans(MarkdownLite.parseInline(card.title), dark))
+                        .append("</strong></p>")
+                    listOfNotNull(card.value, card.description).filter { it.isNotBlank() }.forEach { answer ->
+                        sb.append("<p>").append(renderSpans(MarkdownLite.parseInline(answer), dark)).append("</p>")
+                    }
+                }
+            }
             is Block.Derivation -> noteBlock(sb, "推导链", block.title)
             is Block.PendingVisual -> {
                 sb.append("<p class=\"diagram-note\">")

@@ -10,6 +10,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -70,7 +73,7 @@ import com.milknote.app.ui.theme.milkPopoverEnter
 
 /**
  * 所有「居中浮层」的统一骨架(第二代 · DESIGN-V2 modal):
- * 18dp 圆角 hairline 面 + 面板标题/副题 + 36dp 关闭钮 + 20dp 内边距内容区,
+ * 18dp 圆角 hairline 面 + 面板标题/副题 + 48dp 关闭钮 + 20dp 内边距内容区,
  * 可选底部动作条(hairline 分隔 + 统一内边距)。
  */
 @Composable
@@ -95,39 +98,58 @@ fun MilkCenterPanel(
         ),
     ) {
         val dismiss by rememberUpdatedState(onDismiss)
-        Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.Center) {
+        val keyboardUp = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val panelWidth = maxWidth
+        val panelHeight = maxHeight
+        BoxWithConstraints(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.Center) {
+            // 横屏软键盘可能只留下约 120dp。保留输入焦点，收起键盘后原位恢复标题和操作。
+            val short = this.maxHeight < 340.dp
+            val editing = keyboardUp && this.maxHeight < 190.dp
+            val showFooter = footer != null && (!editing || this.maxHeight >= 140.dp)
+            val verticalMargin = when {
+                editing -> MilkSpace.xxs
+                short -> MilkSpace.sm
+                else -> MilkSpace.xxl
+            }
             if (closable) {
                 Spacer(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
             }
             MilkInputArea { inputArea ->
                 Column(
                     modifier
-                        .padding(MilkSpace.xxl)
-                        .widthIn(max = maxWidth)
+                        .padding(horizontal = if (this@BoxWithConstraints.maxWidth < 420.dp) MilkSpace.md else MilkSpace.xxl, vertical = verticalMargin)
+                        .widthIn(max = panelWidth)
                         .fillMaxWidth()
-                        .heightIn(max = maxHeight)
+                        .heightIn(max = panelHeight)
                         .milkPanelEnter()
                         .milkDialogSurface()
                         .then(inputArea),
                 ) {
-                    MilkPanelHeader(title = title, subtitle = subtitle, icon = icon, closable = closable, onDismiss = onDismiss)
+                    if (!editing) {
+                        MilkPanelHeader(title = title, subtitle = subtitle, icon = icon, closable = closable, onDismiss = onDismiss)
+                    }
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .then(if (footer != null) Modifier.weight(1f, fill = false) else Modifier)
+                            .then(if (showFooter) Modifier.weight(1f, fill = false) else Modifier)
                             .padding(
                                 start = MilkSpace.xl,
                                 end = MilkSpace.xl,
-                                bottom = if (footer == null) MilkSpace.xl else MilkSpace.md,
+                                top = if (editing) MilkSpace.xs else 0.dp,
+                                bottom = when {
+                                    short -> MilkSpace.xs
+                                    showFooter -> MilkSpace.md
+                                    else -> MilkSpace.xl
+                                },
                             ),
                         content = content,
                     )
-                    if (footer != null) {
+                    if (showFooter) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = MilkSpace.xl, vertical = 14.dp),
+                                .padding(horizontal = MilkSpace.xl, vertical = if (short) MilkSpace.xs else 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             content = footer,
                         )
@@ -138,7 +160,7 @@ fun MilkCenterPanel(
     }
 }
 
-/** 浮层标题区:可选前置图标 + 面板标题 + 灰副题 + hairline 分隔 + 36dp 关闭钮 */
+/** 浮层标题区:可选前置图标 + 面板标题 + 灰副题 + hairline 分隔 + 48dp 关闭钮 */
 @Composable
 fun MilkPanelHeader(
     title: String,
@@ -152,7 +174,7 @@ fun MilkPanelHeader(
     Row(
         modifier
             .fillMaxWidth()
-            .padding(start = MilkSpace.xl, top = 14.dp, end = MilkSpace.md, bottom = MilkSpace.xs + 4.dp),
+            .padding(start = MilkSpace.xl, top = 8.dp, end = MilkSpace.sm, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         icon?.let {
@@ -176,20 +198,12 @@ fun MilkPanelHeader(
         }
         if (closable) {
             Spacer(Modifier.width(MilkSpace.sm))
-            Box(
-                Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(MilkRadius.sm))
-                    .clickable(role = Role.Button, onClick = onDismiss),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Outlined.Close,
-                    contentDescription = "关闭$title",
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            MilkIconButton(
+                imageVector = MilkIcons.Close,
+                contentDescription = "关闭$title",
+                onClick = onDismiss,
+                iconSize = 18.dp,
+            )
         }
     }
 }
@@ -410,7 +424,7 @@ fun MilkRadioRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(MilkRadius.sm))
             .background(bg)
-            .clickable(role = Role.RadioButton, onClick = onClick)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .heightIn(min = 40.dp)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

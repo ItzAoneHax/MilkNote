@@ -201,7 +201,8 @@ fun WriterScreen(
     }
 
     // 画布引用(④ 框选遮罩需要视口↔页坐标变换)
-    val surfaceRef = remember { mutableStateOf<InkSurfaceView?>(null) }
+    val viewport = remember { WriterViewport() }
+    val splitViewport = remember { WriterViewport() }
     var selectedMajorTool by androidx.compose.runtime.saveable.rememberSaveable {
         mutableStateOf(WriterMajorTool.BRUSH)
     }
@@ -380,7 +381,6 @@ fun WriterScreen(
                     WriterMajorTool.READING -> {
                         railMode = null
                         minorCollapsed = true
-                        vm.toast("阅读工具：拖动画布平移，双指缩放")
                     }
                     else -> Unit
                 }
@@ -508,11 +508,12 @@ fun WriterScreen(
                             }
                             Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(6.dp))) {
                                 PaperCanvas(
-                                    vm, state, dark, penConnected, surfaceRef,
+                                    vm, state, dark, penConnected, viewport,
                                     readingMode = selectedMajorTool == WriterMajorTool.READING,
                                     penHoldActions = appSettings.penHoldActions,
                                     swipeNewPage = appSettings.swipeNewPage,
                                 )
+                                WriterViewportOverlay(viewport, focus = focusMode)
                             }
                         }
                         Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -565,19 +566,30 @@ fun WriterScreen(
                             }
                             Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(6.dp))) {
                                 SplitPaperCanvas(
-                                    vm, state, dark, penConnected,
+                                    vm, state, dark, penConnected, splitViewport,
                                     readingMode = selectedMajorTool == WriterMajorTool.READING || duplicateSplit,
                                     penHoldActions = appSettings.penHoldActions,
                                 )
+                                WriterViewportOverlay(splitViewport, split = true, focus = focusMode)
                             }
                         }
                     }
                 } else {
                     PaperCanvas(
-                        vm, state, dark, penConnected, surfaceRef,
+                        vm, state, dark, penConnected, viewport,
                         readingMode = selectedMajorTool == WriterMajorTool.READING,
                         penHoldActions = appSettings.penHoldActions,
                         swipeNewPage = appSettings.swipeNewPage,
+                    )
+                    val dockSpace = if (minorVisible) WriterMinorBarThickness + 4.dp else 0.dp
+                    WriterViewportOverlay(
+                        viewport,
+                        modifier = Modifier.railInsets(
+                            start = { railWidth() },
+                            end = { dockInset() + if (minorDock == MinorDock.RIGHT) dockSpace else 0.dp },
+                        ).padding(bottom = if (minorDock == MinorDock.BOTTOM) dockSpace else 0.dp),
+                        compactBottom = selectedMajorTool == WriterMajorTool.READING || minorCollapsed,
+                        focus = focusMode,
                     )
                 }
                 shapeConfig?.let { config ->
@@ -585,7 +597,7 @@ fun WriterScreen(
                         ShapeOverlay(
                             config = config,
                             onComplete = { start, end ->
-                                surfaceRef.value?.let { surface ->
+                                viewport.surface?.let { surface ->
                                     vm.addShape(config, surface.viewToPage(start.x, start.y), surface.viewToPage(end.x, end.y))
                                 }
                             },
@@ -597,7 +609,7 @@ fun WriterScreen(
                 if (state.snip.phase != com.milknote.app.ui.writer.SnipPhase.IDLE) {
                     SnipOverlay(
                         state = state.snip,
-                        surface = { surfaceRef.value },
+                        surface = { viewport.surface },
                         onDrag = vm::snipDrag,
                         onRelease = vm::snipRelease,
                         onRectChanged = vm::snipRectChanged,
@@ -639,7 +651,7 @@ fun WriterScreen(
                 SelectionBar(
                     visible = state.selectionCount > 0 && state.snip.phase == SnipPhase.IDLE,
                     box = state.selectionBox,
-                    surface = surfaceRef.value,
+                    viewport = viewport,
                     availableWidthPx = constraints.maxWidth,
                     availableHeightPx = constraints.maxHeight,
                     canMoveUp = state.selectionCanMoveUp,
@@ -827,15 +839,8 @@ fun WriterScreen(
                 )
                 com.milknote.app.ui.common.MilkMenuDivider()
                 com.milknote.app.ui.common.MilkMenuRow(com.milknote.app.ui.common.MilkPanelAction(label = "素材", icon = MilkIcons.Shapes, onClick = { moreExpanded = false; setCentralPanel(WriterPanel.MATERIAL, true) }))
-                com.milknote.app.ui.common.MilkMenuRow(com.milknote.app.ui.common.MilkPanelAction(label = "学习视频", icon = MilkIcons.Video, onClick = { moreExpanded = false; openVideo() }))
+                com.milknote.app.ui.common.MilkMenuRow(MilkPanelAction(label = "插入本地视频", icon = MilkIcons.Video, onClick = { moreExpanded = false; openVideo() }))
                 com.milknote.app.ui.common.MilkMenuRow(com.milknote.app.ui.common.MilkPanelAction(label = "新建页面", icon = MilkIcons.PageAdd, onClick = { moreExpanded = false; openNewPage(state.currentPageId) }))
-                com.milknote.app.ui.common.MilkMenuRow(
-                    com.milknote.app.ui.common.MilkPanelAction(
-                        label = if (state.splitEnabled) "关闭双开分屏" else "双开分屏",
-                        icon = MilkIcons.SplitView,
-                        onClick = { moreExpanded = false; vm.toggleSplit() },
-                    ),
-                )
                 com.milknote.app.ui.common.MilkMenuRow(com.milknote.app.ui.common.MilkPanelAction(label = "清空本页手绘", icon = MilkIcons.ClearSweep, onClick = { moreExpanded = false; vm.clearPage(state.currentPageId) }))
                 com.milknote.app.ui.common.MilkMenuRow(com.milknote.app.ui.common.MilkPanelAction(label = "导出", icon = MilkIcons.Export, onClick = { moreExpanded = false; onOpenExport() }))
                 com.milknote.app.ui.common.MilkMenuRow(com.milknote.app.ui.common.MilkPanelAction(label = "命令面板", icon = MilkIcons.Search, onClick = { moreExpanded = false; onOpenPalette() }))
@@ -1156,7 +1161,7 @@ fun WriterScreen(
 private fun SelectionBar(
     visible: Boolean,
     box: com.milknote.ink.model.StrokeGeom.Box?,
-    surface: InkSurfaceView?,
+    viewport: WriterViewport,
     availableWidthPx: Int,
     availableHeightPx: Int,
     canMoveUp: Boolean,
@@ -1176,7 +1181,10 @@ private fun SelectionBar(
     val density = LocalDensity.current
     var menuSize by remember { mutableStateOf(IntSize.Zero) }
     var position by remember { mutableStateOf(IntOffset.Zero) }
+    val surface = viewport.surface
     if (visible && box != null && surface != null) {
+        // A pan/zoom changes screen coordinates without changing the selected page elements.
+        viewport.selectionRevision
         val (l, t) = surface.pageToView(box.l, box.t)
         val (r, b) = surface.pageToView(box.r, box.b)
         val gap = with(density) { 12.dp.roundToPx() }
@@ -1400,7 +1408,7 @@ private fun PaperCanvas(
     state: WriterUiState,
     dark: Boolean,
     penConnected: Boolean,
-    surfaceRef: androidx.compose.runtime.MutableState<InkSurfaceView?>,
+    viewport: WriterViewport,
     readingMode: Boolean,
     penHoldActions: Set<PenHoldAction>,
     swipeNewPage: Boolean = true,
@@ -1410,13 +1418,10 @@ private fun PaperCanvas(
     AndroidView(
         factory = { ctx ->
             InkSurfaceView(ctx).apply {
-                surfaceRef.value = this
+                viewport.attach(this)
                 inputInterceptor = ServiceLocator.penPort::onDispatchTouchEvent
-                onViewportChanged = vm::refreshSelectionOverlay
                 onPreviousPage = vm::previousPage
                 onNextPage = vm::nextPage
-                // 末页继续右滑自动新建页(设置 → 书写 可关闭)
-                onNextPageAtEnd = if (swipeNewPage) vm::appendPageAtEnd else null
                 // 按住+书写修饰(PEN-ADAPTATION §4.3):落笔瞬间同步查询
                 // 「主/副键按住」触发器 → 映射动作 → 套索圈选/临时橡皮
                 holdActionProvider = {
@@ -1441,12 +1446,13 @@ private fun PaperCanvas(
             view.penConnected = penConnected
             view.canTurnPrevious = state.canPreviousPage
             view.canTurnNext = state.canNextPage
+            view.onNextPageAtEnd = if (swipeNewPage) vm::appendPageAtEnd else null
             // 纸张尺寸+方向(旧笔记本缺字段 → A4 竖,几何与历史一致)
             val nb = state.notebook
             val (pw, ph) = nb?.pageMm(state.currentPageId, view.mmToPx) ?: (210f * view.mmToPx to 297f * view.mmToPx)
-            view.setPageSizePx(pw, ph)
+            view.bindPage(nb?.id.orEmpty(), state.currentPageId, pw, ph)
         },
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().testTag("writer-paper"),
     )
 }
 
@@ -1457,6 +1463,7 @@ private fun SplitPaperCanvas(
     state: WriterUiState,
     dark: Boolean,
     penConnected: Boolean,
+    viewport: WriterViewport,
     readingMode: Boolean,
     penHoldActions: Set<PenHoldAction>,
 ) {
@@ -1466,6 +1473,7 @@ private fun SplitPaperCanvas(
     AndroidView(
         factory = { ctx ->
             InkSurfaceView(ctx).apply {
+                viewport.attach(this)
                 inputInterceptor = ServiceLocator.penPort::onDispatchTouchEvent
                 onPreviousPage = { vm.stepSplitPage(-1) }
                 onNextPage = { vm.stepSplitPage(1) }
@@ -1484,7 +1492,7 @@ private fun SplitPaperCanvas(
             view.canTurnPrevious = state.splitPageIndex > 0
             view.canTurnNext = state.splitPageIndex >= 0 && state.splitPageIndex < state.splitPages.lastIndex
             val (pw, ph) = splitNb.pageMm(state.splitPageId, view.mmToPx)
-            view.setPageSizePx(pw, ph)
+            view.bindPage(splitNb.id, state.splitPageId, pw, ph)
         },
         modifier = Modifier.fillMaxSize().testTag("writer-split-paper"),
     )

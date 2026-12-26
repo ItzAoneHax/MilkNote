@@ -30,6 +30,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.collectAsState
+import com.milknote.app.ui.common.MilkSegmented
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,14 +81,15 @@ internal fun ChartCard(
     var copied by remember(block.source) { mutableStateOf(false) }
     var showSource by remember(block.source) { mutableStateOf(false) }
 
-    val chartKey = remember(block.source, block.title, block.type, block.yMin, block.yMax) {
-        listOf(block.source, block.title.orEmpty(), block.type.orEmpty(), block.yMin.orEmpty(), block.yMax.orEmpty())
-            .joinToString("\u0000")
-    }
+    var table by remember(block) { mutableStateOf(false) }
+    val revision = if (block.sourceKind.equals("quizHistory", ignoreCase = true)) {
+        learningStore?.revision?.collectAsState()?.value
+    } else null
     val state by produceState<ChartCardState>(
         initialValue = ChartCardState.Loading,
-        key1 = chartKey,
+        key1 = block, key2 = notebookId, key3 = revision,
     ) {
+        value = ChartCardState.Loading
         value = withContext(Dispatchers.Default) {
             val doc = if (block.sourceKind.equals("quizHistory", ignoreCase = true)) {
                 historyChartDocument(block, notebookId, learningStore)
@@ -189,28 +192,20 @@ internal fun ChartCard(
             MilkStatusBadge(text = doc.type.label, tone = MilkStatusTone.ACCENT, mono = true)
         }
 
-        Spacer(Modifier.height(MilkSpace.xs))
-        Text(
-            text = buildString {
-                append(doc.points.size).append(" 项")
-                if (doc.points.isNotEmpty()) {
-                    append(" · ")
-                    append(MiniChartSvgBuilder.formatValue(doc.minValue))
-                    append("–")
-                    append(MiniChartSvgBuilder.formatValue(doc.maxValue))
-                }
-                if (doc.yMin != null || doc.yMax != null) {
-                    append(" · 轴 ")
-                    append(doc.yMin?.let(MiniChartSvgBuilder::formatValue) ?: "自动")
-                    append("–")
-                    append(doc.yMax?.let(MiniChartSvgBuilder::formatValue) ?: "自动")
-                }
-            },
-            style = MilkText.monoMeta,
-            color = cs.onSurfaceVariant,
-        )
-
-        when (val current = state) {
+        if (doc.points.isNotEmpty() && !doc.hasError) {
+            Spacer(Modifier.height(MilkSpace.sm))
+            MilkSegmented(
+                options = listOf(false, true),
+                selected = table,
+                label = { if (it) "数据表" else "图表" },
+                onSelect = { table = it },
+                compact = true,
+            )
+        }
+        if (table && doc.points.isNotEmpty() && !doc.hasError) {
+            Spacer(Modifier.height(MilkSpace.sm))
+            StudyTable(remember(doc) { doc.toTable() })
+        } else when (val current = state) {
             ChartCardState.Loading -> {
                 Spacer(Modifier.height(MilkSpace.sm))
                 Text("正在生成图表…", style = MilkText.caption, color = cs.onSurfaceVariant)
@@ -257,11 +252,6 @@ internal fun ChartCard(
                 } else {
                     Text("预览图解码失败", style = MilkText.caption, color = cs.error)
                 }
-                Text(
-                    text = "${current.rendered.widthPx}×${current.rendered.heightPx} · 受控 SVG",
-                    style = MilkText.monoMeta,
-                    color = cs.onSurfaceVariant,
-                )
                 current.warnings.take(3).forEach { warning ->
                     Text(warning, style = MilkText.monoMicro, color = LocalMilkWarning.current)
                 }
@@ -282,7 +272,7 @@ internal fun ChartCard(
             horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs),
             verticalArrangement = Arrangement.spacedBy(MilkSpace.xs),
         ) {
-            onPreview?.let { preview ->
+            if (!table) onPreview?.let { preview ->
                 MilkInlineAction(
                     label = "预览",
                     onClick = {
@@ -297,7 +287,7 @@ internal fun ChartCard(
                     enabled = readyState != null,
                 )
             }
-            onInsert?.let { insert ->
+            if (!table) onInsert?.let { insert ->
                 MilkInlineAction(
                     label = "插入当前页",
                     onClick = {
@@ -310,16 +300,6 @@ internal fun ChartCard(
                 )
             }
             MilkInlineAction(
-                label = if (copied) "已复制" else "复制 DSL",
-                onClick = {
-                    clipboard.setText(AnnotatedString(chartDsl(block)))
-                    copied = true
-                },
-                icon = if (copied) MilkIcons.Check else MilkIcons.Copy,
-                tone = if (copied) MilkInlineTone.SUCCESS else MilkInlineTone.NEUTRAL,
-                minWidth = 92.dp,
-            )
-            MilkInlineAction(
                 label = if (showSource) "收起源" else "查看源",
                 onClick = { showSource = !showSource },
                 icon = MilkIcons.Article,
@@ -329,6 +309,15 @@ internal fun ChartCard(
         if (showSource) {
             Spacer(Modifier.height(MilkSpace.sm))
             HorizontalDivider(color = cs.outline.copy(alpha = 0.5f))
+            MilkInlineAction(
+                label = if (copied) "已复制" else "复制 DSL",
+                onClick = {
+                    clipboard.setText(AnnotatedString(chartDsl(block)))
+                    copied = true
+                },
+                icon = if (copied) MilkIcons.Check else MilkIcons.Copy,
+                tone = if (copied) MilkInlineTone.SUCCESS else MilkInlineTone.NEUTRAL,
+            )
             Spacer(Modifier.height(MilkSpace.xs))
             Box(
                 Modifier

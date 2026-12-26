@@ -11,6 +11,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -238,6 +239,23 @@ fun PaperColorSelector(selected: String, onSelect: (String) -> Unit, modifier: M
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+internal fun CoverColorSelector(selected: String, onSelect: (String) -> Unit) {
+    MilkSectionLabel("封面色")
+    FlowRow(Modifier.fillMaxWidth().selectableGroup()) {
+        COVER_COLORS.forEach { hex ->
+            MilkColorDot(
+                color = Color(android.graphics.Color.parseColor(hex)),
+                selected = selected.equals(hex, ignoreCase = true),
+                onClick = { onSelect(hex) },
+                contentDescription = "封面色 ${coverColorName(hex)}",
+                dotSize = 20.dp,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 fun NotebookAdvancedOptions(
     pageSize: String,
     onPageSize: (String) -> Unit,
@@ -254,26 +272,38 @@ fun NotebookAdvancedOptions(
         Spacer(Modifier.height(8.dp))
         PaperColorSelector(selected = paperColor, onSelect = onPaperColor)
         Spacer(Modifier.height(18.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Column(Modifier.weight(1f)) {
-                MilkSectionLabel("尺寸")
-                Spacer(Modifier.height(8.dp))
-                MilkSegmented(
-                    options = PAGE_SIZES_MM.keys.toList(),
-                    selected = pageSize,
-                    label = { it },
-                    onSelect = onPageSize,
-                )
-            }
-            Column(Modifier.weight(1f)) {
-                MilkSectionLabel("方向")
-                Spacer(Modifier.height(8.dp))
-                MilkSegmented(
-                    options = PAGE_ORIENTATIONS.map { it.first },
-                    selected = orientation,
-                    label = { id -> PAGE_ORIENTATIONS.firstOrNull { it.first == id }?.second ?: id },
-                    onSelect = onOrientation,
-                )
+        val sizePicker: @Composable () -> Unit = {
+            MilkSectionLabel("尺寸")
+            Spacer(Modifier.height(8.dp))
+            MilkSegmented(
+                options = PAGE_SIZES_MM.keys.toList(),
+                selected = pageSize,
+                label = { it },
+                onSelect = onPageSize,
+            )
+        }
+        val orientationPicker: @Composable () -> Unit = {
+            MilkSectionLabel("方向")
+            Spacer(Modifier.height(8.dp))
+            MilkSegmented(
+                options = PAGE_ORIENTATIONS.map { it.first },
+                selected = orientation,
+                label = { id -> PAGE_ORIENTATIONS.firstOrNull { it.first == id }?.second ?: id },
+                onSelect = onOrientation,
+            )
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth < 420.dp) {
+                Column {
+                    sizePicker()
+                    Spacer(Modifier.height(16.dp))
+                    orientationPicker()
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(Modifier.weight(1f)) { sizePicker() }
+                    Column(Modifier.weight(1f)) { orientationPicker() }
+                }
             }
         }
         Spacer(Modifier.height(18.dp))
