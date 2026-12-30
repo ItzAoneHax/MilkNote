@@ -3,6 +3,7 @@ package com.milknote.app.ui.writer
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +28,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.milknote.app.ui.common.MilkButton
 import com.milknote.app.ui.common.MilkCenterPanel
+import com.milknote.app.ui.theme.LocalMilkDark
 import com.milknote.app.ui.theme.LocalMilkMotion
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
 import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
@@ -51,8 +54,14 @@ internal fun ToolSettingsPanel(
     MilkCenterPanel(
         title = title, onDismiss = onDismiss, maxWidth = 460.dp, maxHeight = 760.dp,
         icon = {
+            val cs = MaterialTheme.colorScheme
+            val dark = LocalMilkDark.current
+            val iconShape = RoundedCornerShape(MilkRadius.sm)
             Box(
-                Modifier.size(34.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MilkRadius.sm)),
+                Modifier
+                    .size(34.dp)
+                    .background(if (dark) LocalMilkSurfaceElevated.current else cs.surfaceVariant, iconShape)
+                    .border(0.75.dp, cs.outline.copy(alpha = 0.7f), iconShape),
                 contentAlignment = Alignment.Center,
             ) { RealPenIcon(tool, color, modifier = Modifier.size(20.dp)) }
         },

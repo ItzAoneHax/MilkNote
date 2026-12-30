@@ -1,8 +1,9 @@
 package com.milknote.app.ui.agent
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,12 +32,15 @@ import androidx.compose.ui.unit.dp
 import com.milknote.app.agent.LearningState
 import com.milknote.app.agent.LearningStore
 import com.milknote.app.di.ServiceLocator
+import com.milknote.app.ui.common.MilkHairlineDivider
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkInlineAction
 import com.milknote.app.ui.common.MilkInlineTone
-import com.milknote.app.ui.common.MilkStatusBadge
 import com.milknote.app.ui.common.MilkStatusTone
+import com.milknote.app.ui.theme.LocalMilkMotion
+import com.milknote.app.ui.theme.LocalMilkSuccess
 import com.milknote.app.ui.theme.LocalMilkWarning
+import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
@@ -57,7 +60,7 @@ internal fun LessonCard(
     onGate: ((LessonGateView) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(MilkRadius.lg)
+    val success = LocalMilkSuccess.current
     val doc = remember(block.source, block.title, block.course, block.progress) {
         LessonDsl.parse(block.source, block.title, block.course, block.progress)
     }
@@ -73,59 +76,26 @@ internal fun LessonCard(
     val view = remember(doc, state) { LessonDsl.merge(doc, state) }
     val gate = view.gate
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .border(1.dp, cs.outline.copy(alpha = 0.75f), shape)
-            .background(cs.surface)
-            .padding(MilkSpace.md),
+    StudyCardShell(
+        icon = MilkIcons.Book,
+        title = view.title,
+        badgeText = if (loaded) "${view.progress}%" else "载入",
+        badgeTone = if (view.progress >= 100) MilkStatusTone.SUCCESS else MilkStatusTone.ACCENT,
+        subtitle = "课程 ${view.courseId} · ${view.items.count { it.done }}/${view.items.size} 讲",
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = MilkIcons.Book,
-                contentDescription = null,
-                tint = cs.primary,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(MilkSpace.sm))
-            Text(
-                text = view.title,
-                style = MilkText.rowTitle,
-                color = cs.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(MilkSpace.xs))
-            MilkStatusBadge(
-                text = if (loaded) "${view.progress}%" else "载入",
-                tone = if (view.progress >= 100) MilkStatusTone.SUCCESS else MilkStatusTone.ACCENT,
-                mono = true,
-            )
-        }
-        Spacer(Modifier.height(MilkSpace.xxs))
-        Text(
-            text = "课程 ${view.courseId} · ${view.items.count { it.done }}/${view.items.size} 讲",
-            style = MilkText.monoMeta,
-            color = cs.onSurfaceVariant,
-        )
         Spacer(Modifier.height(MilkSpace.sm))
         ProgressBar(progress = view.progress)
         Spacer(Modifier.height(MilkSpace.sm))
 
         view.items.forEachIndexed { index, item ->
             if (index > 0) {
-                HorizontalDivider(
-                    color = cs.outline.copy(alpha = 0.25f),
-                    modifier = Modifier.padding(vertical = MilkSpace.xs),
-                )
+                MilkHairlineDivider(Modifier.padding(vertical = MilkSpace.xs))
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = if (item.done) MilkIcons.CheckCircle else MilkIcons.ChevronRight,
                     contentDescription = if (item.done) "已完成" else "未完成",
-                    tint = if (item.done) cs.primary else cs.onSurfaceVariant,
+                    tint = if (item.done) success else cs.onSurfaceVariant,
                     modifier = Modifier.size(16.dp),
                 )
                 Spacer(Modifier.width(MilkSpace.xs))
@@ -165,7 +135,7 @@ internal fun LessonCard(
 
         gate?.let { gateView ->
             Spacer(Modifier.height(MilkSpace.sm))
-            HorizontalDivider(color = cs.outline.copy(alpha = 0.35f))
+            MilkHairlineDivider()
             Spacer(Modifier.height(MilkSpace.sm))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -179,7 +149,7 @@ internal fun LessonCard(
                     Text(
                         text = gateView.reason,
                         style = MilkText.monoMicro,
-                        color = if (gateView.unlocked) cs.primary else cs.onSurfaceVariant,
+                        color = if (gateView.unlocked) success else cs.onSurfaceVariant,
                     )
                 }
                 Spacer(Modifier.width(MilkSpace.sm))
@@ -199,20 +169,26 @@ internal fun LessonCard(
 @Composable
 private fun ProgressBar(progress: Int) {
     val cs = MaterialTheme.colorScheme
-    val fraction = (progress.coerceIn(0, 100)) / 100f
+    val success = LocalMilkSuccess.current
+    val reduced = LocalMilkMotion.current
+    val fraction by animateFloatAsState(
+        targetValue = (progress.coerceIn(0, 100)) / 100f,
+        animationSpec = if (reduced) snap() else tween(MilkMotion.enter, easing = MilkMotion.EaseOut),
+        label = "lessonProgress",
+    )
     Box(
         Modifier
             .fillMaxWidth()
             .height(6.dp)
             .clip(RoundedCornerShape(MilkRadius.pill))
-            .background(cs.outline.copy(alpha = 0.25f)),
+            .background(cs.outline.copy(alpha = 0.28f)),
     ) {
         Box(
             Modifier
                 .fillMaxWidth(fraction)
                 .height(6.dp)
                 .clip(RoundedCornerShape(MilkRadius.pill))
-                .background(if (progress >= 100) cs.primary else cs.tertiary),
+                .background(if (progress >= 100) success else cs.primary),
         )
     }
 }

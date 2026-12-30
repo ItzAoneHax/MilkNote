@@ -2,7 +2,6 @@ package com.milknote.app.ui.agent
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,12 +11,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,19 +34,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.milknote.app.agent.LearningAttempt
 import com.milknote.app.agent.LearningScore
 import com.milknote.app.agent.LearningStore
 import com.milknote.app.agent.QuizAnswerStore
 import com.milknote.app.di.ServiceLocator
+import com.milknote.app.ui.common.MilkHairlineDivider
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkInlineAction
 import com.milknote.app.ui.common.MilkInlineTone
 import com.milknote.app.ui.common.MilkStatusBadge
 import com.milknote.app.ui.common.MilkStatusTone
 import com.milknote.app.ui.common.MilkTextField
+import com.milknote.app.ui.theme.LocalMilkSuccess
 import com.milknote.app.ui.theme.LocalMilkWarning
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
@@ -71,7 +74,6 @@ internal fun QuizCard(
     onSubmitSummary: ((String) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(MilkRadius.lg)
     val doc = remember(block.source, block.title, block.total, block.mode, block.pass, block.course, block.quizId, block.module) {
         QuizDsl.parse(
             source = block.source,
@@ -215,43 +217,28 @@ internal fun QuizCard(
         answers = answers + (question.number to next)
     }
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .border(1.dp, cs.outline.copy(alpha = 0.75f), shape)
-            .background(cs.surface)
-            .padding(MilkSpace.md),
+    StudyCardShell(
+        icon = MilkIcons.CheckBoxChecked,
+        title = doc.title,
+        badgeText = if (submitted) "得分 $score/$maxScore" else "满分 $maxScore",
+        badgeTone = when {
+            !submitted -> MilkStatusTone.ACCENT
+            score == maxScore -> MilkStatusTone.SUCCESS
+            score > 0 -> MilkStatusTone.WARNING
+            else -> MilkStatusTone.DANGER
+        },
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = MilkIcons.CheckBoxChecked,
-                contentDescription = null,
-                tint = cs.primary,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(MilkSpace.sm))
+        Spacer(Modifier.height(MilkSpace.xs))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(MilkSpace.sm),
+            verticalArrangement = Arrangement.spacedBy(MilkSpace.xxs),
+        ) {
             Text(
-                text = doc.title,
-                style = MilkText.rowTitle,
-                color = cs.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(MilkSpace.xs))
-            MilkStatusBadge(
-                text = if (submitted) "得分 $score/$maxScore" else "满分 $maxScore",
-                tone = when {
-                    !submitted -> MilkStatusTone.ACCENT
-                    score == maxScore -> MilkStatusTone.SUCCESS
-                    score > 0 -> MilkStatusTone.WARNING
-                    else -> MilkStatusTone.DANGER
-                },
-                mono = true,
+                text = "已答 $answeredCount/${validQuestions.size}",
+                style = MilkText.monoMeta,
+                color = cs.onSurfaceVariant,
             )
             if (doc.mode == QuizMode.EXAM) {
-                Spacer(Modifier.width(MilkSpace.xxs))
                 MilkStatusBadge(
                     text = if (submitted) {
                         if (doc.passed(score)) "已通过" else "未通过"
@@ -266,17 +253,7 @@ internal fun QuizCard(
                     mono = true,
                 )
             }
-        }
-
-        Spacer(Modifier.height(MilkSpace.xs))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "已答 $answeredCount/${validQuestions.size}",
-                style = MilkText.monoMeta,
-                color = cs.onSurfaceVariant,
-            )
             if (doc.invalidCount > 0) {
-                Spacer(Modifier.width(MilkSpace.sm))
                 Text(
                     text = "${doc.invalidCount} 题格式有误",
                     style = MilkText.monoMeta,
@@ -284,7 +261,6 @@ internal fun QuizCard(
                 )
             }
             if (doc.declaredTotal != null && doc.declaredTotal != maxScore) {
-                Spacer(Modifier.width(MilkSpace.sm))
                 Text(
                     text = "标注总分 ${doc.declaredTotal}",
                     style = MilkText.monoMeta,
@@ -325,11 +301,11 @@ internal fun QuizCard(
 
         if (!loaded) {
             Spacer(Modifier.height(MilkSpace.sm))
-            Text("正在载入答题记录…", style = MilkText.caption, color = cs.onSurfaceVariant)
+            StudyCardLoadingSkeleton("正在载入答题记录…")
         } else {
             doc.questions.forEach { question ->
                 Spacer(Modifier.height(MilkSpace.sm))
-                HorizontalDivider(color = cs.outline.copy(alpha = 0.35f))
+                MilkHairlineDivider()
                 Spacer(Modifier.height(MilkSpace.sm))
                 QuizQuestionBlock(
                     question = question,
@@ -413,6 +389,7 @@ private fun QuizQuestionBlock(
     onFill: (String) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val success = LocalMilkSuccess.current
     val correct = submitted && QuizDsl.isCorrect(question, answer)
     val invalid = question.error != null
 
@@ -431,7 +408,7 @@ private fun QuizQuestionBlock(
             Icon(
                 imageVector = if (correct) MilkIcons.CheckCircle else MilkIcons.ErrorCircle,
                 contentDescription = if (correct) "正确" else "错误",
-                tint = if (correct) cs.primary else cs.error,
+                tint = if (correct) success else cs.error,
                 modifier = Modifier.size(16.dp),
             )
         }
@@ -461,32 +438,47 @@ private fun QuizQuestionBlock(
                 val isCorrectOption = submitted && isCorrectOption(question, option.label)
                 val isWrongPick = submitted && isSelected && !isCorrectOption
                 val border = when {
-                    isCorrectOption -> cs.primary
+                    isCorrectOption -> success
                     isWrongPick -> cs.error
                     isSelected -> cs.primary
-                    else -> cs.outline.copy(alpha = 0.55f)
+                    else -> cs.outline.copy(alpha = 0.6f)
                 }
                 val background = when {
-                    isCorrectOption -> cs.primary.copy(alpha = 0.08f)
+                    isCorrectOption -> success.copy(alpha = 0.10f)
                     isWrongPick -> cs.error.copy(alpha = 0.08f)
-                    isSelected -> cs.primary.copy(alpha = 0.06f)
+                    isSelected -> cs.primary.copy(alpha = 0.07f)
                     else -> Color.Transparent
                 }
                 val shape = RoundedCornerShape(MilkRadius.md)
+                val interactionMod = if (question.kind == QuizKind.MULTIPLE) {
+                    Modifier.toggleable(
+                        value = isSelected,
+                        enabled = !submitted,
+                        role = Role.Checkbox,
+                        onValueChange = { onSelect(option.label) },
+                    )
+                } else {
+                    Modifier.selectable(
+                        selected = isSelected,
+                        enabled = !submitted,
+                        role = Role.RadioButton,
+                        onClick = { onSelect(option.label) },
+                    )
+                }
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp)
+                        .padding(top = 5.dp)
                         .clip(shape)
                         .background(background)
                         .border(1.dp, border, shape)
-                        .clickable(enabled = !submitted) { onSelect(option.label) }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.Top,
+                        .then(interactionMod)
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         Modifier
-                            .padding(top = 2.dp)
                             .size(17.dp)
                             .clip(if (question.kind == QuizKind.MULTIPLE) RoundedCornerShape(4.dp) else CircleShape)
                             .border(1.5.dp, border, if (question.kind == QuizKind.MULTIPLE) RoundedCornerShape(4.dp) else CircleShape)
@@ -502,7 +494,7 @@ private fun QuizQuestionBlock(
                             )
                         }
                     }
-                    Spacer(Modifier.width(MilkSpace.xs))
+                    Spacer(Modifier.width(MilkSpace.sm))
                     val rich = option.text.contains('$') ||
                         option.text.contains("\\(") ||
                         option.text.contains("\\[") ||

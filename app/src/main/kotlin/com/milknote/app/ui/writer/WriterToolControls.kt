@@ -128,18 +128,30 @@ internal fun WriterControl(
     content: @Composable () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val reduced = LocalMilkMotion.current
+    val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     val focused by interaction.collectIsFocusedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && enabled && !reduced) 0.94f else 1f,
+        animationSpec = if (reduced) snap() else tween(MilkMotion.press, easing = MilkMotion.EaseOut),
+        label = "writerControlPress",
+    )
     val container by animateColorAsState(
         targetValue = if (active) cs.primary.copy(alpha = 0.16f) else Color.Transparent,
-        animationSpec = if (LocalMilkMotion.current) snap() else MilkMotion.colorSpec(),
+        animationSpec = if (reduced) snap() else MilkMotion.colorSpec(),
         label = "writerControlSelection",
     )
     val indication = LocalIndication.current
+    val handleClick: () -> Unit = {
+        if (selectedSemantics == false) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onClick()
+    }
     val input = if (selectedSemantics == null) {
-        Modifier.clickable(interaction, indication, enabled, role = Role.Button, onClick = onClick)
+        Modifier.clickable(interaction, indication, enabled, role = Role.Button, onClick = handleClick)
     } else {
-        Modifier.selectable(selectedSemantics, interaction, indication, enabled, role = Role.RadioButton, onClick = onClick)
+        Modifier.selectable(selectedSemantics, interaction, indication, enabled, role = Role.RadioButton, onClick = handleClick)
     }
     Box(
         Modifier
@@ -152,7 +164,11 @@ internal fun WriterControl(
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size(38.dp).alpha(if (enabled) 1f else 0.38f).background(container, CircleShape),
+            Modifier
+                .size(38.dp)
+                .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+                .alpha(if (enabled) 1f else 0.38f)
+                .background(container, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             content()
@@ -167,6 +183,7 @@ internal fun RealPenIcon(
     color: Long,
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
+    bodyTint: Color = MaterialTheme.colorScheme.onSurface,
 ) {
     val cs = MaterialTheme.colorScheme
     val dark = LocalMilkDark.current
@@ -189,8 +206,8 @@ internal fun RealPenIcon(
     }
     val rawColor = Color(color.toInt())
     val accentTint = when {
-        dark && rawColor.luminance() < 0.08f -> cs.primary
-        !dark && rawColor.luminance() > 0.88f -> cs.primary
+        dark && rawColor.luminance() < 0.08f -> bodyTint
+        !dark && rawColor.luminance() > 0.88f -> cs.onSurfaceVariant
         else -> rawColor
     }
     val alpha = if (enabled) 1f else 0.45f
@@ -199,7 +216,7 @@ internal fun RealPenIcon(
             imageVector = baseIcon,
             contentDescription = null,
             modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha },
-            tint = cs.onSurface,
+            tint = bodyTint,
         )
         accentIcon?.let {
             Icon(

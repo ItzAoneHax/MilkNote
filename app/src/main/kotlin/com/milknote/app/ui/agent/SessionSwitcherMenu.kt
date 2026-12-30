@@ -5,6 +5,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,6 +54,8 @@ import com.milknote.app.ui.common.MilkTextField
 import com.milknote.app.ui.common.formatRelative
 import com.milknote.app.ui.common.milkGlassRim
 import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkPureBlack
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
@@ -90,7 +94,7 @@ fun SessionSwitcherMenu(
     val offsetY = with(density) { anchorHeight.roundToPx() }
     val dark = LocalMilkDark.current
     val screenWidth = LocalConfiguration.current.screenWidthDp.dp
-    val panelWidth = minOf(380.dp, maxOf(340.dp, screenWidth - 32.dp))
+    val panelWidth = minOf(380.dp, maxOf(296.dp, screenWidth - 24.dp))
     val shape = RoundedCornerShape(MilkRadius.xl)
 
     val filtered = remember(state.sessions, state.boundPage, scope, query, pageIds) {
@@ -232,6 +236,8 @@ fun SessionSwitcherMenu(
             title = "删除该会话？",
             body = "「${target.summary.ifBlank { target.fallbackPreview.ifBlank { "空白会话" } }}」及未被其它会话引用的附件将一并删除，无法恢复。",
             confirmLabel = "删除",
+            destructive = true,
+            icon = MilkIcons.Trash,
             onDismiss = { pendingDelete = null },
             onConfirm = {
                 pendingDelete = null
@@ -242,6 +248,7 @@ fun SessionSwitcherMenu(
 }
 
 /** 会话卡片:摘要 + 上下文/速度胶囊 + 元信息行 + 刷新/删除 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SessionCard(
     item: SessionListItem,
@@ -253,7 +260,11 @@ private fun SessionCard(
     onDelete: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val pureBlack = LocalMilkPureBlack.current
+    val elevated = LocalMilkSurfaceElevated.current
     val shape = RoundedCornerShape(MilkRadius.lg)
+    val idleBg = if (dark) elevated.copy(alpha = if (pureBlack) 0.92f else 0.72f) else cs.surface
     val headline = when {
         item.summary.isNotBlank() -> item.summary
         item.summaryGenerating -> "总结生成中…"
@@ -269,10 +280,10 @@ private fun SessionCard(
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(if (item.isCurrent) cs.primary.copy(alpha = 0.06f) else cs.surface)
+            .background(if (item.isCurrent) cs.primary.copy(alpha = 0.08f) else idleBg)
             .border(1.dp, if (item.isCurrent) cs.primary.copy(alpha = 0.45f) else cs.outline, shape)
             .clickable(onClick = onSwitch)
-            .padding(start = MilkSpace.md, top = 10.dp, end = MilkSpace.xs, bottom = MilkSpace.sm),
+            .padding(start = MilkSpace.md, top = 10.dp, end = MilkSpace.xs, bottom = MilkSpace.xs),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             Text(
@@ -292,7 +303,10 @@ private fun SessionCard(
         }
 
         Spacer(Modifier.height(MilkSpace.xs))
-        Row(horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs),
+            verticalArrangement = Arrangement.spacedBy(MilkSpace.xxs),
+        ) {
             MilkStatusBadge(
                 text = formatSessionContext(item.metrics.contextTokens, contextWindowK),
                 tone = MilkStatusTone.NEUTRAL,
@@ -320,17 +334,18 @@ private fun SessionCard(
                 contentDescription = "生成总结",
                 onClick = onRegenerate,
                 enabled = !item.summaryGenerating && item.metrics.messageCount >= 2,
-                iconSize = 15.dp,
-                visualSize = 28.dp,
-                touchSize = 32.dp,
+                iconSize = 16.dp,
+                visualSize = 32.dp,
+                touchSize = 44.dp,
             )
             MilkIconButton(
                 imageVector = MilkIcons.Trash,
                 contentDescription = "删除会话",
                 onClick = onDelete,
-                iconSize = 15.dp,
-                visualSize = 28.dp,
-                touchSize = 32.dp,
+                tint = cs.error,
+                iconSize = 16.dp,
+                visualSize = 32.dp,
+                touchSize = 44.dp,
             )
         }
     }

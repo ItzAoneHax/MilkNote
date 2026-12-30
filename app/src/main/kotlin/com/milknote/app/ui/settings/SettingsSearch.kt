@@ -1,5 +1,6 @@
 package com.milknote.app.ui.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,10 +19,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.milknote.app.ui.common.MilkEmptyState
 import com.milknote.app.ui.common.MilkIconButton
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.theme.MilkSpace
@@ -132,35 +135,42 @@ internal fun SettingsSearchResults(
     val results = remember(query, entries) { searchSettings(entries, query) }
     val listState = rememberLazyListState()
     LaunchedEffect(query) { listState.scrollToItem(0) }
+    val verticalPadding = if (horizontalPadding >= 28.dp) 28.dp else MilkSpace.xl
     LazyColumn(
         modifier = modifier.testTag("settings-search-results"),
         state = listState,
-        contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = MilkSpace.xl),
+        contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = verticalPadding),
         verticalArrangement = Arrangement.spacedBy(MilkSpace.sm),
     ) {
         item {
-            SettingsPageHeader("搜索结果")
+            SettingsPageHeader(
+                title = "搜索结果",
+                subtitle = if (results.isEmpty()) null else "找到 ${results.size} 项",
+            )
             if (results.isEmpty()) {
-                Text(
-                    "未找到匹配的设置",
-                    style = MilkText.body,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = MilkSpace.sm).semantics {
-                        liveRegion = LiveRegionMode.Polite
-                    },
+                MilkEmptyState(
+                    title = "未找到匹配的设置",
+                    description = "换一个关键词，或从导航切换分类查找",
+                    icon = MilkIcons.SearchOff,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
         }
         items(results, key = { it.id }) { entry ->
+            val pageTitle = settingsPageLabel(entry.page)
+            val crumb = if (entry.section.isNullOrBlank()) pageTitle else "$pageTitle · ${entry.section}"
             SettingsCard {
                 Row(
-                    Modifier.fillMaxWidth().padding(start = MilkSpace.lg, end = MilkSpace.xs, top = MilkSpace.xs),
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) { onOpenPage(entry.page) }
+                        .padding(start = MilkSpace.lg, end = MilkSpace.xs, top = MilkSpace.xs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f).padding(vertical = MilkSpace.sm)) {
                         Text(entry.title, style = MilkText.rowTitle, color = MaterialTheme.colorScheme.onSurface)
                         Text(
-                            settingsPageLabel(entry.page),
+                            crumb,
                             style = MilkText.caption,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 2.dp),
@@ -168,7 +178,7 @@ internal fun SettingsSearchResults(
                     }
                     MilkIconButton(
                         imageVector = MilkIcons.ChevronRight,
-                        contentDescription = "前往${settingsPageLabel(entry.page)}：${entry.title}",
+                        contentDescription = "前往$pageTitle：${entry.title}",
                         onClick = { onOpenPage(entry.page) },
                     )
                 }
@@ -177,7 +187,7 @@ internal fun SettingsSearchResults(
                         it,
                         style = MilkText.caption,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = MilkSpace.lg, end = MilkSpace.lg, bottom = 8.dp),
+                        modifier = Modifier.padding(start = MilkSpace.lg, end = MilkSpace.lg, bottom = MilkSpace.sm),
                     )
                 }
                 entry.editor?.let { editor ->

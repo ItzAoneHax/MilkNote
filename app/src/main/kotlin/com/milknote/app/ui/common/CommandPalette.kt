@@ -1,6 +1,7 @@
 package com.milknote.app.ui.common
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -13,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,12 +43,16 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkMotion
 import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkScrim
+import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
 
 /** 命令面板条目(⌘K) */
@@ -80,12 +87,14 @@ fun CommandPalette(
     LaunchedEffect(filtered.size) { selected = selected.coerceIn(0, (filtered.size - 1).coerceAtLeast(0)) }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val reduced = LocalMilkMotion.current
 
     Column(
         Modifier
             .widthIn(max = 560.dp)
             .fillMaxWidth()
-            .padding(horizontal = 32.dp)
+            .padding(horizontal = MilkSpace.lg)
             .milkDialogSurface()
             .onKeyEvent { ev ->
                 when {
@@ -109,7 +118,7 @@ fun CommandPalette(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                .padding(start = MilkSpace.lg, end = MilkSpace.xs, top = MilkSpace.xs, bottom = MilkSpace.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(MilkIcons.Search, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
@@ -119,7 +128,7 @@ fun CommandPalette(
                     Text(
                         "搜索笔记、卡片或命令…",
                         style = MilkText.rowTitle.copy(fontWeight = FontWeight.Normal),
-                        color = cs.onSurfaceVariant.copy(alpha = 0.6f),
+                        color = cs.onSurfaceVariant.copy(alpha = 0.82f),
                     )
                 }
                 MilkTextInput(
@@ -134,12 +143,12 @@ fun CommandPalette(
                 )
             }
             if (query.isNotEmpty()) {
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(MilkSpace.xxs))
                 Box(
                     Modifier
-                        .size(28.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
-                        .clickable {
+                        .clickable(role = Role.Button) {
                             query = ""
                             selected = 0
                         },
@@ -149,30 +158,28 @@ fun CommandPalette(
                         MilkIcons.Close,
                         contentDescription = "清除搜索",
                         tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier.size(15.dp),
                     )
                 }
             }
-            Spacer(Modifier.width(6.dp))
-            Box(
-                Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(MilkRadius.sm))
-                    .clickable(onClick = onDismiss),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(MilkIcons.Close, contentDescription = "关闭", tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
-            }
+            MilkIconButton(
+                imageVector = MilkIcons.Close,
+                contentDescription = "关闭",
+                onClick = onDismiss,
+                iconSize = 18.dp,
+                touchSize = 44.dp,
+                visualSize = 36.dp,
+            )
         }
         HorizontalDivider(color = cs.outline)
 
-        // 结果列表(DESIGN-V2 pal-row:44dp,选中 = 强调色淡底 + 强调色字;可滚动)
+        // 结果列表(DESIGN-V2 pal-row:48dp,选中 = 强调色淡底 + 强调色字;全量可滚动)
         Column(
             Modifier
                 .fillMaxWidth()
                 .heightIn(max = 340.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(6.dp),
+                .padding(MilkSpace.xs),
         ) {
             if (filtered.isEmpty()) {
                 MilkEmptyState(
@@ -181,33 +188,36 @@ fun CommandPalette(
                     icon = MilkIcons.SearchOff,
                 )
             } else {
-                filtered.take(12).forEachIndexed { index, item ->
+                filtered.forEachIndexed { index, item ->
                     val previousSection = filtered.getOrNull(index - 1)?.section
                     if (!searching && item.section.isNotBlank() && item.section != previousSection) {
                         Text(
                             item.section,
                             style = MilkText.eyebrow,
                             color = cs.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 3.dp),
+                            modifier = Modifier.padding(start = MilkSpace.md, top = MilkSpace.sm, bottom = 3.dp),
                         )
                     }
                     val sel = index == selected
+                    val reveal = remember(item.id) { BringIntoViewRequester() }
+                    LaunchedEffect(sel) { if (sel) reveal.bringIntoView() }
                     val rowBg by animateColorAsState(
-                        if (sel) cs.primary.copy(alpha = 0.09f) else Color.Transparent,
-                        MilkMotion.colorSpec(), label = "palRowBg",
+                        if (sel) cs.primary.copy(alpha = if (dark) 0.16f else 0.09f) else Color.Transparent,
+                        if (reduced) snap() else MilkMotion.colorSpec(), label = "palRowBg",
                     )
                     val rowFg = if (sel) cs.primary else cs.onSurface
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .bringIntoViewRequester(reveal)
                             .clip(RoundedCornerShape(MilkRadius.sm))
                             .background(rowBg)
-                            .clickable {
+                            .clickable(role = Role.Button) {
                                 item.action()
                                 onDismiss()
                             }
-                            .heightIn(min = 44.dp)
-                            .padding(horizontal = 12.dp),
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = MilkSpace.md),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         item.icon?.let {

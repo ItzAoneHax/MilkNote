@@ -3,6 +3,7 @@ package com.milknote.app.ui.settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -30,9 +31,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
@@ -56,6 +62,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import com.milknote.app.ui.common.MilkChip
 import com.milknote.app.ui.common.MilkChoicePanel
 import com.milknote.app.ui.common.MilkFilterChip
+import com.milknote.app.ui.common.MilkHairlineDivider
 import com.milknote.app.ui.common.MilkIconButton
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkKeyCap
@@ -71,6 +80,7 @@ import com.milknote.app.ui.common.MilkSwitch
 import com.milknote.app.ui.common.MilkTextField
 import com.milknote.app.ui.common.milkEdgeHairline
 import com.milknote.app.ui.common.softClickable
+import com.milknote.app.ui.theme.LocalMilkDark
 import com.milknote.app.ui.theme.LocalMilkMotion
 import com.milknote.app.ui.theme.LocalMilkSuccess
 import com.milknote.app.ui.theme.LocalMilkWarning
@@ -101,7 +111,7 @@ internal val SETTINGS_NAV_GROUPS: List<Pair<String, List<SettingsNavItem>>> = li
     ),
     "设备" to listOf(
         SettingsNavItem("pen", "触控笔", MilkIcons.Stylus),
-        SettingsNavItem("shortcuts", "手势按键", MilkIcons.Keyboard),
+        SettingsNavItem("shortcuts", "手势与快捷键", MilkIcons.Keyboard),
     ),
     "AI 教师" to listOf(
         SettingsNavItem("agent", "模型与隐私", MilkIcons.Sparkle),
@@ -172,6 +182,7 @@ internal fun SettingsNavRail(
             Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
+                .selectableGroup()
                 .padding(horizontal = MilkSpace.sm),
         ) {
             SETTINGS_NAV_GROUPS.forEach { (group, items) ->
@@ -187,6 +198,8 @@ internal fun SettingsNavRail(
                     }
                 }
             }
+            Spacer(Modifier.height(MilkSpace.md))
+            MilkHairlineDivider(startIndent = 10.dp, endIndent = 10.dp)
             // 版本底脚随列表滚动:矮窗口下不会与最后一项抢位置,也不会把行切一半
             Text(
                 versionLine,
@@ -194,36 +207,44 @@ internal fun SettingsNavRail(
                 color = cs.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 10.dp, top = MilkSpace.lg, bottom = MilkSpace.md),
+                modifier = Modifier.padding(start = 10.dp, top = MilkSpace.md, bottom = MilkSpace.md),
             )
         }
     }
 }
 
-/** 侧栏一项:40dp 行 + 18dp 线性图标 + 行标题;选中 = 强调色淡底 + 强调色字 */
+/** 侧栏一项:48dp 舒适命中 + 18dp 线性图标 + 行标题;选中 = 强调色淡底 + 强调色字 + Tab 语义 */
 @Composable
 private fun SettingsNavRow(item: SettingsNavItem, active: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val reduced = LocalMilkMotion.current
+    val colorSpec = if (reduced) snap<Color>() else MilkMotion.colorSpec<Color>()
     val bg by animateColorAsState(
-        targetValue = if (active) cs.primary.copy(alpha = 0.10f) else Color.Transparent,
-        animationSpec = MilkMotion.colorSpec(),
+        targetValue = if (active) cs.primary.copy(alpha = if (dark) 0.16f else 0.10f) else Color.Transparent,
+        animationSpec = colorSpec,
         label = "settingsNavBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (active) cs.primary else cs.onSurfaceVariant,
+        animationSpec = colorSpec,
+        label = "settingsNavFg",
     )
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(bottom = 1.dp)
+            .padding(bottom = 2.dp)
             .clip(RoundedCornerShape(MilkRadius.sm))
             .background(bg)
-            .clickable(role = Role.Button, onClick = onClick)
-            .heightIn(min = 40.dp)
+            .selectable(selected = active, role = Role.Tab, onClick = onClick)
+            .heightIn(min = 48.dp)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             item.icon,
             contentDescription = null,
-            tint = if (active) cs.primary else cs.onSurfaceVariant,
+            tint = fg,
             modifier = Modifier.size(18.dp),
         )
         Spacer(Modifier.width(10.dp))
@@ -232,7 +253,7 @@ private fun SettingsNavRow(item: SettingsNavItem, active: Boolean, onClick: () -
             style = MilkText.rowTitle.copy(
                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
             ),
-            color = if (active) cs.primary else cs.onSurfaceVariant,
+            color = fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -313,15 +334,15 @@ internal fun SettingsCompactBar(
                 expandVertically(
                     animationSpec = tween(MilkMotion.enter, easing = MilkMotion.EaseOut),
                     expandFrom = Alignment.Top,
-                ) + fadeIn(tween(160, easing = MilkMotion.EaseOut))
+                ) + fadeIn(tween(MilkMotion.color, easing = MilkMotion.EaseOut))
             },
             exit = if (reduced) {
                 fadeOut(tween(MilkMotion.reduced))
             } else {
                 shrinkVertically(
-                    animationSpec = tween(140, easing = MilkMotion.EaseOut),
+                    animationSpec = tween(MilkMotion.exit, easing = MilkMotion.EaseOut),
                     shrinkTowards = Alignment.Top,
-                ) + fadeOut(tween(100, easing = MilkMotion.EaseOut))
+                ) + fadeOut(tween(MilkMotion.press, easing = MilkMotion.EaseOut))
             },
         ) {
             SettingsSearchField(
@@ -332,22 +353,44 @@ internal fun SettingsCompactBar(
             )
         }
 
-        if (searchQuery.isBlank()) Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = MilkSpace.md),
-            horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs),
-            verticalAlignment = Alignment.CenterVertically,
+        AnimatedVisibility(
+            visible = searchQuery.isBlank(),
+            enter = if (reduced) fadeIn(tween(MilkMotion.reduced))
+            else expandVertically(tween(MilkMotion.enter, easing = MilkMotion.EaseOut)) + fadeIn(tween(MilkMotion.color, easing = MilkMotion.EaseOut)),
+            exit = if (reduced) fadeOut(tween(MilkMotion.reduced))
+            else shrinkVertically(tween(MilkMotion.exit, easing = MilkMotion.EaseOut)) + fadeOut(tween(MilkMotion.press, easing = MilkMotion.EaseOut)),
         ) {
-            SETTINGS_NAV_GROUPS.forEach { (_, items) ->
-                items.forEach { item ->
-                    MilkChip(
-                        label = item.label,
-                        selected = item.key == selected,
-                        onClick = { onSelect(item.key) },
-                        small = true,
-                    )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .selectableGroup()
+                    .padding(horizontal = MilkSpace.md),
+                horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SETTINGS_NAV_GROUPS.forEachIndexed { groupIdx, (_, items) ->
+                    if (groupIdx > 0) {
+                        Box(
+                            Modifier
+                                .padding(horizontal = 2.dp)
+                                .width(1.dp)
+                                .height(16.dp)
+                                .background(cs.outline.copy(alpha = 0.7f)),
+                        )
+                    }
+                    items.forEach { item ->
+                        val active = item.key == selected
+                        val reveal = remember(item.key) { BringIntoViewRequester() }
+                        LaunchedEffect(active) { if (active) reveal.bringIntoView() }
+                        MilkChip(
+                            label = item.label,
+                            selected = active,
+                            onClick = { onSelect(item.key) },
+                            small = true,
+                            modifier = Modifier.bringIntoViewRequester(reveal),
+                        )
+                    }
                 }
             }
         }
@@ -355,18 +398,20 @@ internal fun SettingsCompactBar(
     }
 }
 
-/** 当前分组徽标:强调色 10% 淡底胶囊 + 微型字 */
+/** 当前分组徽标:强调色淡底胶囊 + 微型字(暗色略提 alpha 保持清晰) */
 @Composable
 private fun GroupBadge(text: String) {
     val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
     Text(
         text = text,
         style = MilkText.micro,
         color = cs.primary,
         maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
         modifier = Modifier
             .clip(PillShape)
-            .background(cs.primary.copy(alpha = 0.10f))
+            .background(cs.primary.copy(alpha = if (dark) 0.16f else 0.10f))
             .padding(horizontal = MilkSpace.sm, vertical = 2.dp),
     )
 }
@@ -526,18 +571,22 @@ internal fun SettingsRow(
 internal fun SettingsToggleRow(
     title: String,
     checked: Boolean,
+    subtitle: String? = null,
+    enabled: Boolean = true,
     leadingIcon: ImageVector? = null,
     onChange: (Boolean) -> Unit,
 ) {
     SettingsRow(
         title = title,
+        subtitle = subtitle,
+        enabled = enabled,
         leadingIcon = leadingIcon,
-        modifier = Modifier.toggleable(checked, role = Role.Switch, onValueChange = onChange),
-        trailing = { MilkSwitch(checked = checked, onChange = null) },
+        modifier = Modifier.toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+        trailing = { MilkSwitch(checked = checked, enabled = enabled, onChange = null) },
     )
 }
 
-/** 值列:当前值(mono 按需)+ 细箭头 */
+/** 值列:当前值(mono 按需,限宽防长模型 ID 挤压左侧标题)+ 细箭头 */
 @Composable
 internal fun RowScope.RowValue(value: String, mono: Boolean = false) {
     Text(
@@ -546,6 +595,7 @@ internal fun RowScope.RowValue(value: String, mono: Boolean = false) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.widthIn(max = 180.dp),
     )
     Spacer(Modifier.width(2.dp))
     Icon(
@@ -618,7 +668,7 @@ internal fun <T> InlineSelectionList(
     }
 }
 
-/** 文字操作钮(控件标签字;primary=强调色字,danger=红字;38dp 高命中) */
+/** 文字操作钮(控件标签字;primary=强调色字,danger=红字;48dp 居中舒适命中) */
 @Composable
 internal fun TextAction(
     label: String,
@@ -628,6 +678,7 @@ internal fun TextAction(
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val reduced = LocalMilkMotion.current
     val fg by animateColorAsState(
         targetValue = when {
             !enabled -> cs.onSurfaceVariant.copy(alpha = 0.45f)
@@ -635,20 +686,25 @@ internal fun TextAction(
             primary -> cs.primary
             else -> cs.onBackground
         },
-        animationSpec = MilkMotion.colorSpec(),
+        animationSpec = if (reduced) snap() else MilkMotion.colorSpec(),
         label = "textActionFg",
     )
-    Text(
-        label,
-        style = MilkText.label,
-        color = fg,
-        maxLines = 1,
-        modifier = Modifier
+    Box(
+        Modifier
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(MilkRadius.sm))
             .softClickable(enabled = enabled, onClick = onClick)
-            .heightIn(min = 38.dp)
-            .padding(horizontal = MilkSpace.md, vertical = MilkSpace.sm),
-    )
+            .semantics { role = Role.Button }
+            .padding(horizontal = MilkSpace.md),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = MilkText.label,
+            color = fg,
+            maxLines = 1,
+        )
+    }
 }
 
 /** 状态行:语义图标 + 单色文字(OK 走成功色,亮暗主题下都清晰) */

@@ -4,9 +4,12 @@ import android.Manifest
 import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -15,7 +18,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
@@ -26,9 +32,12 @@ import com.milknote.app.ui.common.MilkOptionRow
 import com.milknote.app.ui.common.MilkSegmented
 import com.milknote.app.ui.common.MilkSwitch
 import com.milknote.app.ui.common.PaperColorSelector
+import com.milknote.app.ui.common.softClickable
 import com.milknote.app.ui.theme.AccentTone
 import com.milknote.app.ui.theme.DarkBase
 import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.MilkRadius
+import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
 import com.milknote.app.ui.theme.UiTextScale
 import com.milknote.app.ui.writer.MinorDock
@@ -208,11 +217,15 @@ internal fun settingsSearchEntries(
 @Composable
 internal fun SearchSwitch(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(MilkSpace.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SettingsSearchSwitch(title, checked, onChange)
-        Text(if (checked) "已开启" else "已关闭", style = MilkText.caption)
+        Text(
+            if (checked) "已开启" else "已关闭",
+            style = MilkText.caption,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -231,8 +244,16 @@ private fun SettingsSearchSwitch(title: String, checked: Boolean, onChange: (Boo
 @Composable
 internal fun <T> SearchChoice(title: String, items: List<T>, selected: T, label: (T) -> String, onPick: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    TextButton(onClick = { open = true }) {
-        Row(verticalAlignment = Alignment.CenterVertically) { RowValue(label(selected)) }
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(MilkRadius.sm))
+            .softClickable { open = true }
+            .semantics { role = Role.Button }
+            .heightIn(min = 48.dp)
+            .padding(horizontal = MilkSpace.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RowValue(label(selected))
     }
     if (open) {
         MilkChoicePanel(title, items, selected, label, onPick, onDismiss = { open = false })

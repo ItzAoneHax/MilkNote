@@ -19,10 +19,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.NoteAdd
-import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -33,9 +32,7 @@ import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.LibraryAdd
 import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,7 +44,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,16 +63,17 @@ import com.milknote.app.ui.common.MilkCapabilitySectionHeader
 import com.milknote.app.ui.common.MilkCenterPanel
 import com.milknote.app.ui.common.MilkConfirmDialog
 import com.milknote.app.ui.common.MilkEmptyState
+import com.milknote.app.ui.common.MilkHairlineDivider
+import com.milknote.app.ui.common.MilkIconBadge
+import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkInlineAction
 import com.milknote.app.ui.common.MilkInlineTone
 import com.milknote.app.ui.common.MilkSectionLabel
 import com.milknote.app.ui.common.MilkStatusBadge
 import com.milknote.app.ui.common.MilkStatusTone
-import com.milknote.app.ui.common.MilkSwitch
+import com.milknote.app.ui.common.MilkSurfaceGroup
 import com.milknote.app.ui.common.MilkTextField
 import com.milknote.app.ui.common.MilkToolSettingField
-import com.milknote.app.ui.theme.LocalMilkDark
-import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
 
@@ -124,13 +121,17 @@ internal fun SkillsAndToolsPage() {
             title = "我的技能",
             count = customSkills.size,
             actionLabel = "新建",
-            actionIcon = Icons.Outlined.Add,
+            actionIcon = MilkIcons.Add,
             onAction = { creatingSkill = true },
         )
-        SettingsCard {
-            if (customSkills.isEmpty()) {
-                MilkEmptyState(title = "暂无自定义技能", icon = Icons.Outlined.AutoStories)
-            } else {
+        if (customSkills.isEmpty()) {
+            MilkEmptyState(
+                title = "暂无自定义技能",
+                description = "点右上角「新建」补充自己的解题步骤或学科方法",
+                icon = Icons.Outlined.AutoStories,
+            )
+        } else {
+            SettingsCard {
                 customSkills.forEachIndexed { index, skill ->
                     if (index > 0) Hairline()
                     MilkCapabilityRow(
@@ -343,7 +344,6 @@ private fun ReadOnlyCapabilityRow(
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    val dark = LocalMilkDark.current
     Row(
         Modifier
             .fillMaxWidth()
@@ -352,20 +352,7 @@ private fun ReadOnlyCapabilityRow(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .size(30.dp)
-                .clip(RoundedCornerShape(MilkRadius.sm))
-                .background(cs.primary.copy(alpha = if (dark) 0.18f else 0.10f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(17.dp),
-                tint = cs.onSurface,
-            )
-        }
+        MilkIconBadge(icon = icon, tint = cs.onSurface)
         Spacer(Modifier.width(MilkSpace.md))
         Column(Modifier.weight(1f)) {
             Text(
@@ -392,10 +379,10 @@ private fun ReadOnlyCapabilityRow(
         }
         Spacer(Modifier.width(MilkSpace.xs))
         Icon(
-            Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            MilkIcons.ChevronRight,
             contentDescription = null,
-            modifier = Modifier.size(16.dp),
-            tint = cs.onSurfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier.size(18.dp),
+            tint = cs.onSurfaceVariant.copy(alpha = 0.65f),
         )
     }
 }
@@ -431,7 +418,7 @@ private fun BuiltinSkillViewer(skill: AgentSkill, onDismiss: () -> Unit) {
             if (skill.summary.isNotBlank()) {
                 Text(skill.summary, style = MilkText.body, color = cs.onSurfaceVariant)
             }
-            SettingsCard {
+            MilkSurfaceGroup {
                 Text(
                     skill.content.trim(),
                     modifier = Modifier.padding(16.dp),
@@ -492,9 +479,9 @@ private fun BuiltinToolViewer(spec: ToolSpec, onDismiss: () -> Unit) {
             }
             if (spec.parameters.isNotEmpty()) {
                 MilkSectionLabel("参数")
-                SettingsCard {
+                MilkSurfaceGroup {
                     spec.parameters.forEachIndexed { index, parameter ->
-                        if (index > 0) Hairline()
+                        if (index > 0) MilkHairlineDivider(startIndent = 16.dp)
                         Column(
                             Modifier
                                 .fillMaxWidth()
@@ -545,7 +532,7 @@ private fun SkillEditorDialog(
         MilkInlineAction(
             label = "删除",
             onClick = { confirmDelete = true },
-            icon = Icons.Outlined.DeleteOutline,
+            icon = MilkIcons.Trash,
             tone = MilkInlineTone.DANGER,
         )
     }
@@ -589,10 +576,11 @@ private fun SkillEditorDialog(
             minLines = 6,
             maxLines = 12,
         )
-        SettingsCard {
-            SettingsRow(
+        MilkSurfaceGroup {
+            SettingsToggleRow(
                 title = "启用",
-                trailing = { MilkSwitch(checked = enabled, onChange = { enabled = it }) },
+                checked = enabled,
+                onChange = { enabled = it },
             )
         }
     }
@@ -602,6 +590,7 @@ private fun SkillEditorDialog(
             title = "删除技能？",
             body = "「${initial.name}」会从技能列表移除。",
             confirmLabel = "删除",
+            icon = MilkIcons.Trash,
             onDismiss = { confirmDelete = false },
             onConfirm = {
                 confirmDelete = false
@@ -647,7 +636,7 @@ private fun ToolEditorDialog(
             MilkInlineAction(
                 label = "恢复默认",
                 onClick = onReset,
-                icon = Icons.Outlined.RestartAlt,
+                icon = MilkIcons.Reset,
             )
         },
         onSave = {
@@ -663,15 +652,17 @@ private fun ToolEditorDialog(
             )
         },
     ) {
-        SettingsCard {
-            SettingsRow(
+        MilkSurfaceGroup {
+            SettingsToggleRow(
                 title = "启用",
-                trailing = { MilkSwitch(checked = enabled, onChange = { enabled = it }) },
+                checked = enabled,
+                onChange = { enabled = it },
             )
-            Hairline()
-            SettingsRow(
+            MilkHairlineDivider(startIndent = 16.dp)
+            SettingsToggleRow(
                 title = "执行前确认",
-                trailing = { MilkSwitch(checked = requireConfirm, onChange = { requireConfirm = it }) },
+                checked = requireConfirm,
+                onChange = { requireConfirm = it },
             )
         }
         MilkTextField(

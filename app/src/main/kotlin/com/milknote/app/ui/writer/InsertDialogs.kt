@@ -1,26 +1,26 @@
 package com.milknote.app.ui.writer
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -34,20 +34,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.milknote.app.ui.common.MilkButton
 import com.milknote.app.ui.common.MilkButtonVariant
 import com.milknote.app.ui.common.MilkCenterPanel
 import com.milknote.app.ui.common.MilkChip
 import com.milknote.app.ui.common.MilkFilterChip
+import com.milknote.app.ui.common.MilkHairlineDivider
 import com.milknote.app.ui.common.MilkIconButton
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkPanelHeader
@@ -55,7 +56,14 @@ import com.milknote.app.ui.common.MilkSectionLabel
 import com.milknote.app.ui.common.MilkSegmented
 import com.milknote.app.ui.common.MilkSlider
 import com.milknote.app.ui.common.MilkTextField
-import com.milknote.app.ui.common.softShadow
+import com.milknote.app.ui.common.milkGlassRim
+import com.milknote.app.ui.theme.InkBlackArgb
+import com.milknote.app.ui.theme.InkBlueArgb
+import com.milknote.app.ui.theme.InkGreenArgb
+import com.milknote.app.ui.theme.InkRedArgb
+import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkMotion
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
 import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
@@ -65,7 +73,15 @@ import com.milknote.ink.model.CardTextAlign
 import com.milknote.ink.model.CardTextStyle
 import com.milknote.ink.model.InkTool
 
+private val insertInkColors = listOf(
+    InkBlackArgb to "墨黑",
+    InkBlueArgb to "湖蓝",
+    InkRedArgb to "朱红",
+    InkGreenArgb to "松绿",
+)
+
 /** 文字框编辑面板:内容 → 字号 → 对齐 → 样式 → 颜色,眉标分区 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TextBoxDialog(
     existing: com.milknote.ink.model.AnnotationCard? = null,
@@ -113,11 +129,17 @@ internal fun TextBoxDialog(
             Spacer(Modifier.height(MilkSpace.xl))
             MilkSectionLabel("字号")
             Spacer(Modifier.height(MilkSpace.sm))
-            Row(horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs)) {
-                listOf(16f, 24f, 36f, 48f).forEach { size ->
-                    MilkChip(label = "${size.toInt()}", selected = style.fontSizePx == size, onClick = { style = style.copy(fontSizePx = size) })
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs),
+                    verticalArrangement = Arrangement.spacedBy(MilkSpace.xs),
+                ) {
+                    listOf(16f, 24f, 36f, 48f).forEach { size ->
+                        MilkChip(label = "${size.toInt()}", selected = style.fontSizePx == size, onClick = { style = style.copy(fontSizePx = size) })
+                    }
                 }
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(MilkSpace.sm))
                 Text("px", style = MilkText.monoMeta, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = MilkSpace.xxs))
             }
             Spacer(Modifier.height(MilkSpace.lg + 2.dp))
@@ -151,10 +173,10 @@ internal fun TextBoxDialog(
             MilkSectionLabel("颜色")
             Spacer(Modifier.height(MilkSpace.sm))
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                listOf(0xFF18191B, 0xFF2563EB, 0xFFD94436, 0xFF23865F).forEach { color ->
+                insertInkColors.forEach { (color, name) ->
                     InkColorDot(
                         color = color,
-                        label = "文字颜色",
+                        label = "文字颜色 $name",
                         active = style.colorArgb == color,
                         onClick = { style = style.copy(colorArgb = color) },
                     )
@@ -179,6 +201,10 @@ internal fun ShapeSettingsDialog(
     var tool by remember { mutableStateOf(initialTool) }
     var color by remember { mutableStateOf(initialColor) }
     var width by remember { mutableStateOf(initialWidth) }
+    val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val reduced = LocalMilkMotion.current
+    val inactiveTileBg = if (dark) LocalMilkSurfaceElevated.current else cs.surfaceVariant.copy(alpha = 0.45f)
     WriterFloatingPanel(onDismiss = onDismiss, width = 440.dp, maxHeight = 620.dp) {
         Column(Modifier.fillMaxWidth()) {
             MilkPanelHeader(title = "图形", subtitle = "选择图形、描边与颜色，然后在纸上拖动绘制", onDismiss = onDismiss)
@@ -188,7 +214,7 @@ internal fun ShapeSettingsDialog(
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState())
                     .testTag("writer-panel-scroll")
-                    .padding(horizontal = 24.dp),
+                    .padding(horizontal = MilkSpace.xl),
             ) {
                 Spacer(Modifier.height(MilkSpace.sm + 2.dp))
                 MilkSectionLabel("图形")
@@ -197,18 +223,18 @@ internal fun ShapeSettingsDialog(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(MilkSpace.sm)) {
                         group.forEach { (candidate, label) ->
                             val active = tool == candidate
+                            val animSpec = if (reduced) snap<Color>() else MilkMotion.colorSpec()
                             val container by animateColorAsState(
-                                if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                MilkMotion.colorSpec(), label = "shapeCardBg",
+                                if (active) cs.primary.copy(alpha = 0.12f) else inactiveTileBg,
+                                animSpec, label = "shapeCardBg",
                             )
                             val borderColor by animateColorAsState(
-                                if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                MilkMotion.colorSpec(), label = "shapeCardBorder",
+                                if (active) cs.primary else cs.outline.copy(alpha = 0.55f),
+                                animSpec, label = "shapeCardBorder",
                             )
                             val fg by animateColorAsState(
-                                if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                MilkMotion.colorSpec(), label = "shapeCardFg",
+                                if (active) cs.primary else cs.onSurface,
+                                animSpec, label = "shapeCardFg",
                             )
                             Box(
                                 Modifier
@@ -216,14 +242,17 @@ internal fun ShapeSettingsDialog(
                                     .clip(RoundedCornerShape(MilkRadius.md))
                                     .background(container)
                                     .border(1.dp, borderColor, RoundedCornerShape(MilkRadius.md))
-                                    .clickable(role = androidx.compose.ui.semantics.Role.RadioButton, onClick = { tool = candidate })
-                                    .height(48.dp),
+                                    .selectable(selected = active, role = Role.RadioButton, onClick = { tool = candidate })
+                                    .height(48.dp)
+                                    .padding(horizontal = MilkSpace.xs),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     label,
                                     style = if (active) MilkText.bodyMedium else MilkText.body,
                                     color = fg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
@@ -234,27 +263,37 @@ internal fun ShapeSettingsDialog(
                 }
                 Spacer(Modifier.height(MilkSpace.md))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("轮廓粗细", style = MilkText.label, color = MaterialTheme.colorScheme.onSurface)
-                    Spacer(Modifier.weight(1f))
-                    Text("%.2f mm".format(width), style = MilkText.monoMeta, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    MilkSectionLabel("轮廓粗细", Modifier.weight(1f))
+                    Text("%.2f mm".format(width), style = MilkText.monoMeta, color = cs.onSurfaceVariant)
                 }
                 Spacer(Modifier.height(MilkSpace.sm))
-                MilkSlider(value = width, onValueChange = { width = it }, valueRange = 0.2f..3f)
+                MilkSlider(
+                    value = width,
+                    onValueChange = { width = it },
+                    valueRange = 0.2f..3f,
+                    modifier = Modifier.semantics { contentDescription = "轮廓粗细 ${"%.2f".format(width)} 毫米" },
+                )
                 Spacer(Modifier.height(MilkSpace.xl))
                 MilkSectionLabel("颜色")
                 Spacer(Modifier.height(MilkSpace.sm))
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    listOf(0xFF18191B, 0xFF2563EB, 0xFFD94436, 0xFF2E9E6B).forEach { candidate ->
-                        InkColorDot(color = candidate, label = "图形颜色", active = color == candidate, onClick = { color = candidate })
+                    insertInkColors.forEach { (candidate, name) ->
+                        InkColorDot(color = candidate, label = "图形颜色 $name", active = color == candidate, onClick = { color = candidate })
                     }
                 }
-                Spacer(Modifier.height(MilkSpace.xxl))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                    MilkButton(label = "取消", onClick = onDismiss, variant = MilkButtonVariant.SECONDARY)
-                    Spacer(Modifier.width(MilkSpace.sm + 2.dp))
-                    MilkButton(label = "开始绘制", onClick = { onStart(ShapeConfig(tool, color, width)) })
-                }
-                Spacer(Modifier.height(MilkSpace.xl))
+                Spacer(Modifier.height(MilkSpace.lg))
+            }
+            MilkHairlineDivider()
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = MilkSpace.xl, vertical = 14.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MilkButton(label = "取消", onClick = onDismiss, variant = MilkButtonVariant.SECONDARY)
+                Spacer(Modifier.width(MilkSpace.sm + 2.dp))
+                MilkButton(label = "开始绘制", onClick = { onStart(ShapeConfig(tool, color, width)) })
             }
         }
     }
@@ -264,6 +303,13 @@ internal fun ShapeSettingsDialog(
 internal fun ShapeOverlay(config: ShapeConfig, onComplete: (Offset, Offset) -> Unit, onCancel: () -> Unit) {
     var start by remember(config) { mutableStateOf<Offset?>(null) }
     var end by remember(config) { mutableStateOf<Offset?>(null) }
+    val previewPaint = remember(config.color) {
+        android.graphics.Paint().apply {
+            color = config.color.toInt()
+            isAntiAlias = true
+            style = android.graphics.Paint.Style.FILL
+        }
+    }
     Box(Modifier.fillMaxSize()) {
         Canvas(
             Modifier
@@ -283,7 +329,6 @@ internal fun ShapeOverlay(config: ShapeConfig, onComplete: (Offset, Offset) -> U
         ) {
             val a = start; val b = end
             if (a != null && b != null) {
-                val rect = Rect(a, b)
                 val previewStroke = com.milknote.ink.model.Stroke(
                     id = "preview", tool = config.tool, color = config.color, baseWidthMm = config.widthMm,
                     points = listOf(
@@ -294,19 +339,14 @@ internal fun ShapeOverlay(config: ShapeConfig, onComplete: (Offset, Offset) -> U
                 val path = com.milknote.ink.render.StrokeRenderer.buildPath(
                     previewStroke, 5.67f, com.milknote.ink.model.PressureGamma.STANDARD,
                 )
-                drawContext.canvas.nativeCanvas.drawPath(path, android.graphics.Paint().apply {
-                    color = config.color.toInt(); isAntiAlias = true; style = android.graphics.Paint.Style.FILL
-                })
+                drawContext.canvas.nativeCanvas.drawPath(path, previewPaint)
             }
         }
         Row(
             Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = MilkSpace.md + 2.dp)
-                .softShadow(8.dp, PillShape)
-                .clip(PillShape)
-                .background(MaterialTheme.colorScheme.surface)
-                .border(1.dp, MaterialTheme.colorScheme.outline, PillShape)
+                .milkGlassRim(PillShape, elevation = 8.dp)
                 .padding(start = MilkSpace.lg, end = MilkSpace.xs, top = MilkSpace.xxs, bottom = MilkSpace.xxs),
             verticalAlignment = Alignment.CenterVertically,
         ) {

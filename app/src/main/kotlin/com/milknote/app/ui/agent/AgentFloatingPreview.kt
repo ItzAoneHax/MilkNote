@@ -8,6 +8,8 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,6 +96,9 @@ import com.milknote.app.ui.common.MilkStatusBadge
 import com.milknote.app.ui.common.MilkStatusTone
 import com.milknote.app.ui.common.milkDialogSurface
 import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkMotion
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
+import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
@@ -328,6 +334,8 @@ fun AgentFloatingPreviewDialog(
             Modifier.fillMaxSize().padding(MilkSpace.md),
             contentAlignment = Alignment.Center,
         ) {
+            val dismissLatest by rememberUpdatedState(onDismiss)
+            Spacer(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismissLatest() } })
             val dialogWidth = minOf(820.dp, maxWidth * 0.92f)
             val dialogHeight = minOf(780.dp, maxHeight * 0.88f)
             Column(
@@ -795,15 +803,18 @@ private fun PageThumb(
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
     val thumb = remember(bytes) { decodeThumbnail(bytes) }
     val shape = RoundedCornerShape(MilkRadius.sm)
     Box(
         Modifier
             .size(width = 46.dp, height = 34.dp)
             .clip(shape)
-            .background(cs.surfaceVariant.copy(alpha = 0.6f))
-            .then(
-                if (selected) Modifier.border(1.5.dp, cs.primary, shape) else Modifier,
+            .background(if (dark) LocalMilkSurfaceElevated.current else cs.surfaceVariant.copy(alpha = 0.6f))
+            .border(
+                width = if (selected) 1.5.dp else 0.75.dp,
+                color = if (selected) cs.primary else cs.outline,
+                shape = shape,
             )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -969,12 +980,25 @@ private fun ZoomableImage(
     minScale: Float = 1f,
     maxScale: Float = 5f,
 ) {
+    val cs = MaterialTheme.colorScheme
     val dark = LocalMilkDark.current
+    val reduced = LocalMilkMotion.current
     val scrim = if (dark) Color.Black.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.05f)
     var scale by remember(bitmap) { mutableStateOf(1f) }
     var offset by remember(bitmap) { mutableStateOf(Offset.Zero) }
     var rotation by remember(bitmap) { mutableStateOf(0) }
+    var gesturing by remember(bitmap) { mutableStateOf(false) }
     var containerSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    val animatedScale by animateFloatAsState(
+        targetValue = scale,
+        animationSpec = if (reduced || gesturing) snap() else MilkMotion.uiSpring(),
+        label = "previewZoomScale",
+    )
+    val animatedRotation by animateFloatAsState(
+        targetValue = rotation.toFloat(),
+        animationSpec = if (reduced) snap() else MilkMotion.uiSpring(),
+        label = "previewRotation",
+    )
 
     Box(
         modifier
@@ -988,6 +1012,7 @@ private fun ZoomableImage(
                 .pointerInput(minScale, maxScale) {
                     detectTapGestures(
                         onDoubleTap = {
+                            gesturing = false
                             if (scale > minScale + 0.01f) {
                                 scale = minScale
                                 offset = Offset.Zero
@@ -999,6 +1024,7 @@ private fun ZoomableImage(
                 }
                 .pointerInput(minScale, maxScale) {
                     detectTransformGestures { _, pan, zoom, _ ->
+                        gesturing = true
                         val next = (scale * zoom).coerceIn(minScale, maxScale)
                         scale = next
                         val maxX = containerSize.width * (next - minScale) / 2f
@@ -1019,11 +1045,11 @@ private fun ZoomableImage(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
+                            scaleX = animatedScale
+                            scaleY = animatedScale
                             translationX = offset.x
                             translationY = offset.y
-                            rotationZ = rotation.toFloat()
+                            rotationZ = animatedRotation
                         },
                 )
 
@@ -1056,9 +1082,9 @@ private fun ZoomableImage(
             bitmap?.let {
                 MilkStatusBadge(text = "${it.width}×${it.height}", tone = MilkStatusTone.NEUTRAL, mono = true)
             }
-            if (rotation != 0) {
+            if (rotation % 360 != 0) {
                 Box(Modifier.widthIn(min = 40.dp), contentAlignment = Alignment.Center) {
-                    MilkStatusBadge(text = "$rotation°", tone = MilkStatusTone.NEUTRAL, mono = true)
+                    MilkStatusBadge(text = "${((rotation % 360) + 360) % 360}°", tone = MilkStatusTone.NEUTRAL, mono = true)
                 }
             }
         }
@@ -1066,29 +1092,33 @@ private fun ZoomableImage(
         Row(
             Modifier
                 .align(Alignment.TopEnd)
-                .padding(MilkSpace.xxs),
+                .padding(MilkSpace.sm)
+                .clip(RoundedCornerShape(MilkRadius.md))
+                .background(cs.surface.copy(alpha = 0.90f))
+                .border(1.dp, cs.outline, RoundedCornerShape(MilkRadius.md)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             MilkIconButton(
                 imageVector = MilkIcons.RotateRight,
                 contentDescription = "旋转 90°",
-                onClick = { rotation = (rotation + 90) % 360 },
-                container = true,
+                onClick = { rotation += 90 },
                 iconSize = 17.dp,
                 visualSize = 32.dp,
                 touchSize = 40.dp,
+                tint = cs.onSurface,
             )
             MilkIconButton(
                 imageVector = MilkIcons.Reset,
                 contentDescription = "重置缩放",
                 onClick = {
+                    gesturing = false
                     scale = minScale
                     offset = Offset.Zero
                 },
-                container = true,
                 iconSize = 17.dp,
                 visualSize = 32.dp,
                 touchSize = 40.dp,
+                tint = cs.onSurface,
             )
         }
     }

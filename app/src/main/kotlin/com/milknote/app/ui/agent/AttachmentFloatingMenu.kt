@@ -11,6 +11,8 @@ import android.os.Bundle
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -18,6 +20,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -139,15 +142,19 @@ import com.milknote.app.ui.common.milkDialogSurface
 import com.milknote.app.ui.common.milkGlassRim
 import com.milknote.app.ui.common.softClickable
 import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkMotion
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
+import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
 import com.milknote.app.ui.theme.PillShape
-import com.milknote.app.ui.theme.SurfaceElevatedDark
+import com.milknote.app.ui.theme.milkPanelEnter
 import com.milknote.app.ui.theme.milkPopoverEnter
 import com.milknote.app.ui.writer.RecentImageThumbnails
 import com.milknote.app.ui.writer.RecentImages
 import java.io.File
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -253,8 +260,9 @@ fun AttachmentFloatingMenu(
     }
 
     if (editorSource == null && doc == null) {
+        val reduced = LocalMilkMotion.current
         Popup(
-            alignment = Alignment.BottomEnd,
+            alignment = Alignment.BottomStart,
             offset = IntOffset(0, offsetY),
             onDismissRequest = onDismiss,
             properties = PopupProperties(focusable = true),
@@ -264,7 +272,7 @@ fun AttachmentFloatingMenu(
                 Modifier
                     .width(panelWidth)
                     .heightIn(max = 560.dp)
-                    .milkPopoverEnter(androidx.compose.ui.graphics.TransformOrigin(1f, 1f))
+                    .milkPopoverEnter(androidx.compose.ui.graphics.TransformOrigin(0f, 1f))
                     .milkGlassRim(shape, dark, 16.dp)
                     .then(inputArea),
             ) {
@@ -284,53 +292,59 @@ fun AttachmentFloatingMenu(
                     onDismiss = onDismiss,
                 )
                 MilkHairlineDivider()
-                when (pane) {
-                    AttachPane.ROOT -> RootMenu(
-                        onSystemImages = { pane = AttachPane.IMAGES },
-                        onDocuments = { pane = AttachPane.DOCS },
-                        onPages = { pane = AttachPane.PAGES },
-                        onSnip = {
-                            closeAll()
-                            onSnipToAttachment()
-                        },
-                    )
+                Crossfade(
+                    targetState = pane,
+                    animationSpec = tween(if (reduced) MilkMotion.reduced else MilkMotion.color, easing = MilkMotion.EaseOut),
+                    label = "attachPane",
+                ) { activePane ->
+                    when (activePane) {
+                        AttachPane.ROOT -> RootMenu(
+                            onSystemImages = { pane = AttachPane.IMAGES },
+                            onDocuments = { pane = AttachPane.DOCS },
+                            onPages = { pane = AttachPane.PAGES },
+                            onSnip = {
+                                closeAll()
+                                onSnipToAttachment()
+                            },
+                        )
 
-                    AttachPane.IMAGES -> SystemImagesPanel(
-                        busyMessage = busyMessage,
-                        onBusy = { busyMessage = it },
-                        onPicked = { bitmap, title ->
-                            busyMessage = null
-                            editorTitle = title
-                            editorSource = bitmap
-                        },
-                    )
+                        AttachPane.IMAGES -> SystemImagesPanel(
+                            busyMessage = busyMessage,
+                            onBusy = { busyMessage = it },
+                            onPicked = { bitmap, title ->
+                                busyMessage = null
+                                editorTitle = title
+                                editorSource = bitmap
+                            },
+                        )
 
-                    AttachPane.DOCS -> DocumentImportPanel(
-                        drafts = state.draftAttachments,
-                        busy = busyMessage != null,
-                        onLoading = { busyMessage = if (it) "正在读取文档…" else null },
-                        onLoaded = { loaded ->
-                            busyMessage = null
-                            doc = loaded
-                        },
-                        onError = { busyMessage = null; pane = AttachPane.DOCS },
-                        onPreviewDraft = { draft ->
-                            closeAll()
-                            onPreviewDraft(draft)
-                        },
-                    )
+                        AttachPane.DOCS -> DocumentImportPanel(
+                            drafts = state.draftAttachments,
+                            busy = busyMessage != null,
+                            onLoading = { busyMessage = if (it) "正在读取文档…" else null },
+                            onLoaded = { loaded ->
+                                busyMessage = null
+                                doc = loaded
+                            },
+                            onError = { busyMessage = null; pane = AttachPane.DOCS },
+                            onPreviewDraft = { draft ->
+                                closeAll()
+                                onPreviewDraft(draft)
+                            },
+                        )
 
-                    AttachPane.PAGES -> NotebookPagesPanel(
-                        boundPage = state.boundPage,
-                        pageIds = pageIds,
-                        onSnip = {
-                            closeAll()
-                            onSnipToAttachment()
-                        },
-                        onAdded = { count ->
-                            if (count > 0) closeAll()
-                        },
-                    )
+                        AttachPane.PAGES -> NotebookPagesPanel(
+                            boundPage = state.boundPage,
+                            pageIds = pageIds,
+                            onSnip = {
+                                closeAll()
+                                onSnipToAttachment()
+                            },
+                            onAdded = { count ->
+                                if (count > 0) closeAll()
+                            },
+                        )
+                    }
                 }
             }
             }
@@ -845,12 +859,15 @@ fun ImageEditorFloatingPanel(
             Modifier.fillMaxSize().padding(MilkSpace.sm),
             contentAlignment = Alignment.Center,
         ) {
+            val dismissLatest by rememberUpdatedState(onDismiss)
+            Spacer(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismissLatest() } })
             val panelWidth = minOf(720.dp, maxWidth * 0.94f)
             val panelHeight = minOf(820.dp, maxHeight * 0.94f)
             Column(
                 Modifier
                     .width(panelWidth)
                     .height(panelHeight)
+                    .milkPanelEnter()
                     .milkDialogSurface(),
             ) {
                 Row(
@@ -919,8 +936,8 @@ fun ImageEditorFloatingPanel(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(MilkSpace.sm))
-                    // 固定高度容器:裁剪 / 调整 / 涂鸦切换时预览图尺寸零变化
-                    Box(Modifier.fillMaxWidth().height(132.dp)) {
+                    // 最小高度容器:裁剪 / 调整 / 涂鸦切换时稳定且大字模式下不裁切
+                    Box(Modifier.fillMaxWidth().heightIn(min = 132.dp)) {
                         when (mode) {
                             EditMode.CROP -> CropControls(
                                 aspect = aspect,
@@ -1469,7 +1486,7 @@ private fun cropHandleAt(
     var best: CropHandle? = null
     var bestDistance = Float.MAX_VALUE
     for ((handle, corner) in corners) {
-        val distance = kotlin.math.abs(x - corner.x) + kotlin.math.abs(y - corner.y)
+        val distance = hypot(x - corner.x, y - corner.y)
         if (distance <= tolPx && distance < bestDistance) {
             bestDistance = distance
             best = handle
@@ -1653,14 +1670,10 @@ private fun DocumentImportPanel(
                         .padding(horizontal = MilkSpace.md),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        formatAttachmentBadge(draft.source),
-                        style = MilkText.monoMicro,
-                        color = cs.primary,
-                        modifier = Modifier
-                            .clip(PillShape)
-                            .background(cs.primary.copy(alpha = 0.09f))
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                    MilkStatusBadge(
+                        text = formatAttachmentBadge(draft.source),
+                        tone = MilkStatusTone.ACCENT,
+                        mono = true,
                     )
                     Spacer(Modifier.width(MilkSpace.sm))
                     Column(Modifier.weight(1f)) {
@@ -1754,12 +1767,15 @@ fun DocumentPagePreviewFloatingPanel(
             Modifier.fillMaxSize().then(inputArea).padding(MilkSpace.sm),
             contentAlignment = Alignment.Center,
         ) {
+            val dismissLatest by rememberUpdatedState(onDismiss)
+            Spacer(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismissLatest() } })
             val panelWidth = minOf(760.dp, maxWidth * 0.94f)
             val panelHeight = minOf(880.dp, maxHeight * 0.94f)
             Column(
                 Modifier
                     .width(panelWidth)
                     .height(panelHeight)
+                    .milkPanelEnter()
                     .milkDialogSurface(),
             ) {
                 Row(
@@ -1824,7 +1840,7 @@ fun DocumentPagePreviewFloatingPanel(
                         .weight(1f)
                         .padding(horizontal = MilkSpace.md)
                         .clip(RoundedCornerShape(MilkRadius.md))
-                        .background(if (dark) SurfaceElevatedDark.copy(alpha = 0.5f) else cs.surfaceVariant.copy(alpha = 0.35f)),
+                        .background(if (dark) LocalMilkSurfaceElevated.current.copy(alpha = 0.5f) else cs.surfaceVariant.copy(alpha = 0.35f)),
                 ) {
                     when {
                         !rendered || previewMode == DOC_PREVIEW_TEXT -> {
@@ -1973,9 +1989,9 @@ fun DocumentPagePreviewFloatingPanel(
                         mono = true,
                         onClear = { applySelection(emptySet()) },
                     )
-                    // 常驻 18dp 错误行:输入 "1-" → "1-5" 期间面板高度零变化
+                    // 常驻 20dp 最小错误行:输入 "1-" → "1-5" 期间面板高度稳定且大字不裁切
                     Box(
-                        Modifier.fillMaxWidth().height(18.dp),
+                        Modifier.fillMaxWidth().heightIn(min = 20.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         val error = rangeError
@@ -2088,7 +2104,7 @@ private fun DocumentPageStripItem(
                     if (thumb != null) {
                         Color.White
                     } else if (dark) {
-                        SurfaceElevatedDark
+                        LocalMilkSurfaceElevated.current
                     } else {
                         cs.surfaceVariant.copy(alpha = 0.5f)
                     },
@@ -2260,7 +2276,7 @@ private fun NotebookPagesPanel(
                             .fillMaxWidth()
                             .aspectRatio(0.72f)
                             .clip(shape)
-                            .background(if (dark) SurfaceElevatedDark else cs.surfaceVariant.copy(alpha = 0.45f))
+                            .background(if (dark) LocalMilkSurfaceElevated.current else cs.surfaceVariant.copy(alpha = 0.45f))
                             .border(
                                 width = if (selected) 1.5.dp else 0.75.dp,
                                 color = if (selected) cs.primary else cs.outline,
@@ -2337,9 +2353,9 @@ private fun NotebookPagesPanel(
                 mono = true,
                 onClear = { applySelection(emptySet()) },
             )
-            // 常驻 18dp 错误行:输入过程中面板高度零变化
+            // 常驻 20dp 最小错误行:输入过程中面板高度稳定且大字不裁切
             Box(
-                Modifier.fillMaxWidth().height(18.dp),
+                Modifier.fillMaxWidth().heightIn(min = 20.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 val error = rangeError

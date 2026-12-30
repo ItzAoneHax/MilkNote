@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.milknote.app.ui.theme.LocalMilkDark
 import com.milknote.app.ui.theme.LocalMilkMotion
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
 import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
@@ -76,7 +77,8 @@ import com.milknote.app.ui.theme.MilkText
 import com.milknote.app.ui.theme.Mono
 import com.milknote.app.ui.theme.MonoMeta
 import com.milknote.app.ui.theme.PillShape
-import com.milknote.app.ui.theme.SurfaceElevatedDark
+import com.milknote.app.ui.theme.SwitchOffTrackDark
+import com.milknote.app.ui.theme.SwitchOffTrackLight
 import com.milknote.app.ui.theme.milkPanelEnter
 
 /**
@@ -340,21 +342,38 @@ fun MilkColorDot(
     val cs = MaterialTheme.colorScheme
     val dark = LocalMilkDark.current
     val reduced = LocalMilkMotion.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     val ringSize by animateDpAsState(
         targetValue = if (selected) dotSize + 11.dp else dotSize + 2.dp,
         animationSpec = if (reduced) snap() else MilkMotion.smoothSpring(),
         label = "milkDotRing",
     )
+    val dotScale by animateFloatAsState(
+        targetValue = when {
+            pressed && enabled && !reduced -> if (selected) 1.08f else 0.92f
+            selected -> 1.18f
+            else -> 1f
+        },
+        animationSpec = if (reduced) snap() else MilkMotion.smoothSpring(),
+        label = "milkDotScale",
+    )
     val ringColor by animateColorAsState(
         if (selected) cs.primary else if (dark) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.16f),
-        MilkMotion.colorSpec(), label = "milkDotRingColor",
+        if (reduced) snap() else MilkMotion.colorSpec(), label = "milkDotRingColor",
     )
     val desc = contentDescription?.let { if (selected) "$it,已选中" else it }
     Box(
         modifier
             .size(48.dp)
             .clip(CircleShape)
-            .clickable(enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
             .semantics { if (desc != null) this.contentDescription = desc },
         contentAlignment = Alignment.Center,
     ) {
@@ -365,7 +384,8 @@ fun MilkColorDot(
         )
         Box(
             Modifier
-                .size(if (selected) dotSize * 1.18f else dotSize)
+                .size(dotSize)
+                .graphicsLayer { scaleX = dotScale; scaleY = dotScale }
                 .clip(CircleShape)
                 .background(color)
                 .border(
@@ -425,6 +445,7 @@ fun <T> MilkSegmented(
                 .background(cs.surfaceVariant.copy(alpha = 0.7f), trackShape),
         )
         if (selectedIndex >= 0) {
+            val elevated = LocalMilkSurfaceElevated.current
             Box(
                 Modifier
                     .align(Alignment.CenterStart)
@@ -433,7 +454,11 @@ fun <T> MilkSegmented(
                     .height(trackHeight - pad * 2)
                     .softShadow(2.dp, thumbShape)
                     .clip(thumbShape)
-                    .background(if (dark) SurfaceElevatedDark else cs.surface),
+                    .background(if (dark) elevated else cs.surface)
+                    .then(
+                        if (dark) Modifier.border(0.5.dp, Color.White.copy(alpha = 0.10f), thumbShape)
+                        else Modifier,
+                    ),
             )
         }
         Row(Modifier.fillMaxSize()) {
@@ -489,6 +514,9 @@ fun <T> MilkSegmented(
                             else -> cs.onSurfaceVariant
                         },
                         maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 4.dp),
                     )
                 }
             }
@@ -563,8 +591,8 @@ fun MilkTextField(
                 .border(borderWidth, borderColor, shape)
                 .then(
                     if (compact) {
-                        // 28dp 清空钮 + 6dp*2 = 40dp ≤ 42dp:单行字段高度恒为 42dp,填空不改高
-                        Modifier.heightIn(min = 42.dp).padding(horizontal = 12.dp, vertical = 6.dp)
+                        // 34dp 清空钮 + 4dp*2 = 42dp:单行字段高度恒为 42dp,填空与清空零位移
+                        Modifier.heightIn(min = 42.dp).padding(horizontal = 12.dp, vertical = 4.dp)
                     } else {
                         Modifier
                             .heightIn(min = 40.dp * minLines.coerceAtLeast(1))
@@ -583,7 +611,7 @@ fun MilkTextField(
                         text = placeholder,
                         style = textStyle.copy(
                             fontFamily = fontFamily,
-                            color = cs.onSurfaceVariant.copy(alpha = 0.6f),
+                            color = cs.onSurfaceVariant.copy(alpha = 0.82f),
                         ),
                         maxLines = maxLines,
                     )
@@ -608,12 +636,12 @@ fun MilkTextField(
                 )
             }
             if (onClear != null) {
-                // 槽位常驻:图标只在有内容可清时出现,但 28dp 宽度与间距始终占位——输入/清空零位移
-                Spacer(Modifier.width(MilkSpace.xs))
+                // 槽位常驻:图标只在有内容可清时出现,但 34dp 宽度与间距始终占位——输入/清空零位移
+                Spacer(Modifier.width(MilkSpace.xxs))
                 val clearable = value.isNotEmpty() && enabled
                 Box(
                     Modifier
-                        .size(28.dp)
+                        .size(34.dp)
                         .then(
                             if (clearable) {
                                 Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onClear)
@@ -709,7 +737,7 @@ fun MilkComposerField(
             if (value.isEmpty()) {
                 Text(
                     text = placeholder,
-                    style = textStyle.copy(color = cs.onSurfaceVariant.copy(alpha = 0.6f)),
+                    style = textStyle.copy(color = cs.onSurfaceVariant.copy(alpha = 0.82f)),
                     maxLines = maxLines,
                 )
             }
@@ -767,7 +795,7 @@ fun MilkSwitch(
     )
     // 关闭 x = 2dp;开启 x = 46 - 2 - thumbWidth(贴右缘),伸展时位置随宽度联动
     val thumbX = 2.dp + (42.dp - thumbWidth) * progress
-    val offTrack = if (dark) Color(0xFF343842) else Color(0xFFD9DCE3)
+    val offTrack = if (dark) SwitchOffTrackDark else SwitchOffTrackLight
     val trackColor by animateColorAsState(
         when {
             !enabled -> if (checked) cs.primary.copy(alpha = 0.38f) else offTrack.copy(alpha = 0.55f)
@@ -803,7 +831,11 @@ fun MilkSwitch(
                     .offset(x = thumbX)
                     .size(width = thumbWidth, height = 22.dp)
                     .softShadow(2.dp, CircleShape)
-                    .background(Color.White.copy(alpha = if (enabled) 1f else 0.8f), CircleShape),
+                    .background(Color.White.copy(alpha = if (enabled) 1f else 0.8f), CircleShape)
+                    .then(
+                        if (dark) Modifier.border(0.5.dp, Color.Black.copy(alpha = 0.18f), CircleShape)
+                        else Modifier,
+                    ),
             )
         }
     }
@@ -851,17 +883,34 @@ fun MilkConfirmDialog(
                 .milkPanelEnter()
                 .milkDialogSurface(),
         ) {
-            Column(
-                Modifier.padding(
-                    start = MilkSpace.xl,
-                    top = MilkSpace.lg + 2.dp,
-                    end = MilkSpace.xl,
-                    bottom = MilkSpace.lg,
-                ),
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = MilkSpace.xl,
+                        top = MilkSpace.lg + 2.dp,
+                        end = MilkSpace.xl,
+                        bottom = MilkSpace.lg,
+                    ),
+                verticalAlignment = Alignment.Top,
             ) {
-                Text(title, style = MilkText.panelTitle, color = cs.onSurface)
-                Spacer(Modifier.height(MilkSpace.xs))
-                Text(body, style = MilkText.caption, color = cs.onSurfaceVariant)
+                icon?.let {
+                    val accent = if (destructive) cs.error else cs.primary
+                    MilkIconBadge(
+                        icon = it,
+                        boxSize = 36.dp,
+                        iconSize = 18.dp,
+                        cornerRadius = MilkRadius.md,
+                        tint = accent,
+                        containerColor = accent.copy(alpha = if (LocalMilkDark.current) 0.18f else 0.10f),
+                    )
+                    Spacer(Modifier.width(MilkSpace.md))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = MilkText.panelTitle, color = cs.onSurface)
+                    Spacer(Modifier.height(MilkSpace.xs))
+                    Text(body, style = MilkText.caption, color = cs.onSurfaceVariant)
+                }
             }
             HorizontalDivider(color = cs.outline)
             Row(

@@ -42,9 +42,16 @@ private val LightColors = lightColorScheme(
     onSurface = InkLight,
     surfaceVariant = ChromeLight,
     onSurfaceVariant = MutedLight,
+    surfaceContainerLowest = PaperLight,
+    surfaceContainerLow = SurfaceLight,
+    surfaceContainer = SurfaceLight,
+    surfaceContainerHigh = ChromeLight,
+    surfaceContainerHighest = CanvasLight,
     outline = LineLight,
     outlineVariant = LineLight,
     secondary = InkLight,
+    tertiary = TertiaryLight,
+    onTertiary = Color.White,
     error = RedPen,
 )
 
@@ -57,9 +64,16 @@ private val DarkColors = darkColorScheme(
     onSurface = InkDark,
     surfaceVariant = ChromeDark,
     onSurfaceVariant = MutedDark,
+    surfaceContainerLowest = CanvasDark,
+    surfaceContainerLow = ChromeDark,
+    surfaceContainer = SurfaceDark,
+    surfaceContainerHigh = SurfaceElevatedDark,
+    surfaceContainerHighest = Color(0xFF30343D),
     outline = LineDark,
     outlineVariant = LineDark,
     secondary = InkDark,
+    tertiary = TertiaryDark,
+    onTertiary = Color(0xFF101318),
     error = Color(0xFFE06558),
 )
 
@@ -83,6 +97,12 @@ val LocalMilkSuccess = staticCompositionLocalOf { GreenOk }
 
 /** 当前是否暗色主题(themeMode 手动覆盖时不等于系统值;柔和层配色用) */
 val LocalMilkDark = staticCompositionLocalOf { false }
+
+/** 当前是否处于 OLED 纯黑深色底 */
+val LocalMilkPureBlack = staticCompositionLocalOf { false }
+
+/** 暗色/纯黑感知的抬升表面色(分段滑块、分组卡、徽章底等在石墨与 OLED 下均保有一阶对比) */
+val LocalMilkSurfaceElevated = staticCompositionLocalOf { SurfaceLight }
 
 /** 纸外工作区底色，由普通画布和分屏共用。 */
 val LocalMilkCanvas = staticCompositionLocalOf { CanvasLight }
@@ -197,6 +217,11 @@ private fun milkColorScheme(dark: Boolean, accent: AccentTone, pureBlack: Boolea
             background = PaperBlack,
             surface = SurfaceBlack,
             surfaceVariant = ChromeBlack,
+            surfaceContainerLowest = PaperBlack,
+            surfaceContainerLow = ChromeBlack,
+            surfaceContainer = SurfaceBlack,
+            surfaceContainerHigh = SurfaceElevatedBlack,
+            surfaceContainerHighest = Color(0xFF23262E),
             outline = LineBlack,
             outlineVariant = LineBlack,
         )
@@ -230,6 +255,12 @@ fun MilkTheme(
                 LocalMilkWarning provides if (darkTheme) WarnAmberDark else WarnAmber,
                 LocalMilkSuccess provides if (darkTheme) GreenOkDark else GreenOk,
                 LocalMilkDark provides darkTheme,
+                LocalMilkPureBlack provides (darkTheme && pureBlack),
+                LocalMilkSurfaceElevated provides when {
+                    !darkTheme -> SurfaceLight
+                    pureBlack -> SurfaceElevatedBlack
+                    else -> SurfaceElevatedDark
+                },
                 LocalMilkCanvas provides when {
                     !darkTheme -> CanvasLight
                     pureBlack -> PaperBlack

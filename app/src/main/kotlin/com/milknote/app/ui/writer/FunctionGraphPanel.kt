@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -80,11 +82,15 @@ import com.milknote.app.ui.common.MilkButton
 import com.milknote.app.ui.common.MilkButtonVariant
 import com.milknote.app.ui.common.MilkCenterPanel
 import com.milknote.app.ui.common.MilkChip
+import com.milknote.app.ui.common.MilkIconButton
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkInlineAction
 import com.milknote.app.ui.common.MilkInlineTone
 import com.milknote.app.ui.common.MilkSectionLabel
 import com.milknote.app.ui.common.MilkTextField
+import com.milknote.app.ui.common.softShadow
+import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
@@ -350,19 +356,25 @@ fun FunctionGraphPanel(
                 )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val dark = LocalMilkDark.current
+                val rowIdleBg = if (dark) LocalMilkSurfaceElevated.current.copy(alpha = 0.45f) else Color.Transparent
                 expressions.forEachIndexed { index, raw ->
                     val color = colors.getOrNull(index) ?: FunctionGraph.colorAt(index)
+                    val isSelected = index == selected
+                    val rowShape = RoundedCornerShape(MilkRadius.md)
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(MilkRadius.md))
-                            .background(
-                                if (index == selected) cs.primary.copy(alpha = 0.08f)
-                                else Color.Transparent,
+                            .clip(rowShape)
+                            .background(if (isSelected) cs.primary.copy(alpha = 0.10f) else rowIdleBg)
+                            .border(
+                                width = 1.dp,
+                                color = if (isSelected) cs.primary.copy(alpha = 0.42f) else cs.outline.copy(alpha = 0.45f),
+                                shape = rowShape,
                             )
-                            .clickable(role = Role.Button) { select(index) }
-                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                            .selectable(selected = isSelected, role = Role.RadioButton) { select(index) }
+                            .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
                             .testTag("function-graph-row-$index"),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -370,37 +382,37 @@ fun FunctionGraphPanel(
                             Modifier
                                 .size(12.dp)
                                 .clip(CircleShape)
-                                .background(Color(color.toInt())),
+                                .background(Color(color.toInt()))
+                                .border(
+                                    0.75.dp,
+                                    if (dark) cs.onSurfaceVariant.copy(alpha = 0.45f) else cs.outline.copy(alpha = 0.55f),
+                                    CircleShape,
+                                ),
                         )
                         Spacer(Modifier.width(10.dp))
                         Box(
                             Modifier
                                 .weight(1f)
-                                .horizontalScroll(rememberScrollState()),
+                                .horizontalScroll(rememberScrollState())
+                                .padding(vertical = 4.dp),
                         ) {
                             LatexNativeFormula(
                                 latex = raw.ifBlank { "\\square" },
                                 displayMode = true,
-                                fontSize = 16.sp,
+                                fontSize = MilkText.panelTitle.fontSize,
                                 color = cs.onSurface,
                             )
                         }
                         if (expressions.size > FunctionGraph.MIN_CURVES) {
-                            Box(
-                                Modifier
-                                    .size(30.dp)
-                                    .clip(RoundedCornerShape(MilkRadius.sm))
-                                    .clickable(role = Role.Button) { removeAt(index) }
-                                    .testTag("function-graph-remove-$index"),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    MilkIcons.Close,
-                                    contentDescription = "删除函数 ${index + 1}",
-                                    tint = cs.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            }
+                            MilkIconButton(
+                                imageVector = MilkIcons.Close,
+                                contentDescription = "删除函数 ${index + 1}",
+                                onClick = { removeAt(index) },
+                                iconSize = 14.dp,
+                                visualSize = 32.dp,
+                                touchSize = 44.dp,
+                                modifier = Modifier.testTag("function-graph-remove-$index"),
+                            )
                         }
                     }
                 }
@@ -423,7 +435,7 @@ fun FunctionGraphPanel(
                 onError = { mathQuillReady = false },
             )
             Text(
-                "MathQuill 格式化输入;按 / 生成分式,符号按钮在当前光标处插入",
+                "格式化数学输入；按 / 生成分式，符号按钮在当前光标处插入",
                 style = MilkText.caption,
                 color = cs.onSurfaceVariant,
             )
@@ -478,24 +490,36 @@ fun FunctionGraphPanel(
                     modifier = Modifier.testTag("function-graph-viewport-reset"),
                 )
             }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val labels = listOf("x min", "x max", "y min", "y max")
-                labels.forEachIndexed { index, label ->
+                @Composable
+                fun viewportField(index: Int, mod: Modifier) {
                     MilkTextField(
                         value = viewportText.getOrElse(index) { "" },
                         onValueChange = { value ->
                             viewportText = viewportText.toMutableList().also { it[index] = value }
                         },
-                        label = label,
+                        label = labels[index],
                         keyboardType = KeyboardType.Text,
                         mono = true,
-                        modifier = Modifier
-                            .width(126.dp)
-                            .testTag("function-graph-viewport-$index"),
+                        modifier = mod.testTag("function-graph-viewport-$index"),
                     )
+                }
+                if (maxWidth >= 420.dp) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        labels.indices.forEach { index -> viewportField(index, Modifier.weight(1f)) }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            viewportField(0, Modifier.weight(1f))
+                            viewportField(1, Modifier.weight(1f))
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            viewportField(2, Modifier.weight(1f))
+                            viewportField(3, Modifier.weight(1f))
+                        }
+                    }
                 }
             }
 
@@ -505,9 +529,8 @@ fun FunctionGraphPanel(
                     MilkInlineAction(label = "清除取值", onClick = { selection = null })
                     Spacer(Modifier.width(MilkSpace.sm))
                 }
-                MilkChip(
+                MilkInlineAction(
                     label = if (cropMode) "拖拽框选" else "框选",
-                    selected = cropMode,
                     onClick = {
                         cropMode = !cropMode
                         if (cropMode) {
@@ -515,8 +538,7 @@ fun FunctionGraphPanel(
                             activeCrop = null
                         }
                     },
-                    small = true,
-                    role = Role.Button,
+                    tone = if (cropMode) MilkInlineTone.ACCENT else MilkInlineTone.NEUTRAL,
                     modifier = Modifier.testTag("function-graph-crop"),
                 )
                 if (crop != null) {
@@ -656,6 +678,7 @@ fun FunctionGraphPanel(
             ) {
                 GraphPreview({ preview }, selection.takeUnless { cropMode }, Modifier.fillMaxSize())
                 if (panning && selection == null) {
+                    val badgeShape = RoundedCornerShape(MilkRadius.sm)
                     Text(
                         "正在调整视图",
                         style = MilkText.caption,
@@ -663,10 +686,10 @@ fun FunctionGraphPanel(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(8.dp)
-                            .background(
-                                cs.surface.copy(alpha = 0.88f),
-                                RoundedCornerShape(MilkRadius.sm),
-                            )
+                            .softShadow(4.dp, badgeShape)
+                            .clip(badgeShape)
+                            .background(cs.surface.copy(alpha = 0.94f))
+                            .border(1.dp, cs.outline, badgeShape)
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
@@ -677,7 +700,7 @@ fun FunctionGraphPanel(
                         val top = (shown.top * size.height).toFloat()
                         val right = (shown.right * size.width).toFloat()
                         val bottom = (shown.bottom * size.height).toFloat()
-                        val scrim = Color.Black.copy(alpha = 0.18f)
+                        val scrim = Color.Black.copy(alpha = 0.32f)
                         drawRect(scrim, Offset(0f, 0f), Size(size.width, top))
                         drawRect(scrim, Offset(0f, bottom), Size(size.width, size.height - bottom))
                         drawRect(scrim, Offset(0f, top), Size(left, bottom - top))
@@ -686,8 +709,20 @@ fun FunctionGraphPanel(
                             color = cs.primary,
                             topLeft = Offset(left, top),
                             size = Size(right - left, bottom - top),
-                            style = Stroke(width = 2.dp.toPx()),
+                            style = Stroke(width = 1.5.dp.toPx()),
                         )
+                        val tick = minOf(10.dp.toPx(), (right - left) / 3f, (bottom - top) / 3f)
+                        val tickW = 2.5.dp.toPx()
+                        if (tick >= 3.dp.toPx()) {
+                            drawLine(cs.primary, Offset(left, top), Offset(left + tick, top), tickW)
+                            drawLine(cs.primary, Offset(left, top), Offset(left, top + tick), tickW)
+                            drawLine(cs.primary, Offset(right, top), Offset(right - tick, top), tickW)
+                            drawLine(cs.primary, Offset(right, top), Offset(right, top + tick), tickW)
+                            drawLine(cs.primary, Offset(left, bottom), Offset(left + tick, bottom), tickW)
+                            drawLine(cs.primary, Offset(left, bottom), Offset(left, bottom - tick), tickW)
+                            drawLine(cs.primary, Offset(right, bottom), Offset(right - tick, bottom), tickW)
+                            drawLine(cs.primary, Offset(right, bottom), Offset(right, bottom - tick), tickW)
+                        }
                     }
                 }
             }
@@ -701,7 +736,20 @@ fun FunctionGraphPanel(
 
             val error = viewportResult.exceptionOrNull()?.message ?: graphResult.exceptionOrNull()?.message ?: insertError
             if (error != null) {
-                Text(error, style = MilkText.caption, color = cs.error)
+                val errShape = RoundedCornerShape(MilkRadius.md)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(errShape)
+                        .background(cs.error.copy(alpha = 0.08f))
+                        .border(1.dp, cs.error.copy(alpha = 0.28f), errShape)
+                        .padding(horizontal = MilkSpace.md, vertical = MilkSpace.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(MilkIcons.ErrorCircle, contentDescription = null, tint = cs.error, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(MilkSpace.sm))
+                    Text(error, style = MilkText.caption, color = cs.error)
+                }
             }
         }
     }
@@ -793,15 +841,21 @@ private fun GraphPreview(currentFrame: () -> GraphPreviewFrame?, selection: Grap
         }
         if (selection != null && curve != null) {
             val cs = MaterialTheme.colorScheme
+            val badgeShape = RoundedCornerShape(MilkRadius.sm)
             val xText = remember(selection.x) { formatGraphPointValue(selection.x) }
             val yText = remember(y) { y?.let(::formatGraphPointValue) ?: "未定义" }
             Text(
                 "曲线 ${selection.curveIndex + 1}  ·  x = $xText  ·  y = $yText",
-                style = MilkText.caption,
+                style = MilkText.monoMeta,
                 color = cs.onSurface,
                 maxLines = 2,
-                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
-                    .background(cs.surface.copy(alpha = 0.94f), RoundedCornerShape(MilkRadius.sm))
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(8.dp)
+                    .softShadow(4.dp, badgeShape)
+                    .clip(badgeShape)
+                    .background(cs.surface.copy(alpha = 0.94f))
+                    .border(1.dp, cs.outline, badgeShape)
                     .padding(horizontal = 8.dp, vertical = 4.dp)
                     .testTag("function-graph-point-value"),
             )

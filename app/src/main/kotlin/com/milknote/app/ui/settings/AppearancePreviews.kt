@@ -48,6 +48,7 @@ import com.milknote.app.ui.theme.LineBlack
 import com.milknote.app.ui.theme.LineDark
 import com.milknote.app.ui.theme.LineLight
 import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
@@ -64,13 +65,14 @@ internal fun <T> AppearanceChoiceRow(
     label: (T) -> String,
     onSelect: (T) -> Unit,
     enabled: Boolean = true,
+    subtitle: String? = null,
 ) {
     val control: @Composable () -> Unit = {
         MilkSegmented(options, selected, label, onSelect, Modifier.widthIn(max = 168.dp), enabled = enabled)
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         if (maxWidth >= 320.dp) {
-            SettingsRow(title = title, enabled = enabled, trailing = { control() })
+            SettingsRow(title = title, subtitle = subtitle, enabled = enabled, trailing = { control() })
         } else {
             val cs = MaterialTheme.colorScheme
             Column(
@@ -82,6 +84,9 @@ internal fun <T> AppearanceChoiceRow(
                     style = MilkText.rowTitle,
                     color = if (enabled) cs.onBackground else cs.onSurfaceVariant.copy(alpha = 0.5f),
                 )
+                if (subtitle != null) {
+                    Text(subtitle, style = MilkText.caption, color = cs.onSurfaceVariant)
+                }
                 control()
             }
         }
@@ -90,16 +95,27 @@ internal fun <T> AppearanceChoiceRow(
 
 @Composable
 internal fun ThemeModeOptions(selected: ThemeMode, darkBase: DarkBase, onSelect: (ThemeMode) -> Unit) {
+    val cs = MaterialTheme.colorScheme
     val pureBlack = darkBase == DarkBase.BLACK
     val darkPaper = if (pureBlack) PaperBlack else PaperDark
     val darkChrome = if (pureBlack) ChromeBlack else ChromeDark
     val darkLine = if (pureBlack) LineBlack else LineDark
+    val frameShape = RoundedCornerShape(MilkRadius.sm)
     MilkOptionRow(itemCount = ThemeMode.entries.size) { index ->
         val mode = ThemeMode.entries[index]
         MilkOptionCard(selected = mode == selected, label = mode.label, onClick = { onSelect(mode) }) {
-            Row(Modifier.fillMaxWidth().aspectRatio(1.6f).clip(RoundedCornerShape(MilkRadius.sm))) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1.6f)
+                    .clip(frameShape)
+                    .border(0.75.dp, cs.outline.copy(alpha = 0.85f), frameShape),
+            ) {
                 if (mode != ThemeMode.DARK) {
                     ThemePreviewHalf(PaperLight, ChromeLight, LineLight, InkLight, Modifier.weight(1f).fillMaxHeight())
+                }
+                if (mode == ThemeMode.FOLLOW) {
+                    Box(Modifier.width(0.75.dp).fillMaxHeight().background(cs.outline))
                 }
                 if (mode != ThemeMode.LIGHT) {
                     ThemePreviewHalf(darkPaper, darkChrome, darkLine, InkDark, Modifier.weight(1f).fillMaxHeight())
@@ -113,7 +129,14 @@ internal fun ThemeModeOptions(selected: ThemeMode, darkBase: DarkBase, onSelect:
 private fun ThemePreviewHalf(paper: Color, chrome: Color, line: Color, ink: Color, modifier: Modifier) {
     Canvas(modifier) {
         drawRect(paper)
-        drawRect(chrome, size = Size(size.width, size.height * 0.28f))
+        val barH = size.height * 0.28f
+        drawRect(chrome, size = Size(size.width, barH))
+        drawLine(
+            color = line,
+            start = Offset(0f, barH),
+            end = Offset(size.width, barH),
+            strokeWidth = 0.75.dp.toPx(),
+        )
         fun previewLine(color: Color, top: Float, width: Float, height: Float) {
             drawRoundRect(
                 color = color,
@@ -123,9 +146,9 @@ private fun ThemePreviewHalf(paper: Color, chrome: Color, line: Color, ink: Colo
             )
         }
         previewLine(ink.copy(alpha = 0.55f), top = 0.10f, width = 0.22f, height = 0.05f)
-        previewLine(ink.copy(alpha = 0.70f), top = 0.40f, width = 0.68f, height = 0.05f)
-        previewLine(line, top = 0.51f, width = 0.80f, height = 0.045f)
-        previewLine(line, top = 0.60f, width = 0.54f, height = 0.045f)
+        previewLine(ink.copy(alpha = 0.72f), top = 0.40f, width = 0.68f, height = 0.05f)
+        previewLine(ink.copy(alpha = 0.22f), top = 0.51f, width = 0.80f, height = 0.045f)
+        previewLine(ink.copy(alpha = 0.22f), top = 0.60f, width = 0.54f, height = 0.045f)
     }
 }
 
@@ -191,6 +214,8 @@ internal fun CoverScaleOptionTile(
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val idleFill = if (dark) LocalMilkSurfaceElevated.current else cs.surfaceVariant
     val outline = if (selected) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.50f)
     val figures = when (scale) {
         CoverScale.COMPACT -> 4
@@ -222,7 +247,7 @@ internal fun CoverScaleOptionTile(
                         )
                         .fillMaxHeight(0.94f)
                         .clip(shape)
-                        .background(if (selected) cs.primary.copy(alpha = 0.20f) else cs.surfaceVariant)
+                        .background(if (selected) cs.primary.copy(alpha = if (dark) 0.24f else 0.18f) else idleFill)
                         .border(1.dp, outline, shape),
                 )
             }
@@ -239,6 +264,8 @@ internal fun DockOptionTile(
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val pageFill = if (dark) LocalMilkSurfaceElevated.current.copy(alpha = 0.85f) else cs.surfaceVariant.copy(alpha = 0.55f)
     val bar = if (selected) cs.primary else cs.onSurfaceVariant
     val pageShape = RoundedCornerShape(2.dp)
     MilkOptionTile(
@@ -252,7 +279,7 @@ internal fun DockOptionTile(
             Modifier
                 .size(width = 42.dp, height = 40.dp)
                 .clip(pageShape)
-                .background(cs.surfaceVariant.copy(alpha = 0.55f))
+                .background(pageFill)
                 .border(0.75.dp, cs.onSurfaceVariant.copy(alpha = 0.50f), pageShape)
                 .padding(3.dp),
         ) {

@@ -33,17 +33,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,6 +60,11 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -218,7 +220,7 @@ private fun LoadingBody() {
         Spacer(Modifier.height(10.dp))
         Text(
             "正在读取相册…",
-            style = MilkText.monoMeta,
+            style = MilkText.caption,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -235,40 +237,66 @@ private fun EmptyBody() {
 
 // ---------------- 网格单元:缩略图 + 日期角标 ----------------
 
+private sealed interface ThumbState {
+    data object Loading : ThumbState
+    data class Loaded(val bitmap: Bitmap) : ThumbState
+    data object Failed : ThumbState
+}
+
 @Composable
 private fun RecentImageCell(item: RecentImage, targetPx: Int, onClick: () -> Unit) {
     val context = LocalContext.current
-    var bitmap by remember(item.id) { mutableStateOf(RecentImageThumbnails.peek(item.uri)) }
+    val dateLabel = remember(item.id, item.dateAddedSec) { item.dateLabel() }
+    var state by remember(item.id) {
+        mutableStateOf<ThumbState>(
+            RecentImageThumbnails.peek(item.uri)?.let { ThumbState.Loaded(it) } ?: ThumbState.Loading,
+        )
+    }
     LaunchedEffect(item.id) {
-        if (bitmap == null) {
-            RecentImageThumbnails.load(context, item.uri, targetPx)?.let { bitmap = it }
+        if (state is ThumbState.Loading) {
+            val loaded = RecentImageThumbnails.load(context, item.uri, targetPx)
+            state = if (loaded != null) ThumbState.Loaded(loaded) else ThumbState.Failed
         }
     }
+    val shape = RoundedCornerShape(MilkRadius.sm)
     Box(
         Modifier
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(MilkRadius.sm))
+            .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(MilkRadius.sm))
-            .softClickable(onClick = onClick),
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), shape)
+            .softClickable(onClick = onClick)
+            .semantics {
+                role = Role.Button
+                contentDescription = "插入图片 $dateLabel"
+            },
     ) {
-        val bmp = bitmap
-        if (bmp != null) {
-            Image(
-                bitmap = bmp.asImageBitmap(),
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-            )
-        } else {
-            // 解码占位:小呼吸圈,避免 60 格同时转圈太吵
-            CircularProgressIndicator(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(18.dp),
-                strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-            )
+        when (val current = state) {
+            is ThumbState.Loaded -> {
+                Image(
+                    bitmap = current.bitmap.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+            ThumbState.Loading -> {
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                )
+            }
+            ThumbState.Failed -> {
+                Icon(
+                    MilkIcons.Image,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.align(Alignment.Center).size(22.dp),
+                )
+            }
         }
         // 底部日期角标(黑 scrim 渐变,保证浅色照片上可读)
         Row(
@@ -278,17 +306,18 @@ private fun RecentImageCell(item: RecentImage, targetPx: Int, onClick: () -> Uni
                 .background(
                     Brush.verticalGradient(
                         0f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = 0.45f),
+                        1f to Color.Black.copy(alpha = 0.68f),
                     ),
                 )
-                .padding(start = 7.dp, end = 7.dp, top = 16.dp, bottom = 5.dp),
+                .padding(start = 7.dp, end = 7.dp, top = 18.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                item.dateLabel(),
+                dateLabel,
                 style = MilkText.monoMicro,
                 color = Color.White,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

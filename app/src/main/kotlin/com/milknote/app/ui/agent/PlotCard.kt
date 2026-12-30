@@ -1,5 +1,13 @@
 package com.milknote.app.ui.agent
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -25,7 +33,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -50,16 +57,19 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.milknote.app.diagram.DiagramPreview
+import com.milknote.app.ui.common.MilkHairlineDivider
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkInlineAction
 import com.milknote.app.ui.common.MilkInlineTone
 import com.milknote.app.ui.common.MilkSlider
 import com.milknote.app.ui.common.MilkStatusBadge
 import com.milknote.app.ui.common.MilkStatusTone
+import com.milknote.app.ui.theme.LocalMilkMotion
+import com.milknote.app.ui.theme.LocalMilkSuccess
 import com.milknote.app.ui.theme.LocalMilkWarning
+import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
@@ -78,7 +88,7 @@ internal fun PlotCard(
     onInsert: ((svg: String, title: String?) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(MilkRadius.lg)
+    val reduced = LocalMilkMotion.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var copied by remember(block) { mutableStateOf(false) }
@@ -111,37 +121,12 @@ internal fun PlotCard(
     // 拖动参数时只重采样曲线。仅用户预览或插入时才需要构建 SVG。
     val canInsert = !document.hasError && (model.curves.isNotEmpty() || model.density != null)
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .border(1.dp, cs.outline.copy(alpha = 0.75f), shape)
-            .background(cs.surface)
-            .padding(MilkSpace.md),
+    StudyCardShell(
+        icon = MilkIcons.FunctionGraph,
+        title = document.title,
+        badgeText = if (document.type == PlotType.DENSITY) "密度" else "函数",
+        badgeTone = MilkStatusTone.ACCENT,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = MilkIcons.FunctionGraph,
-                contentDescription = null,
-                tint = cs.primary,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(MilkSpace.sm))
-            Text(
-                text = document.title,
-                style = MilkText.rowTitle,
-                color = cs.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(MilkSpace.xs))
-            MilkStatusBadge(
-                text = if (document.type == PlotType.DENSITY) "密度" else "函数",
-                tone = MilkStatusTone.ACCENT,
-                mono = true,
-            )
-        }
         Spacer(Modifier.height(MilkSpace.sm))
 
         if (document.hasError) {
@@ -268,29 +253,39 @@ internal fun PlotCard(
             )
         }
 
-        if (showSource) {
-            Spacer(Modifier.height(MilkSpace.sm))
-            HorizontalDivider(color = cs.outline.copy(alpha = 0.5f))
-            MilkInlineAction(
-                label = if (copied) "已复制" else "复制 DSL",
-                onClick = {
-                    clipboard.setText(AnnotatedString(plotDsl(block)))
-                    copied = true
-                },
-                icon = if (copied) MilkIcons.Check else MilkIcons.Copy,
-                tone = if (copied) MilkInlineTone.SUCCESS else MilkInlineTone.NEUTRAL,
-            )
-            Spacer(Modifier.height(MilkSpace.xs))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 220.dp)
-                    .clip(RoundedCornerShape(MilkRadius.sm))
-                    .background(cs.surfaceVariant.copy(alpha = 0.35f))
-                    .verticalScroll(rememberScrollState())
-                    .padding(MilkSpace.sm),
-            ) {
-                Text(plotDsl(block), style = MilkText.monoBody, color = cs.onSurface)
+        AnimatedVisibility(
+            visible = showSource,
+            enter = fadeIn(tween(if (reduced) MilkMotion.reduced else MilkMotion.color, easing = MilkMotion.EaseOut)) +
+                if (reduced) EnterTransition.None else expandVertically(tween(MilkMotion.enter, easing = MilkMotion.EaseOut)),
+            exit = fadeOut(tween(if (reduced) MilkMotion.reduced else MilkMotion.exit, easing = MilkMotion.EaseOut)) +
+                if (reduced) ExitTransition.None else shrinkVertically(tween(MilkMotion.exit, easing = MilkMotion.EaseOut)),
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                Spacer(Modifier.height(MilkSpace.sm))
+                MilkHairlineDivider()
+                Spacer(Modifier.height(MilkSpace.xs))
+                MilkInlineAction(
+                    label = if (copied) "已复制" else "复制 DSL",
+                    onClick = {
+                        clipboard.setText(AnnotatedString(plotDsl(block)))
+                        copied = true
+                    },
+                    icon = if (copied) MilkIcons.Check else MilkIcons.Copy,
+                    tone = if (copied) MilkInlineTone.SUCCESS else MilkInlineTone.NEUTRAL,
+                    minWidth = 88.dp,
+                )
+                Spacer(Modifier.height(MilkSpace.xs))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .clip(RoundedCornerShape(MilkRadius.sm))
+                        .background(cs.surfaceVariant.copy(alpha = 0.35f))
+                        .verticalScroll(rememberScrollState())
+                        .padding(MilkSpace.sm),
+                ) {
+                    Text(plotDsl(block), style = MilkText.monoBody, color = cs.onSurface)
+                }
             }
         }
     }
@@ -299,6 +294,7 @@ internal fun PlotCard(
 @Composable
 private fun PlotCanvas(model: PlotModel, reading: PlotReading?, onRead: (Float) -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val success = LocalMilkSuccess.current
     val viewport = model.viewport
     val read by rememberUpdatedState(onRead)
     val measurer = rememberTextMeasurer()
@@ -403,7 +399,7 @@ private fun PlotCanvas(model: PlotModel, reading: PlotReading?, onRead: (Float) 
                 path.lineTo(px(segment.last().x), py(0.0))
                 path.lineTo(px(segment.first().x), py(0.0))
                 path.close()
-                drawPath(path, plotColor(shade.shade.color, cs).copy(alpha = 0.22f))
+                drawPath(path, plotColor(shade.shade.color, cs, success).copy(alpha = 0.22f))
             }
         }
         model.visibleCurves.forEach { curveModel ->
@@ -417,14 +413,14 @@ private fun PlotCanvas(model: PlotModel, reading: PlotReading?, onRead: (Float) 
                 }
                 drawPath(
                     path,
-                    plotColor(curveModel.curve.color, cs),
+                    plotColor(curveModel.curve.color, cs, success),
                     style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round),
                 )
             }
         }
         model.hlines.forEach { line ->
             drawLine(
-                Color(0xFFD2483C),
+                cs.error,
                 Offset(left, py(line.y)),
                 Offset(right, py(line.y)),
                 1.2f,
@@ -432,7 +428,7 @@ private fun PlotCanvas(model: PlotModel, reading: PlotReading?, onRead: (Float) 
         }
         model.vlines.forEach { line ->
             drawLine(
-                Color(0xFFD2483C),
+                cs.error,
                 Offset(px(line.x), top),
                 Offset(px(line.x), bottom),
                 1.2f,
@@ -453,7 +449,7 @@ private fun PlotCanvas(model: PlotModel, reading: PlotReading?, onRead: (Float) 
                 if (value != null && value in viewport.yMin..viewport.yMax) {
                     val point = Offset(x, py(value))
                     drawCircle(cs.surface, 5.dp.toPx(), point)
-                    drawCircle(plotColor(model.curves[index].curve.color, cs), 3.5.dp.toPx(), point)
+                    drawCircle(plotColor(model.curves[index].curve.color, cs, success), 3.5.dp.toPx(), point)
                 }
             }
         }
@@ -464,6 +460,7 @@ private fun PlotCanvas(model: PlotModel, reading: PlotReading?, onRead: (Float) 
 @Composable
 private fun Legend(document: PlotDocument, reading: PlotReading?) {
     val cs = MaterialTheme.colorScheme
+    val success = LocalMilkSuccess.current
     if (document.curves.isEmpty()) return
     FlowRow(horizontalArrangement = Arrangement.spacedBy(MilkSpace.lg)) {
         document.curves.forEachIndexed { index, curve ->
@@ -476,7 +473,7 @@ private fun Legend(document: PlotDocument, reading: PlotReading?) {
             ) {
                 Box(
                     Modifier.width(14.dp).height(3.dp)
-                        .background(plotColor(curve.color, cs), RoundedCornerShape(2.dp)),
+                        .background(plotColor(curve.color, cs, success), RoundedCornerShape(2.dp)),
                 )
                 Text(
                     text = if (reading == null) label else "$label = ${value?.let { studyNumber(it) } ?: "未定义"}",
@@ -495,12 +492,16 @@ private fun Legend(document: PlotDocument, reading: PlotReading?) {
     }
 }
 
-private fun plotColor(token: PlotColorToken, cs: androidx.compose.material3.ColorScheme): Color = when (token) {
+private fun plotColor(
+    token: PlotColorToken,
+    cs: androidx.compose.material3.ColorScheme,
+    success: Color,
+): Color = when (token) {
     PlotColorToken.ACCENT -> cs.primary
     PlotColorToken.ACCENT_SOFT -> cs.primary.copy(alpha = 0.55f)
     PlotColorToken.INK -> cs.onSurface
     PlotColorToken.RED -> cs.error
-    PlotColorToken.GREEN -> Color(0xFF1F9D6B)
+    PlotColorToken.GREEN -> success
     PlotColorToken.MUTED -> cs.onSurfaceVariant
 }
 

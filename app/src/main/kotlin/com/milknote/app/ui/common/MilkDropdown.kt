@@ -4,9 +4,13 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,8 +46,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.milknote.app.ui.theme.LocalMilkDark
 import com.milknote.app.ui.theme.LocalMilkMotion
@@ -86,23 +94,36 @@ fun <T> MilkDropdownField(
 
     var expanded by remember { mutableStateOf(false) }
     var triggerWidthPx by remember { mutableIntStateOf(0) }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && enabled && !reduced) 0.985f else 1f,
+        animationSpec = tween(MilkMotion.press, easing = MilkMotion.EaseOut),
+        label = "milkDropdownPress",
+    )
 
     val borderColor by animateColorAsState(
         if (expanded) cs.primary else cs.outline,
-        MilkMotion.colorSpec(), label = "milkDropdownBorder",
+        if (reduced) snap() else MilkMotion.colorSpec(), label = "milkDropdownBorder",
     )
     val borderWidth by animateDpAsState(
         if (expanded) 1.5.dp else 1.dp,
-        MilkMotion.colorSpec(), label = "milkDropdownBorderWidth",
+        if (reduced) snap() else MilkMotion.colorSpec(), label = "milkDropdownBorderWidth",
     )
     val chevron by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = if (reduced) snap() else MilkMotion.uiSpring(),
         label = "milkDropdownChevron",
     )
+    val chevronTint by animateColorAsState(
+        if (expanded) cs.primary else cs.onSurfaceVariant,
+        if (reduced) snap() else MilkMotion.colorSpec(), label = "milkDropdownChevronTint",
+    )
 
     val shape = RoundedCornerShape(MilkRadius.md)
     val fg = if (enabled) cs.onBackground else cs.onSurfaceVariant.copy(alpha = 0.5f)
+    val gapPx = with(density) { 4.dp.roundToPx() }
+    val positionProvider = remember(gapPx) { MilkDropdownPosition(gapPx) }
 
     Column(modifier.fillMaxWidth()) {
         label?.let {
@@ -113,17 +134,20 @@ fun <T> MilkDropdownField(
                 modifier = Modifier.padding(start = 2.dp, bottom = MilkSpace.xs),
             )
         }
-        // 触发器与弹出层同属一个锚点 Box:Popup 的 TopStart 即触发器左上角
+        // 触发器与弹出层同属一个锚点 Box:底部空间不足时自动翻到触发器上方并保留 4dp 呼吸间距
         Box(Modifier.fillMaxWidth()) {
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
                     .onGloballyPositioned { triggerWidthPx = it.size.width }
                     .height(42.dp)
                     .clip(shape)
                     .background(cs.surfaceVariant.copy(alpha = 0.45f))
                     .border(borderWidth, borderColor, shape)
                     .clickable(
+                        interactionSource = interaction,
+                        indication = LocalIndication.current,
                         enabled = enabled,
                         role = Role.DropdownList,
                     ) { expanded = !expanded }
@@ -147,7 +171,7 @@ fun <T> MilkDropdownField(
                 Icon(
                     MilkIcons.ChevronDown,
                     contentDescription = null,
-                    tint = if (expanded) cs.primary else cs.onSurfaceVariant,
+                    tint = chevronTint,
                     modifier = Modifier
                         .size(18.dp)
                         .graphicsLayer { rotationZ = chevron },
@@ -158,8 +182,7 @@ fun <T> MilkDropdownField(
                 val popupWidth = with(density) { triggerWidthPx.toDp() }
                     .coerceAtLeast(200.dp)
                 Popup(
-                    alignment = Alignment.TopStart,
-                    offset = IntOffset(0, with(density) { 42.dp.roundToPx() }),
+                    popupPositionProvider = positionProvider,
                     onDismissRequest = { expanded = false },
                     properties = PopupProperties(focusable = true),
                 ) {
@@ -275,5 +298,26 @@ private fun DropdownOptionRow(
                 )
             }
         }
+    }
+}
+
+private class MilkDropdownPosition(private val gapPx: Int) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val maxX = (windowSize.width - popupContentSize.width).coerceAtLeast(0)
+        val maxY = (windowSize.height - popupContentSize.height).coerceAtLeast(0)
+        val x = anchorBounds.left.coerceIn(0, maxX)
+        val below = anchorBounds.bottom + gapPx
+        val above = anchorBounds.top - gapPx - popupContentSize.height
+        val y = when {
+            below <= maxY -> below
+            above >= 0 -> above
+            else -> below.coerceIn(0, maxY)
+        }
+        return IntOffset(x, y)
     }
 }

@@ -1,6 +1,8 @@
 package com.milknote.app.ui.agent
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -26,9 +28,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.milknote.agent.BuiltinTools
@@ -89,9 +93,22 @@ internal fun StudyToolResults(
                     }
                     else -> {
                         val answer = trace.output.substringAfter("用户回答了「${trace.actionSummary}」\n", trace.resultSummary)
-                        Column(Modifier.fillMaxWidth().padding(vertical = MilkSpace.xs)) {
-                            Text(trace.actionSummary, style = MilkText.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(answer, style = MilkText.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                        MilkSurfaceGroup {
+                            Column(
+                                Modifier.fillMaxWidth().padding(horizontal = MilkSpace.md, vertical = MilkSpace.sm),
+                                verticalArrangement = Arrangement.spacedBy(MilkSpace.xxs),
+                            ) {
+                                Text(
+                                    trace.actionSummary,
+                                    style = MilkText.caption,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    answer,
+                                    style = MilkText.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
                     }
                 }
@@ -111,6 +128,11 @@ private fun ResultPanel(
     val cs = MaterialTheme.colorScheme
     val reduced = LocalMilkMotion.current
     var open by remember { mutableStateOf(initiallyOpen) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (open) 180f else 0f,
+        animationSpec = if (reduced) snap() else MilkMotion.uiSpring(),
+        label = "resultPanelChevron",
+    )
     MilkSurfaceGroup {
         Row(
             Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open }
@@ -122,8 +144,12 @@ private fun ResultPanel(
             Text(title, style = MilkText.cardTitle, color = cs.onSurface)
             Text(detail, style = MilkText.caption, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f),
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Icon(if (open) MilkIcons.ChevronUp else MilkIcons.ChevronDown, null,
-                Modifier.size(16.dp), tint = cs.onSurfaceVariant)
+            Icon(
+                MilkIcons.ChevronDown,
+                null,
+                Modifier.size(16.dp).graphicsLayer { rotationZ = chevronRotation },
+                tint = cs.onSurfaceVariant,
+            )
         }
         AnimatedVisibility(
             visible = open,
@@ -202,7 +228,13 @@ private fun AnalysisResult(trace: ToolTrace, result: DataAnalysis) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(MilkSpace.xxs)) {
                     Spacer(Modifier.weight(1.1f))
                     listOf("x", "y").forEach { name ->
-                        Text(name, style = MilkText.label, color = cs.primary, modifier = Modifier.weight(1f))
+                        Text(
+                            name,
+                            style = MilkText.label,
+                            color = cs.primary,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }
@@ -210,8 +242,13 @@ private fun AnalysisResult(trace: ToolTrace, result: DataAnalysis) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(MilkSpace.xxs)) {
                     Text(label, style = MilkText.caption, color = cs.onSurfaceVariant, modifier = Modifier.weight(1.1f))
                     columns.forEach { stats ->
-                        Text(studyNumber(read(stats)), style = MilkText.monoBody, color = cs.onSurface,
-                            modifier = Modifier.weight(1f))
+                        Text(
+                            studyNumber(read(stats)),
+                            style = MilkText.monoBody,
+                            color = cs.onSurface,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }

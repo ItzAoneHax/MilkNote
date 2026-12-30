@@ -4,11 +4,17 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -38,12 +46,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.milknote.agent.EndpointResolver
 import com.milknote.agent.Protocol
+import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkMotion
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
 import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
@@ -84,14 +96,19 @@ fun MilkProtocolBadge(
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
     val fg = if (overridden) cs.primary else cs.onSurfaceVariant
-    val bg = if (overridden) cs.primary.copy(alpha = 0.11f) else cs.surfaceVariant.copy(alpha = 0.8f)
+    val bg = when {
+        overridden -> cs.primary.copy(alpha = if (dark) 0.16f else 0.11f)
+        dark -> LocalMilkSurfaceElevated.current
+        else -> cs.surfaceVariant.copy(alpha = 0.85f)
+    }
     Row(
         modifier
-            .height(22.dp)
+            .heightIn(min = 22.dp)
             .clip(RoundedCornerShape(MilkRadius.xs))
             .background(bg)
-            .padding(horizontal = MilkSpace.sm),
+            .padding(horizontal = MilkSpace.sm, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -107,36 +124,40 @@ fun MilkProtocolBadge(
 
 /**
  * 服务默认协议选择器:三段式 + 常驻端点预览。
- * 预览行即使 baseUrl 为空也占满 20dp,因此切换协议只会改变文字,不会让下方内容上下跳。
+ * 窄窗自动切为短标签并保持 48dp 触控高度;预览行空串时高度不变,切换零跳动。
  */
 @Composable
 fun MilkProtocolPicker(
     selected: Protocol,
     onSelect: (Protocol) -> Unit,
     baseUrl: String = "",
-    compact: Boolean = true,
+    compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
-    Column(modifier.fillMaxWidth()) {
-        MilkSegmented(
-            options = PROTOCOL_OPTIONS,
-            selected = selected,
-            label = ::protocolDisplayLabel,
-            onSelect = onSelect,
-            compact = compact,
-        )
-        MilkProtocolEndpointPreview(
-            text = if (baseUrl.isBlank()) "" else "POST ${EndpointResolver.resolveChatUrl(baseUrl, selected)}",
-            color = cs.onSurfaceVariant,
-        )
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val narrow = maxWidth < 380.dp
+        Column(Modifier.fillMaxWidth()) {
+            MilkSegmented(
+                options = PROTOCOL_OPTIONS,
+                selected = selected,
+                label = if (narrow) ::protocolShortLabel else ::protocolDisplayLabel,
+                onSelect = onSelect,
+                compact = compact,
+            )
+            MilkProtocolEndpointPreview(
+                text = if (baseUrl.isBlank()) "" else "POST ${EndpointResolver.resolveChatUrl(baseUrl, selected)}",
+                color = cs.onSurfaceVariant,
+            )
+        }
     }
 }
 
 /**
  * 模型级协议覆盖:四段式(跟随服务 / Chat / Anthropic / Responses)+ 常驻端点预览。
- * 预览按「覆盖生效后的协议」解析,覆盖与否的差异在切换前就能看见。
+ * 窄分屏下自动折行为芯片组,大字号也不裁切标签。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MilkModelProtocolOverridePicker(
     overrideProtocol: Protocol?,
@@ -147,18 +168,38 @@ fun MilkModelProtocolOverridePicker(
 ) {
     val cs = MaterialTheme.colorScheme
     val effective = overrideProtocol ?: providerProtocol
-    Column(modifier.fillMaxWidth()) {
-        MilkSegmented(
-            options = PROTOCOL_OVERRIDE_OPTIONS,
-            selected = overrideProtocol,
-            label = { option -> if (option == null) "跟随服务" else protocolShortLabel(option) },
-            onSelect = onSelect,
-            compact = true,
-        )
-        MilkProtocolEndpointPreview(
-            text = if (baseUrl.isBlank()) "" else "POST ${EndpointResolver.resolveChatUrl(baseUrl, effective)}",
-            color = if (overrideProtocol != null) cs.primary else cs.onSurfaceVariant,
-        )
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val isNarrow = maxWidth < 360.dp
+        Column(Modifier.fillMaxWidth()) {
+            if (isNarrow) {
+                FlowRow(
+                    Modifier.fillMaxWidth().selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    PROTOCOL_OVERRIDE_OPTIONS.forEach { option ->
+                        MilkChip(
+                            label = if (option == null) "跟随服务" else protocolShortLabel(option),
+                            selected = option == overrideProtocol,
+                            onClick = { onSelect(option) },
+                            small = true,
+                        )
+                    }
+                }
+            } else {
+                MilkSegmented(
+                    options = PROTOCOL_OVERRIDE_OPTIONS,
+                    selected = overrideProtocol,
+                    label = { option -> if (option == null) "跟随服务" else protocolShortLabel(option) },
+                    onSelect = onSelect,
+                    compact = false,
+                )
+            }
+            MilkProtocolEndpointPreview(
+                text = if (baseUrl.isBlank()) "" else "POST ${EndpointResolver.resolveChatUrl(baseUrl, effective)}",
+                color = if (overrideProtocol != null) cs.primary else cs.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -175,10 +216,10 @@ private val PROTOCOL_OVERRIDE_OPTIONS = listOf<Protocol?>(
     Protocol.OPENAI_RESPONSES,
 )
 
-/** 端点预览的固定槽位:行高与文字行高无关,空串时高度不变 */
+/** 端点预览的固定最小槽位:大字号不裁切下行字母,空串时高度稳定 */
 @Composable
 private fun MilkProtocolEndpointPreview(text: String, color: Color) {
-    Box(Modifier.fillMaxWidth().height(20.dp).padding(top = 2.dp), contentAlignment = Alignment.CenterStart) {
+    Box(Modifier.fillMaxWidth().heightIn(min = 22.dp).padding(top = 2.dp), contentAlignment = Alignment.CenterStart) {
         Text(
             text = text,
             style = MilkText.monoMicro,
@@ -257,12 +298,14 @@ fun MilkModelSelectRow(
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val reduced = LocalMilkMotion.current
     val title = displayName.ifBlank { modelId }
     val second = subtitle?.takeIf { it.isNotBlank() }
         ?: modelId.takeIf { it.isNotBlank() && it != title }
     val rowBackground by animateColorAsState(
-        targetValue = if (selected) cs.primary.copy(alpha = 0.09f) else Color.Transparent,
-        animationSpec = MilkMotion.colorSpec(),
+        targetValue = if (selected) cs.primary.copy(alpha = if (dark) 0.16f else 0.09f) else Color.Transparent,
+        animationSpec = if (reduced) snap() else MilkMotion.colorSpec(),
         label = "modelRowBg",
     )
     Row(
@@ -270,7 +313,10 @@ fun MilkModelSelectRow(
             .fillMaxWidth()
             .background(rowBackground)
             .softClickable(onClick = onClick)
-            .semantics { role = Role.RadioButton }
+            .semantics {
+                this.role = Role.RadioButton
+                this.selected = selected
+            }
             .heightIn(min = 52.dp)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -280,9 +326,13 @@ fun MilkModelSelectRow(
                 Modifier
                     .size(16.dp)
                     .clip(CircleShape)
-                    .background(if (selected) cs.primary else Color.Transparent, CircleShape)
-                    .border(1.dp, if (selected) cs.primary else cs.outline, CircleShape),
-            )
+                    .border(1.5.dp, if (selected) cs.primary else cs.outline, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(cs.primary))
+                }
+            }
         }
         Spacer(Modifier.width(MilkSpace.sm))
         Column(Modifier.weight(1f)) {
@@ -361,6 +411,8 @@ fun MilkExpandableErrorBox(
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val reduced = LocalMilkMotion.current
     val context = LocalContext.current
     val text = detail?.takeIf { it.isNotBlank() }
     val expandable = text != null && (text.length > 90 || text.contains('\n'))
@@ -376,8 +428,11 @@ fun MilkExpandableErrorBox(
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(MilkRadius.md))
-            .background(cs.error.copy(alpha = 0.08f))
-            .border(0.75.dp, cs.error.copy(alpha = 0.24f), RoundedCornerShape(MilkRadius.md))
+            .background(cs.error.copy(alpha = if (dark) 0.14f else 0.08f))
+            .border(0.75.dp, cs.error.copy(alpha = if (dark) 0.34f else 0.24f), RoundedCornerShape(MilkRadius.md))
+            .animateContentSize(
+                if (reduced) snap() else tween(MilkMotion.enter, easing = MilkMotion.EaseOut),
+            )
             .padding(horizontal = 10.dp, vertical = MilkSpace.sm),
     ) {
         Row(verticalAlignment = Alignment.Top) {
@@ -419,6 +474,7 @@ fun MilkExpandableErrorBox(
         }
         Spacer(Modifier.height(MilkSpace.xxs))
         Row(
+            Modifier.padding(start = 16.dp + MilkSpace.sm),
             horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {

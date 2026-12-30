@@ -1,7 +1,6 @@
 package com.milknote.app.ui.writer
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import kotlinx.coroutines.delay
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.Animatable
@@ -13,24 +12,20 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,14 +34,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -66,13 +55,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -83,7 +69,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -101,7 +86,6 @@ import com.milknote.app.ui.common.milkEdgeHairline
 import com.milknote.app.ui.common.milkGlassRim
 import com.milknote.app.ui.common.softClickable
 import com.milknote.app.ui.common.softShadow
-import com.milknote.app.ui.theme.AccentBlueDark
 import com.milknote.app.ui.theme.LocalMilkCanvas
 import com.milknote.app.ui.theme.LocalMilkWriterPaper
 import com.milknote.app.ui.theme.LocalMilkDark
@@ -110,6 +94,7 @@ import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkText
 import com.milknote.app.ui.theme.OverlayBorderDark
+import com.milknote.app.ui.theme.OverlayErrorDark
 import com.milknote.app.ui.theme.OverlayMuted
 import com.milknote.app.ui.theme.OverlaySurfaceDark
 import com.milknote.app.ui.theme.OverlaySurfaceLight
@@ -396,7 +381,7 @@ fun WriterScreen(
         Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .windowInsetsPadding(WindowInsets.safeDrawing),
+            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)),
     ) {
         // 第二代:chrome 仅 44dp 顶栏;笔匣悬浮在画布之上,不占布局高度
         val chromeHeight = if (focusMode) 0.dp else WriterMajorToolbarHeight
@@ -506,7 +491,14 @@ fun WriterScreen(
                                     onClick = vm::nextPage,
                                 )
                             }
-                            Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(6.dp))) {
+                            val splitPaneShape = RoundedCornerShape(MilkRadius.xs)
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .clip(splitPaneShape)
+                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), splitPaneShape),
+                            ) {
                                 PaperCanvas(
                                     vm, state, dark, penConnected, viewport,
                                     readingMode = selectedMajorTool == WriterMajorTool.READING,
@@ -564,7 +556,14 @@ fun WriterScreen(
                                     )
                                 }
                             }
-                            Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(6.dp))) {
+                            val splitPaneShape = RoundedCornerShape(MilkRadius.xs)
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .clip(splitPaneShape)
+                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), splitPaneShape),
+                            ) {
                                 SplitPaperCanvas(
                                     vm, state, dark, penConnected, splitViewport,
                                     readingMode = selectedMajorTool == WriterMajorTool.READING || duplicateSplit,
@@ -581,13 +580,13 @@ fun WriterScreen(
                         penHoldActions = appSettings.penHoldActions,
                         swipeNewPage = appSettings.swipeNewPage,
                     )
-                    val dockSpace = if (minorVisible) WriterMinorBarThickness + 4.dp else 0.dp
+                    val dockSpace = if (minorVisible) WriterMinorBarThickness + 10.dp else 0.dp
                     WriterViewportOverlay(
                         viewport,
                         modifier = Modifier.railInsets(
                             start = { railWidth() },
                             end = { dockInset() + if (minorDock == MinorDock.RIGHT) dockSpace else 0.dp },
-                        ).padding(bottom = if (minorDock == MinorDock.BOTTOM) dockSpace else 0.dp),
+                        ).padding(bottom = if (minorDock == MinorDock.BOTTOM) dockSpace + 4.dp else 0.dp),
                         compactBottom = selectedMajorTool == WriterMajorTool.READING || minorCollapsed,
                         focus = focusMode,
                     )
@@ -654,6 +653,8 @@ fun WriterScreen(
                     viewport = viewport,
                     availableWidthPx = constraints.maxWidth,
                     availableHeightPx = constraints.maxHeight,
+                    topDockClearance = if (minorVisible && minorDock == MinorDock.TOP) WriterMinorBarThickness + 14.dp else 0.dp,
+                    accentOnOverlay = appSettings.accentTone.primary(dark = true),
                     canMoveUp = state.selectionCanMoveUp,
                     canMoveDown = state.selectionCanMoveDown,
                     snapEnabled = state.selectionSnapEnabled,
@@ -896,7 +897,7 @@ fun WriterScreen(
             val showPagePill = railMode == null && !splitVisible
             if (isReading || showRestoreMinor || showPagePill) {
                 val bottomInset = if (minorVisible && minorDock == MinorDock.BOTTOM) {
-                    WriterMinorBarThickness + 14.dp
+                    WriterMinorBarThickness + 22.dp
                 } else 12.dp
                 Row(
                     Modifier
@@ -905,7 +906,7 @@ fun WriterScreen(
                         .offset { IntOffset(railWidth().roundToPx(), 0) }
                         .padding(
                             start = 12.dp + if (minorVisible && minorDock == MinorDock.LEFT) {
-                                WriterMinorBarThickness
+                                WriterMinorBarThickness + 8.dp
                             } else 0.dp,
                             bottom = bottomInset,
                         ),
@@ -917,7 +918,7 @@ fun WriterScreen(
                             Modifier
                                 .height(48.dp)
                                 .milkGlassRim(PillShape, dark = dark, elevation = 8.dp)
-                                .clickable(onClick = exitReading)
+                                .softClickable(onClick = exitReading)
                                 .padding(horizontal = 14.dp)
                                 .testTag("writer-exit-reading")
                                 .semantics { contentDescription = "退出阅读" },
@@ -941,11 +942,9 @@ fun WriterScreen(
                     if (showRestoreMinor) {
                         Box(
                             Modifier
-                                .size(40.dp)
-                                .clip(PillShape)
-                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))
-                                .border(1.dp, MaterialTheme.colorScheme.outline, PillShape)
-                                .clickable { minorCollapsed = false }
+                                .size(48.dp)
+                                .milkGlassRim(PillShape, dark = dark, elevation = 8.dp)
+                                .softClickable { minorCollapsed = false }
                                 .testTag("writer-restore-minor"),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -963,20 +962,36 @@ fun WriterScreen(
             }
         }
 
-        if (focusMode) {
-            Box(
+        AnimatedVisibility(
+            visible = focusMode,
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 12.dp),
+            enter = if (reduced) fadeIn(tween(MilkMotion.reduced))
+            else fadeIn(tween(MilkMotion.enter, easing = MilkMotion.EaseOut)) +
+                slideInVertically(tween(MilkMotion.enter, easing = MilkMotion.EaseOut)) { -it / 2 },
+            exit = if (reduced) fadeOut(tween(MilkMotion.reduced))
+            else fadeOut(tween(MilkMotion.exit, easing = MilkMotion.EaseOut)) +
+                slideOutVertically(tween(MilkMotion.exit, easing = MilkMotion.EaseOut)) { -it / 2 },
+        ) {
+            Row(
                 Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 8.dp, end = 12.dp)
+                    .height(48.dp)
                     .milkGlassRim(PillShape, dark = dark, elevation = 8.dp)
-                    .clickable { focusMode = false }
-                    .defaultMinSize(minHeight = 44.dp)
-                    .padding(horizontal = 18.dp)
+                    .softClickable { focusMode = false }
+                    .padding(horizontal = 16.dp)
                     .testTag("writer-exit-focus"),
-                contentAlignment = Alignment.Center,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text("退出专注", style = MilkText.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                Icon(
+                    MilkIcons.Close,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text("退出专注", style = MilkText.label, color = MaterialTheme.colorScheme.onSurface)
             }
+        }
+        if (focusMode) {
             androidx.activity.compose.BackHandler(enabled = true) { focusMode = false }
         }
 
@@ -1164,6 +1179,8 @@ private fun SelectionBar(
     viewport: WriterViewport,
     availableWidthPx: Int,
     availableHeightPx: Int,
+    topDockClearance: Dp,
+    accentOnOverlay: Color,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     snapEnabled: Boolean,
@@ -1189,14 +1206,14 @@ private fun SelectionBar(
         val (r, b) = surface.pageToView(box.r, box.b)
         val gap = with(density) { 12.dp.roundToPx() }
         val edge = with(density) { 8.dp.roundToPx() }
-        val topSafe = with(density) { (WriterChromeHeight + 8.dp).roundToPx() }
+        val topSafe = with(density) { (WriterChromeHeight + topDockClearance + 8.dp).roundToPx() }
         val x = ((l + r) / 2f - menuSize.width / 2f).toInt()
             .coerceIn(edge, (availableWidthPx - menuSize.width - edge).coerceAtLeast(edge))
         val rotationClearance = with(density) { 64.dp.roundToPx() }
         val above = t.toInt() - menuSize.height - gap - rotationClearance
         val below = b.toInt() + gap
         val y = (if (above >= topSafe) above else below)
-            .coerceIn(edge, (availableHeightPx - menuSize.height - edge).coerceAtLeast(edge))
+            .coerceIn(topSafe, (availableHeightPx - menuSize.height - edge).coerceAtLeast(topSafe))
         position = IntOffset(x, y)
     }
     AnimatedVisibility(
@@ -1235,11 +1252,11 @@ private fun SelectionBar(
                     Icon(
                         MilkIcons.MagnetSnap,
                         if (snapEnabled) "关闭吸附" else "开启吸附",
-                        tint = if (snapEnabled) AccentBlueDark else OverlayMuted,
+                        tint = if (snapEnabled) accentOnOverlay else OverlayMuted,
                         modifier = Modifier.size(18.dp),
                     )
                 },
-                enabled = true, active = snapEnabled, onClick = onToggleSnap,
+                enabled = true, active = snapEnabled, activeBg = accentOnOverlay.copy(alpha = 0.22f), onClick = onToggleSnap,
             )
             if (onEdit != null) {
                 IconToggleButton(
@@ -1249,16 +1266,16 @@ private fun SelectionBar(
             }
             if (onPlay != null) {
                 IconToggleButton(
-                    icon = { Icon(MilkIcons.Play, "播放媒体", tint = AccentBlueDark, modifier = Modifier.size(18.dp)) },
+                    icon = { Icon(MilkIcons.Play, "播放媒体", tint = accentOnOverlay, modifier = Modifier.size(18.dp)) },
                     enabled = true, onClick = onPlay,
                 )
             }
             IconToggleButton(
-                icon = { Icon(MilkIcons.Sparkle, "发送给 Agent", tint = AccentBlueDark, modifier = Modifier.size(18.dp)) },
+                icon = { Icon(MilkIcons.Sparkle, "发送给 Agent", tint = accentOnOverlay, modifier = Modifier.size(18.dp)) },
                 enabled = true, onClick = onSend,
             )
             IconToggleButton(
-                icon = { Icon(MilkIcons.Trash, "删除选中元素", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
+                icon = { Icon(MilkIcons.Trash, "删除选中元素", tint = OverlayErrorDark, modifier = Modifier.size(18.dp)) },
                 enabled = true, onClick = onDelete,
             )
             IconToggleButton(
@@ -1286,13 +1303,15 @@ internal fun IconToggleButton(
     active: Boolean = false,
     onClick: () -> Unit,
     badge: Boolean = false,
+    activeBg: Color? = null,
     modifier: Modifier = Modifier,
 ) {
+    val activeFill = activeBg ?: MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
     Box(
         modifier
             .size(48.dp)
             .clip(RoundedCornerShape(MilkRadius.sm))
-            .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
+            .background(if (active) activeFill else Color.Transparent)
             .alpha(if (enabled) 1f else 0.38f)
             .softClickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -1354,6 +1373,7 @@ internal fun ConfirmPagePanel(
     confirmLabel: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    icon: ImageVector? = MilkIcons.Trash,
 ) {
     MilkConfirmDialog(
         title = title,
@@ -1362,6 +1382,7 @@ internal fun ConfirmPagePanel(
         onDismiss = onDismiss,
         onConfirm = onConfirm,
         destructive = true,
+        icon = icon,
     )
 }
 
@@ -1586,32 +1607,34 @@ private fun BoxScope.WriterMinorDockLayer(
     }
     // 拖拽中的停靠预览:目标边显示半透明落位条(松手前可见"会停到哪")
     preview?.let { target ->
-        val previewShape = RoundedCornerShape(999.dp)
+        val previewShape = PillShape
+        val previewWidth = minOf(320.dp, contentMaxWidth.coerceAtLeast(120.dp))
+        val previewHeight = minOf(220.dp, contentMaxHeight.coerceAtLeast(120.dp))
         val previewModifier = when (target) {
             MinorDock.TOP -> Modifier
                 .align(Alignment.TopCenter)
                 .offset { IntOffset(((railWidth() - studioInset()) / 2).roundToPx(), 0) }
                 .padding(top = chromeHeight + 10.dp)
-                .width(320.dp)
+                .width(previewWidth)
                 .height(WriterMinorBarThickness)
             MinorDock.BOTTOM -> Modifier
                 .align(Alignment.BottomCenter)
                 .offset { IntOffset(((railWidth() - studioInset()) / 2).roundToPx(), 0) }
                 .padding(bottom = 14.dp)
-                .width(320.dp)
+                .width(previewWidth)
                 .height(WriterMinorBarThickness)
             MinorDock.LEFT -> Modifier
                 .align(Alignment.CenterStart)
                 .offset { IntOffset((railWidth() + 10.dp).roundToPx(), 0) }
                 .padding(top = chromeHeight + 12.dp)
                 .width(WriterMinorBarThickness)
-                .height(220.dp)
+                .height(previewHeight)
             MinorDock.RIGHT -> Modifier
                 .align(Alignment.CenterEnd)
                 .offset { IntOffset(-(studioInset() + 10.dp).roundToPx(), 0) }
                 .padding(top = chromeHeight + 12.dp)
                 .width(WriterMinorBarThickness)
-                .height(220.dp)
+                .height(previewHeight)
         }
         Box(
             previewModifier

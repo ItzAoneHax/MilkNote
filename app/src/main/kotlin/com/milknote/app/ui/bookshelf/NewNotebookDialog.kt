@@ -1,23 +1,21 @@
 package com.milknote.app.ui.bookshelf
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,32 +25,37 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import com.milknote.app.ui.common.CoverColorSelector
 import com.milknote.app.ui.common.MilkBookCover
 import com.milknote.app.ui.common.MilkButton
 import com.milknote.app.ui.common.MilkButtonVariant
 import com.milknote.app.ui.common.MilkCenterPanel
-import com.milknote.app.ui.common.CoverColorSelector
+import com.milknote.app.ui.common.MilkHairlineDivider
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkSectionLabel
 import com.milknote.app.ui.common.MilkTextField
 import com.milknote.app.ui.common.NotebookAdvancedOptions
 import com.milknote.app.ui.common.PaperKindSelector
+import com.milknote.app.ui.common.coverColorFromHex
 import com.milknote.app.ui.common.paperColorFromHex
-import com.milknote.notes.model.COVER_COLORS
 import com.milknote.app.ui.common.paperColorName
 import com.milknote.app.ui.theme.LocalMilkMotion
 import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
+import com.milknote.notes.model.COVER_COLORS
 import com.milknote.notes.model.PAGE_ORIENTATIONS
 
 @Composable
@@ -71,6 +74,20 @@ fun NewNotebookDialog(
     var purpose by rememberSaveable { mutableStateOf(com.milknote.notes.model.PURPOSE_TAGS.first()) }
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
     val reducedMotion = LocalMilkMotion.current
+    val scrollState = rememberScrollState()
+    val chevronAngle by animateFloatAsState(
+        targetValue = if (showAdvanced) 180f else 0f,
+        animationSpec = if (reducedMotion) snap() else MilkMotion.uiSpring(),
+        label = "newNotebookChevron",
+    )
+
+    LaunchedEffect(showAdvanced) {
+        if (showAdvanced) {
+            kotlinx.coroutines.delay(if (reducedMotion) 16L else 120L)
+            if (reducedMotion) scrollState.scrollTo(scrollState.maxValue)
+            else scrollState.animateScrollTo(scrollState.maxValue)
+        }
+    }
 
     fun submit() {
         onCreate(name.trim().ifBlank { "未命名笔记" }, cover, paper, purpose, pageSize, orientation, paperColor)
@@ -89,6 +106,16 @@ fun NewNotebookDialog(
                 label = if (showAdvanced) "收起设置" else "更多设置",
                 onClick = { showAdvanced = !showAdvanced },
                 variant = MilkButtonVariant.TEXT,
+                leading = {
+                    Icon(
+                        MilkIcons.ChevronDown,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .graphicsLayer { rotationZ = chevronAngle },
+                    )
+                },
             )
             Spacer(Modifier.weight(1f))
             MilkButton(label = "创建", onClick = { submit() })
@@ -97,7 +124,7 @@ fun NewNotebookDialog(
         Column(
             Modifier
                 .weight(1f, fill = false)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(scrollState),
         ) {
             Spacer(Modifier.height(MilkSpace.md))
             BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -123,7 +150,7 @@ fun NewNotebookDialog(
                     ) {
                         MilkBookCover(
                             name = previewName,
-                            cover = Color(android.graphics.Color.parseColor(cover)),
+                            cover = coverColorFromHex(cover),
                             paperColor = sheetColor,
                             paper = paper,
                             modifier = Modifier.width(if (compact) 96.dp else 164.dp).aspectRatio(0.76f)
@@ -136,6 +163,7 @@ fun NewNotebookDialog(
                                 onValueChange = { name = it },
                                 placeholder = "笔记本名称",
                                 mono = false,
+                                onClear = { name = "" },
                                 leading = if (compact) null else {
                                     { Icon(MilkIcons.Book, null, Modifier.size(18.dp), MaterialTheme.colorScheme.onSurfaceVariant) }
                                 },
@@ -156,30 +184,28 @@ fun NewNotebookDialog(
                     }
                 }
             }
-            // 更多设置:不对称强 ease-out——展开慢而稳(220ms),收起干脆(150ms),
-            // 空间位移与淡化各自计时,避免「整块同时弹一下」的机械感。
             AnimatedVisibility(
                 visible = showAdvanced,
                 enter = if (reducedMotion) {
                     fadeIn(tween(MilkMotion.reduced))
                 } else {
                     expandVertically(
-                        animationSpec = tween(220, easing = MilkMotion.EaseOut),
+                        animationSpec = tween(MilkMotion.enter, easing = MilkMotion.EaseOut),
                         expandFrom = Alignment.Top,
-                    ) + fadeIn(tween(180, easing = MilkMotion.EaseOut))
+                    ) + fadeIn(tween(MilkMotion.color, easing = MilkMotion.EaseOut))
                 },
                 exit = if (reducedMotion) {
                     fadeOut(tween(MilkMotion.reduced))
                 } else {
                     shrinkVertically(
-                        animationSpec = tween(150, easing = MilkMotion.EaseOut),
+                        animationSpec = tween(MilkMotion.exit, easing = MilkMotion.EaseOut),
                         shrinkTowards = Alignment.Top,
-                    ) + fadeOut(tween(110, easing = MilkMotion.EaseOut))
+                    ) + fadeOut(tween(MilkMotion.press, easing = MilkMotion.EaseOut))
                 },
             ) {
                 Column(Modifier.fillMaxWidth().padding(top = MilkSpace.xl)) {
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outline))
-                    Spacer(Modifier.height(18.dp))
+                    MilkHairlineDivider()
+                    Spacer(Modifier.height(MilkSpace.lg))
                     NotebookAdvancedOptions(
                         pageSize = pageSize,
                         onPageSize = { pageSize = it },

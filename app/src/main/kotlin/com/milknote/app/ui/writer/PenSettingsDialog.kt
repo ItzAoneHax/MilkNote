@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -74,9 +75,15 @@ import com.milknote.app.ui.common.MilkSegmented
 import com.milknote.app.ui.common.MilkSlider
 import com.milknote.app.ui.common.MilkSwitch
 import com.milknote.app.ui.common.MilkTextField
+import com.milknote.app.ui.common.softClickable
+import com.milknote.app.ui.theme.DiagramPaperDark
+import com.milknote.app.ui.theme.LocalMilkDark
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
+import com.milknote.app.ui.theme.PaperBorder
+import com.milknote.app.ui.theme.PaperLight
+import com.milknote.app.ui.theme.PillShape
 import com.milknote.ink.model.InkPoint
 import com.milknote.ink.model.InkTool
 import com.milknote.ink.model.PressureGamma
@@ -257,6 +264,8 @@ internal fun PenSettingsDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs)) {
+                        val dark = LocalMilkDark.current
+                        val cs = MaterialTheme.colorScheme
                         presets.forEach { preset ->
                             MilkChip(
                                 label = preset.name,
@@ -265,8 +274,16 @@ internal fun PenSettingsDialog(
                                 onClick = { onApplyPreset(preset) },
                                 small = true,
                                 leading = {
-                                    Box(Modifier.size(10.dp).background(Color(preset.color.toInt()), CircleShape)
-                                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
+                                    Box(
+                                        Modifier
+                                            .size(10.dp)
+                                            .background(Color(preset.color.toInt()), CircleShape)
+                                            .border(
+                                                1.dp,
+                                                if (dark) cs.onSurfaceVariant.copy(alpha = 0.55f) else cs.outline,
+                                                CircleShape,
+                                            ),
+                                    )
                                 },
                             )
                         }
@@ -276,9 +293,15 @@ internal fun PenSettingsDialog(
         }
     }
     if (confirmClear) {
-        MilkConfirmDialog("清空笔盒？", "将移除已收藏的 ${presets.size} 支笔。", "清空",
+        MilkConfirmDialog(
+            title = "清空笔盒？",
+            body = "将移除已收藏的 ${presets.size} 支笔。",
+            confirmLabel = "清空",
             onDismiss = { confirmClear = false },
-            onConfirm = { onClearPresets(); confirmClear = false })
+            onConfirm = { onClearPresets(); confirmClear = false },
+            destructive = true,
+            icon = MilkIcons.Trash,
+        )
     }
 }
 
@@ -332,8 +355,8 @@ private fun EraserSizePreview(diameter: Float, modifier: Modifier) {
     val outline = MaterialTheme.colorScheme.onSurfaceVariant
     Canvas(modifier) {
         val radius = (diameter * 1.1f).dp.toPx()
-        drawCircle(outline, radius, style = Stroke(width = 2.4.dp.toPx()))
-        drawCircle(Color.White, radius, style = Stroke(width = 1.2.dp.toPx()))
+        drawCircle(outline.copy(alpha = 0.16f), radius)
+        drawCircle(outline, radius, style = Stroke(width = 1.5.dp.toPx()))
     }
 }
 
@@ -379,19 +402,25 @@ private fun PanelSwitchRow(
     }
 }
 
-/** 笔迹预览:恒亮纸面小样(56dp,8dp 圆角 hairline),一条随粗细/墨色变化的曲线;荧光笔半透明 */
+/** 笔迹预览:恒亮纸面小样(56dp,8dp 圆角 hairline),暗色改温灰纸防刺眼;浅/透明墨自动垫棋盘格 */
 @Composable
 private fun StrokePreview(config: ToolConfig) {
     val ink = Color(config.color.toInt())
+    val dark = LocalMilkDark.current
+    val shape = RoundedCornerShape(MilkRadius.sm)
+    val needsChecker = ink.luminance() > 0.85f || ink.alpha < 0.25f
     Box(
         Modifier
             .fillMaxWidth()
             .height(56.dp)
-            .clip(RoundedCornerShape(MilkRadius.sm))
-            .background(Color.White)
-            .border(1.dp, Color(0x1F18191B), RoundedCornerShape(MilkRadius.sm)),
+            .clip(shape)
+            .background(if (dark) DiagramPaperDark else PaperLight)
+            .border(1.dp, if (dark) MaterialTheme.colorScheme.outline else PaperBorder, shape),
         contentAlignment = Alignment.Center,
     ) {
+        if (needsChecker) {
+            Checkerboard(Modifier.matchParentSize(), shape = shape, cell = 6.dp)
+        }
         Canvas(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 20.dp)) {
             val path = Path().apply {
                 moveTo(0f, size.height * 0.62f)
@@ -565,6 +594,7 @@ internal fun ColorSettingsDialog(
                             hue = it * 360f
                             emit(ColorSource.HUE, hsvToArgb(hue, saturation, value, alphaByte()), syncHsv = false)
                         },
+                        modifier = Modifier.semantics { contentDescription = "色相 ${hue.roundToInt()} 度" },
                         trackBrush = Brush.horizontalGradient((0..6).map { Color.hsv(it * 60f, 1f, 1f) }),
                     )
                 }
@@ -641,13 +671,14 @@ internal fun ColorSettingsDialog(
             }
             Spacer(Modifier.height(6.dp))
             Box(Modifier.fillMaxWidth()) {
-                // 棋盘格垫在滑轨正后方,透明段如实反映"这里没有颜色"
+                // 棋盘格垫在滑轨正后方(内缩 10dp 对齐滑轨端点),透明段如实反映"这里没有颜色"
                 Checkerboard(
                     Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 10.dp)
                         .height(6.dp)
                         .align(Alignment.Center),
-                    shape = RoundedCornerShape(3.dp),
+                    shape = PillShape,
                     cell = 3.dp,
                 )
                 MilkSlider(
@@ -657,6 +688,7 @@ internal fun ColorSettingsDialog(
                         val alpha = (it * 255f).roundToInt().coerceIn(0, 255).toLong()
                         emit(ColorSource.OPACITY, (alpha shl 24) or (current and 0xFFFFFF), syncHsv = false)
                     },
+                    modifier = Modifier.semantics { contentDescription = "不透明度 ${(opacity * 100).roundToInt()}%" },
                     trackBrush = Brush.horizontalGradient(
                         listOf(Color(current.toInt()).copy(alpha = 0f), Color(current.toInt()).copy(alpha = 1f)),
                     ),
@@ -784,6 +816,7 @@ private fun RgbChannelRow(
             MilkSlider(
                 value = channel / 255f,
                 onValueChange = { onChannelChange((it * 255f).roundToInt().coerceIn(0, 255)) },
+                modifier = Modifier.semantics { contentDescription = "$label 通道 $channel" },
                 trackBrush = trackBrush,
             )
         }
@@ -813,10 +846,10 @@ private fun SplitSwatch(current: Long, initial: Long, onRestore: () -> Unit) {
     Box(
         Modifier
             .width(96.dp)
-            .height(42.dp)
+            .height(48.dp)
             .clip(shape)
             .border(1.dp, MaterialTheme.colorScheme.outline, shape)
-            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onRestore)
+            .softClickable(onClick = onRestore)
             .semantics { contentDescription = "还原原色" },
     ) {
         Checkerboard(Modifier.matchParentSize(), shape = shape, cell = 5.dp)
@@ -829,20 +862,23 @@ private fun SplitSwatch(current: Long, initial: Long, onRestore: () -> Unit) {
                 .align(Alignment.Center)
                 .width(1.dp)
                 .fillMaxHeight()
-                .background(Color.Black.copy(alpha = 0.18f)),
+                .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
         )
     }
 }
 
-/** 透明色背景棋盘格(白 / 浅灰双色),用于不透明度轨道与对照色块 */
+/** 透明色背景棋盘格(随主题自适应浅灰/深灰双色),用于不透明度轨道与对照色块 */
 @Composable
 private fun Checkerboard(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(MilkRadius.md),
     cell: Dp = 4.dp,
 ) {
+    val dark = LocalMilkDark.current
+    val base = if (dark) Color(0xFF1F2126) else Color.White
+    val tile = if (dark) Color(0xFF2B2E36) else Color(0xFFDCDCDC)
     Canvas(modifier.clip(shape)) {
-        drawRect(Color.White)
+        drawRect(base)
         val step = cell.toPx()
         if (step > 0f) {
             var row = 0
@@ -850,7 +886,7 @@ private fun Checkerboard(
             while (y < size.height) {
                 var x = if (row % 2 == 0) step else 0f
                 while (x < size.width) {
-                    drawRect(Color(0xFFDCDCDC), topLeft = Offset(x, y), size = Size(step, step))
+                    drawRect(tile, topLeft = Offset(x, y), size = Size(step, step))
                     x += step * 2
                 }
                 y += step

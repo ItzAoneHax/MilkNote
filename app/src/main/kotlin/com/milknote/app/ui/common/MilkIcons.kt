@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
 import com.milknote.app.ui.theme.MilkRadius
 
 /**
@@ -44,7 +45,7 @@ fun MilkIconBadge(
     val bg = containerColor ?: if (active) {
         cs.primary.copy(alpha = if (dark) 0.18f else 0.10f)
     } else {
-        cs.surfaceVariant.copy(alpha = if (dark) 0.55f else 0.75f)
+        if (dark) LocalMilkSurfaceElevated.current.copy(alpha = 0.85f) else cs.surfaceVariant.copy(alpha = 0.75f)
     }
     Box(
         modifier

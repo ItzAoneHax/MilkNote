@@ -2,6 +2,7 @@ package com.milknote.app.ui.writer
 
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -12,13 +13,15 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -48,6 +52,9 @@ import com.milknote.app.ui.agent.LatexNativeFormula
 import com.milknote.app.ui.common.MilkInlineAction
 import com.milknote.app.ui.common.rememberMilkInputFocus
 import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkMotion
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
+import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
@@ -169,8 +176,13 @@ fun MathQuillEditor(
 ) {
     val cs = MaterialTheme.colorScheme
     val dark = LocalMilkDark.current
+    val reduced = LocalMilkMotion.current
+    val wellBg = if (dark) LocalMilkSurfaceElevated.current else cs.surfaceVariant.copy(alpha = 0.45f)
     val primaryHex = remember(cs.primary) {
         String.format(Locale.US, "#%06X", cs.primary.toArgb() and 0xFFFFFF)
+    }
+    val initialUrl = remember(dark, primaryHex) {
+        "$MATHQUILL_URL?dark=${if (dark) 1 else 0}&primary=${Uri.encode(primaryHex)}"
     }
     val currentOnLatex by rememberUpdatedState(onLatexChange)
     val currentOnReady by rememberUpdatedState(onReady)
@@ -245,16 +257,25 @@ fun MathQuillEditor(
         onDispose { bridge.destroy() }
     }
 
+    val shape = RoundedCornerShape(MilkRadius.md)
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) cs.primary else cs.outline,
+        animationSpec = if (reduced) snap() else MilkMotion.colorSpec(),
+        label = "mathQuillBorderColor",
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = if (focused) 1.5.dp else 1.dp,
+        animationSpec = if (reduced) snap() else MilkMotion.colorSpec(),
+        label = "mathQuillBorderWidth",
+    )
+
     Box(
         modifier
             .fillMaxWidth()
             .heightIn(min = 112.dp)
-            .background(cs.surfaceVariant.copy(alpha = 0.45f), RoundedCornerShape(MilkRadius.md))
-            .border(
-                if (focused) 2.dp else 1.dp,
-                if (focused) cs.primary else cs.outline,
-                RoundedCornerShape(MilkRadius.md),
-            )
+            .clip(shape)
+            .background(wellBg, shape)
+            .border(borderWidth, borderColor, shape)
             .testTag("function-graph-input")
             .semantics {
                 contentDescription = "函数表达式输入"
@@ -327,7 +348,7 @@ fun MathQuillEditor(
                                     }
                                 }
                                 controller.bind(this)
-                                loadUrl(MATHQUILL_URL)
+                                loadUrl(initialUrl)
                             }
                         } catch (t: Throwable) {
                             failed = true

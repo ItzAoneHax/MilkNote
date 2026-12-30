@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -44,7 +42,6 @@ import com.milknote.app.diagram.RenderedDiagram
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkInlineAction
 import com.milknote.app.ui.common.MilkInlineTone
-import com.milknote.app.ui.common.MilkStatusBadge
 import com.milknote.app.ui.common.MilkStatusTone
 import com.milknote.app.ui.theme.LocalMilkWarning
 import com.milknote.app.ui.theme.MilkRadius
@@ -66,7 +63,6 @@ internal fun StepsCard(
     onInsertFrame: ((svg: String, title: String?) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(MilkRadius.lg)
     val data by produceState<StepsCardData>(
         initialValue = StepsCardData.Loading,
         key1 = block.source,
@@ -106,42 +102,16 @@ internal fun StepsCard(
         }
     }
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .border(1.dp, cs.outline.copy(alpha = 0.75f), shape)
-            .background(cs.surface)
-            .padding(MilkSpace.md),
+    StudyCardShell(
+        icon = MilkIcons.Play,
+        title = ready?.doc?.title ?: block.title?.takeIf { it.isNotBlank() } ?: "分步演示",
+        badgeText = if (frameCount > 0) "$frameCount 帧" else "分步",
+        badgeTone = MilkStatusTone.ACCENT,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = MilkIcons.Shapes,
-                contentDescription = null,
-                tint = cs.primary,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(MilkSpace.sm))
-            Text(
-                text = ready?.doc?.title ?: block.title?.takeIf { it.isNotBlank() } ?: "分步演示",
-                style = MilkText.rowTitle,
-                color = cs.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(MilkSpace.xs))
-            MilkStatusBadge(
-                text = if (frameCount > 0) "$frameCount 帧" else "分步",
-                tone = MilkStatusTone.ACCENT,
-                mono = true,
-            )
-        }
-
         when (val state = data) {
             StepsCardData.Loading -> {
                 Spacer(Modifier.height(MilkSpace.sm))
-                Text("正在准备分步图…", style = MilkText.caption, color = cs.onSurfaceVariant)
+                StudyCardLoadingSkeleton("正在准备分步图…")
             }
 
             is StepsCardData.Failed -> {
@@ -178,15 +148,7 @@ internal fun StepsCard(
                 when (frame) {
                     is FrameRender.Ready -> {
                         if (frame.bitmap != null) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(MilkRadius.md))
-                                    .background(DiagramPaper)
-                                    .border(1.dp, cs.outline.copy(alpha = 0.35f), RoundedCornerShape(MilkRadius.md))
-                                    .padding(MilkSpace.sm),
-                                contentAlignment = Alignment.Center,
-                            ) {
+                            DiagramPaperFrame {
                                 Image(
                                     bitmap = frame.bitmap,
                                     contentDescription = frame.frame.title,
@@ -343,6 +305,3 @@ private sealed interface FrameRender {
 
 /** 分步帧只做面板预览,960px 长边足够,同时降低多帧预渲染的内存峰值。 */
 private const val STEPS_PREVIEW_LONG_EDGE_PX = 960
-
-/** 与示意图卡一致的纸色底:深色主题下也保证透明 PNG 可读。 */
-private val DiagramPaper = Color(0xFFFAF9F5)

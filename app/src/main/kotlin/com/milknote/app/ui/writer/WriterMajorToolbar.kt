@@ -1,9 +1,20 @@
 package com.milknote.app.ui.writer
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,24 +29,35 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,6 +67,9 @@ import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkMenuDivider
 import com.milknote.app.ui.common.MilkMenuRow
 import com.milknote.app.ui.common.MilkPanelAction
+import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkMotion
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
 import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkText
@@ -96,13 +121,17 @@ internal fun WriterMajorToolbar(
         val showFocus = showSplit
         val showRecord = maxWidth >= 360.dp
         val showAgent = maxWidth >= 320.dp
-        val labelBudget = maxWidth - 16.dp - 36.dp * (
+        val recordingExtra = if (showRecord && recording && showRecordingText) 48.dp else 0.dp
+        val labelBudget = maxWidth - 16.dp - recordingExtra - 36.dp * (
             3 + listOf(showMedia, showMedia, showSplit, showFocus, showRecord, showAgent).count { it }
         )
         val tabSpacing = 3.dp
         val tabMaxWidth = if (state.openTabs.size > 1 && labelBudget < 415.dp) {
             ((labelBudget - 12.dp - tabSpacing) / 2).coerceAtLeast(72.dp)
         } else (labelBudget - 12.dp).coerceIn(72.dp, 200.dp)
+        val dark = LocalMilkDark.current
+        val reduced = LocalMilkMotion.current
+        val elevatedTab = LocalMilkSurfaceElevated.current
         val agentLabel = if (agentOpen) "收起右侧面板" else "AI 与伴随笔记"
         val functionLabel = if (functionGraphOpen) "收起函数图像" else "函数图像"
         val bilibiliLabel = if (bilibiliOpen) "关闭 Bilibili 播放器" else "Bilibili 播放器"
@@ -127,6 +156,7 @@ internal fun WriterMajorToolbar(
                 Modifier
                     .weight(1f)
                     .horizontalScroll(rememberScrollState())
+                    .selectableGroup()
                     .padding(horizontal = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(tabSpacing),
                 verticalAlignment = Alignment.CenterVertically,
@@ -137,13 +167,18 @@ internal fun WriterMajorToolbar(
                     LaunchedEffect(selected, labelBudget) { if (selected) reveal.bringIntoView() }
                     val dotColor = runCatching { Color(android.graphics.Color.parseColor(tab.coverColor)) }
                         .getOrDefault(cs.primary)
+                    val colorSpec = if (reduced) snap<Color>() else MilkMotion.colorSpec<Color>()
                     val tabBg by animateColorAsState(
-                        if (selected) cs.surfaceVariant else Color.Transparent,
-                        MilkMotion.colorSpec(), label = "writerTabBg",
+                        when {
+                            !selected -> Color.Transparent
+                            dark -> elevatedTab
+                            else -> cs.surfaceVariant
+                        },
+                        colorSpec, label = "writerTabBg",
                     )
                     val tabFg by animateColorAsState(
                         if (selected) cs.onBackground else cs.onSurfaceVariant,
-                        MilkMotion.colorSpec(), label = "writerTabFg",
+                        colorSpec, label = "writerTabFg",
                     )
                     Row(
                         Modifier
@@ -152,11 +187,30 @@ internal fun WriterMajorToolbar(
                             .bringIntoViewRequester(reveal)
                             .clip(RoundedCornerShape(MilkRadius.sm))
                             .background(tabBg)
-                            .clickable { onSelectTab(tab.id) }
+                            .then(
+                                if (selected && dark) {
+                                    Modifier.border(0.5.dp, cs.outline.copy(alpha = 0.85f), RoundedCornerShape(MilkRadius.sm))
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .drawBehind {
+                                if (selected && state.openTabs.size > 1) {
+                                    val barW = (size.width * 0.42f).coerceIn(14.dp.toPx(), 28.dp.toPx())
+                                    val barH = 2.dp.toPx()
+                                    drawRoundRect(
+                                        color = cs.primary,
+                                        topLeft = Offset((size.width - barW) / 2f, size.height - barH),
+                                        size = Size(barW, barH),
+                                        cornerRadius = CornerRadius(barH / 2f, barH / 2f),
+                                    )
+                                }
+                            }
+                            .selectable(selected = selected, role = Role.Tab) { onSelectTab(tab.id) }
                             .padding(start = 10.dp, end = if (state.openTabs.size > 1) 2.dp else 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(dotColor))
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
                         Spacer(Modifier.width(7.dp))
                         Text(
                             tab.name,
@@ -171,13 +225,13 @@ internal fun WriterMajorToolbar(
                             Box(
                                 Modifier
                                     .size(36.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable { onCloseTab(tab.id) },
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Button) { onCloseTab(tab.id) },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
                                     MilkIcons.Close,
-                                    contentDescription = "关闭标签",
+                                    contentDescription = "关闭标签 ${tab.name}",
                                     tint = cs.onSurfaceVariant,
                                     modifier = Modifier.size(12.dp),
                                 )
@@ -196,19 +250,37 @@ internal fun WriterMajorToolbar(
             }
             if (showRecord) {
                 if (recording && showRecordingText) {
+                    val pulseAlpha = if (reduced) {
+                        1f
+                    } else {
+                        val inf = rememberInfiniteTransition(label = "recPulse")
+                        val a by inf.animateFloat(
+                            initialValue = 0.35f,
+                            targetValue = 1f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(700, easing = MilkMotion.EaseInOut),
+                                repeatMode = RepeatMode.Reverse,
+                            ),
+                            label = "recPulseAlpha",
+                        )
+                        a
+                    }
                     Row(
                         Modifier
                             .height(32.dp)
                             .clip(PillShape)
-                            .background(cs.error.copy(alpha = 0.12f))
-                            .clickable(onClick = onRecord)
+                            .background(cs.error.copy(alpha = if (dark) 0.18f else 0.12f))
+                            .border(0.75.dp, cs.error.copy(alpha = 0.32f), PillShape)
+                            .clickable(role = Role.Button, onClick = onRecord)
                             .testTag("writer-record")
                             .semantics { contentDescription = "录音中" }
-                            .padding(horizontal = 9.dp),
+                            .padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(MilkIcons.Mic, null, Modifier.size(18.dp), tint = cs.error)
+                        Box(Modifier.size(6.dp).alpha(pulseAlpha).clip(CircleShape).background(cs.error))
                         Spacer(Modifier.width(5.dp))
+                        Icon(MilkIcons.Mic, null, Modifier.size(16.dp), tint = cs.error)
+                        Spacer(Modifier.width(4.dp))
                         Text("录音中", style = MilkText.micro, color = cs.error, maxLines = 1)
                     }
                 } else {
@@ -263,26 +335,45 @@ private fun BarIcon(
     activeTint: Color = MaterialTheme.colorScheme.primary,
 ) {
     val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val reduced = LocalMilkMotion.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && !reduced) 0.94f else 1f,
+        animationSpec = tween(MilkMotion.press, easing = MilkMotion.EaseOut),
+        label = "writerBarIconPress",
+    )
+    val colorSpec = if (reduced) snap<Color>() else MilkMotion.colorSpec<Color>()
     val container by animateColorAsState(
-        if (active) activeTint.copy(alpha = 0.12f) else Color.Transparent,
-        MilkMotion.colorSpec(), label = "writerBarIconBg",
+        if (active) activeTint.copy(alpha = if (dark) 0.18f else 0.12f) else Color.Transparent,
+        colorSpec, label = "writerBarIconBg",
     )
     val tint by animateColorAsState(
         if (active) activeTint else cs.onSurfaceVariant,
-        MilkMotion.colorSpec(), label = "writerBarIconTint",
+        colorSpec, label = "writerBarIconTint",
     )
     Box(
         Modifier
             .size(36.dp, WriterMajorToolbarHeight)
             .clip(RoundedCornerShape(MilkRadius.sm))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .testTag(tag)
-            .semantics { contentDescription = label },
+            .semantics {
+                contentDescription = label
+                if (active) selected = true
+            },
         contentAlignment = Alignment.Center,
     ) {
         Box(
             Modifier
                 .size(30.dp)
+                .graphicsLayer { scaleX = scale; scaleY = scale }
                 .clip(RoundedCornerShape(MilkRadius.sm))
                 .background(container),
             contentAlignment = Alignment.Center,
@@ -298,9 +389,13 @@ private fun BarIcon(
             Box(
                 Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 8.dp, end = 8.dp)
-                    .size(6.dp)
-                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp)),
+                    .padding(top = 7.dp, end = 6.dp)
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(cs.surface)
+                    .padding(1.5.dp)
+                    .clip(CircleShape)
+                    .background(cs.primary),
             )
         }
     }

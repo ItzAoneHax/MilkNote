@@ -1,6 +1,8 @@
 package com.milknote.app.ui.agent
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -9,22 +11,22 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -48,15 +50,16 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.milknote.agent.Intents
 import com.milknote.agent.Rect4
-import com.milknote.app.ui.theme.AccentBlue
-import com.milknote.app.ui.theme.AccentBlueDark
+import com.milknote.app.ui.common.softClickable
+import com.milknote.app.ui.common.softShadow
+import com.milknote.app.ui.theme.LocalMilkDark
 import com.milknote.app.ui.theme.LocalMilkMotion
 import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
 import com.milknote.app.ui.theme.OverlayBorderDark
-import com.milknote.app.ui.theme.OverlayMuted
+import com.milknote.app.ui.theme.OverlaySurfaceDark
 import com.milknote.app.ui.theme.OverlaySurfaceLight
 import com.milknote.app.ui.theme.OverlayText
 import com.milknote.app.ui.theme.PillShape
@@ -64,7 +67,7 @@ import com.milknote.app.ui.theme.ScrimCanvas
 import com.milknote.app.ui.writer.SnipPhase
 import com.milknote.app.ui.writer.SnipUiState
 import com.milknote.ink.render.InkSurfaceView
-import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
@@ -90,9 +93,14 @@ fun SnipOverlay(
     onAttach: (((Float, Float) -> Pair<Float, Float>) -> Unit)? = null,
 ) {
     val dim = ScrimCanvas
+    val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val reduced = LocalMilkMotion.current
+    val overlayBg = if (dark) OverlaySurfaceDark else OverlaySurfaceLight
     val current by rememberUpdatedState(state)
     val onResetDragLatest by rememberUpdatedState(onResetDrag)
     val onRectChangedLatest by rememberUpdatedState(onRectChanged)
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
 
     // CONFIRMED 态手势:拖角柄缩放,拖体内移动,点外部取消。
     // 取消语义:pointerCancel 在 Compose 中=变更被预消费,官方 drag() 原语返回 null,
@@ -146,7 +154,7 @@ fun SnipOverlay(
         }
     }
 
-    Box(confirmModifier.fillMaxSize()) {
+    Box(confirmModifier.fillMaxSize().onSizeChanged { rootSize = it }) {
         // 压暗遮罩:选区外四边矩形(选区内透亮)
         val r = state.rect
         Canvas(Modifier.fillMaxSize()) {
@@ -168,8 +176,10 @@ fun SnipOverlay(
                 color = OverlayText,
                 modifier = Modifier
                     .align(Alignment.Center)
+                    .softShadow(8.dp, RoundedCornerShape(MilkRadius.sm))
                     .clip(RoundedCornerShape(MilkRadius.sm))
-                    .background(OverlaySurfaceLight)
+                    .background(overlayBg)
+                    .border(1.dp, OverlayBorderDark, RoundedCornerShape(MilkRadius.sm))
                     .padding(horizontal = MilkSpace.lg - 2.dp, vertical = MilkSpace.sm),
             )
         }
@@ -177,12 +187,13 @@ fun SnipOverlay(
             Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = MilkSpace.lg, end = MilkSpace.lg)
+                .softShadow(8.dp, PillShape)
                 .clip(PillShape)
-                .background(OverlaySurfaceLight)
+                .background(overlayBg)
                 .border(1.dp, OverlayBorderDark, PillShape)
-                .clickable(onClick = onCancel)
-                .defaultMinSize(minHeight = 36.dp)
-                .padding(horizontal = MilkSpace.lg - 2.dp),
+                .softClickable(onClick = onCancel)
+                .defaultMinSize(minHeight = 44.dp)
+                .padding(horizontal = MilkSpace.lg),
             contentAlignment = Alignment.Center,
         ) {
             Text("取消", style = MilkText.label, color = OverlayText)
@@ -192,30 +203,40 @@ fun SnipOverlay(
         if (r != null && r.width > 0 && r.height > 0) {
             Canvas(Modifier.fillMaxSize()) {
                 drawRoundRect(
+                    color = Color.Black.copy(alpha = 0.35f),
+                    topLeft = Offset(r.l, r.t),
+                    size = Size(r.width, r.height),
+                    cornerRadius = CornerRadius(4f, 4f),
+                    style = Stroke(width = 3.dp.toPx()),
+                )
+                drawRoundRect(
                     color = OverlayText,
                     topLeft = Offset(r.l, r.t),
                     size = Size(r.width, r.height),
                     cornerRadius = CornerRadius(4f, 4f),
                     style = Stroke(width = 1.5.dp.toPx()),
                 )
-                // 角手柄(亮面圆点 + 亮蓝描边;视觉 12dp,命中 24dp)
+                // 角手柄(亮面圆点 + 主题强调描边;视觉 12dp,命中 24dp)
                 for (c in listOf(Offset(r.l, r.t), Offset(r.r, r.t), Offset(r.l, r.b), Offset(r.r, r.b))) {
                     drawCircle(OverlayText, radius = 6.dp.toPx(), center = c)
-                    drawCircle(AccentBlueDark, radius = 6.dp.toPx(), center = c, style = Stroke(2.dp.toPx()))
+                    drawCircle(cs.primary, radius = 6.dp.toPx(), center = c, style = Stroke(2.dp.toPx()))
                 }
             }
-            // 尺寸标注:默认选区上方;靠顶时放选区内、距顶 26dp(避开角柄命中区),横向避让角柄
+            // 尺寸标注:默认选区上方;靠顶时放选区内、距顶 26dp(避开角柄命中区),横向钳制在屏内
             var labelSize by remember { mutableStateOf(IntSize.Zero) }
             val label = "${r.width.toInt()} × ${r.height.toInt()}"
             val density = androidx.compose.ui.platform.LocalDensity.current
             val clearPx = with(density) { 12.dp.roundToPx() }
             val insetPx = with(density) { 26.dp.roundToPx() }
+            val edgePx = with(density) { 8.dp.roundToPx().toFloat() }
             val above = r.t >= labelSize.height + clearPx
             val yPx = if (above) r.t - labelSize.height - clearPx else r.t + insetPx
             val xMinInside = r.l + insetPx
             val xMaxInside = maxOf(r.r - labelSize.width - insetPx, xMinInside)
-            val xPx = if (above) r.l
+            val rawX = if (above) r.l
             else ((r.l + r.width / 2) - labelSize.width / 2).coerceIn(xMinInside, xMaxInside)
+            val maxX = if (rootSize.width > 0) (rootSize.width - labelSize.width - edgePx).coerceAtLeast(edgePx) else rawX
+            val xPx = rawX.coerceIn(edgePx, maxX)
             Text(
                 label,
                 style = MilkText.monoMeta,
@@ -225,152 +246,133 @@ fun SnipOverlay(
                     .offset { IntOffset(xPx.roundToInt(), yPx.roundToInt()) }
                     .onSizeChanged { labelSize = it }
                     .clip(RoundedCornerShape(MilkRadius.xs))
-                    .background(OverlaySurfaceLight)
+                    .background(overlayBg)
+                    .border(1.dp, OverlayBorderDark, RoundedCornerShape(MilkRadius.xs))
                     .padding(horizontal = MilkSpace.sm, vertical = 3.dp),
             )
         }
 
         // CONFIRMED:顶部「重新框选 / 全页」深色胶囊 + 底部意图条(讲解/归纳/翻译/出题/LaTeX + 存卡片 + 发送)
-        if (state.phase == SnipPhase.CONFIRMED && r != null) {
-            val reduced = LocalMilkMotion.current
-            // 附件模式只保留一条聚焦动作条(重新框选 / 存卡片 / 加入附件),不叠加顶栏
-            if (!state.attachOnly) {
+        val confirmed = state.phase == SnipPhase.CONFIRMED && r != null
+        AnimatedVisibility(
+            visible = confirmed && !state.attachOnly,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = MilkSpace.lg),
+            enter = fadeIn(tween(if (reduced) MilkMotion.reduced else 160, easing = MilkMotion.EaseOut)) +
+                if (reduced) EnterTransition.None else slideInVertically(tween(160, easing = MilkMotion.EaseOut)) { -it / 2 },
+            exit = fadeOut(tween(if (reduced) MilkMotion.reduced else 110, easing = MilkMotion.EaseOut)) +
+                if (reduced) ExitTransition.None else slideOutVertically(tween(110, easing = MilkMotion.EaseOut)) { -it / 2 },
+        ) {
+            Row(
+                Modifier
+                    .softShadow(8.dp, PillShape)
+                    .clip(PillShape)
+                    .background(overlayBg)
+                    .border(1.dp, OverlayBorderDark, PillShape)
+                    .padding(horizontal = MilkSpace.xxs, vertical = MilkSpace.xxs),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SnipAction("重新框选") { r?.let(onDrag) }
+                SnipAction("全页") {
+                    val b = surface()?.pageBoundsView()
+                    if (b != null) onFullPage(Rect4(b.left, b.top, b.right, b.bottom))
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = confirmed,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 20.dp),
+            enter = fadeIn(tween(if (reduced) MilkMotion.reduced else 180, easing = MilkMotion.EaseOut)) +
+                if (reduced) EnterTransition.None else slideInVertically(tween(180, easing = MilkMotion.EaseOut)) { it / 2 },
+            exit = fadeOut(tween(if (reduced) MilkMotion.reduced else 120, easing = MilkMotion.EaseOut)) +
+                if (reduced) ExitTransition.None else slideOutVertically(tween(120, easing = MilkMotion.EaseOut)) { it / 2 },
+        ) {
+            // 意图条:底部深色胶囊(DESIGN-V2 snip-bar);支持横向滚动防窄屏裁切
+            if (state.attachOnly) {
                 Row(
                     Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = MilkSpace.lg)
+                        .softShadow(10.dp, PillShape)
                         .clip(PillShape)
-                        .background(OverlaySurfaceLight)
-                        .padding(horizontal = MilkSpace.xxs, vertical = MilkSpace.xxs),
+                        .background(overlayBg)
+                        .border(1.dp, OverlayBorderDark, PillShape)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    SnipAction("重新框选") { onDrag(r) }
-                    SnipAction("全页") {
-                        val b = surface()?.pageBoundsView()
-                        if (b != null) onFullPage(Rect4(b.left, b.top, b.right, b.bottom))
+                    SnipAction("重新框选") { r?.let(onDrag) }
+                    SnipAction("存卡片") { onSaveCard { x, y -> surface()?.viewToPage(x, y) ?: (0f to 0f) } }
+                    Spacer(Modifier.width(MilkSpace.xxs))
+                    Box(
+                        Modifier
+                            .clip(PillShape)
+                            .background(cs.primary)
+                            .softClickable {
+                                (onAttach ?: onSend) { x, y -> surface()?.viewToPage(x, y) ?: (0f to 0f) }
+                            }
+                            .defaultMinSize(minHeight = 44.dp)
+                            .padding(horizontal = MilkSpace.lg),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "加入附件 ↵",
+                            style = MilkText.label.copy(fontWeight = FontWeight.Medium),
+                            color = cs.onPrimary,
+                        )
                     }
                 }
-            }
-
-            AnimatedVisibility(
-                visible = state.phase == SnipPhase.CONFIRMED,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
-                enter = fadeIn(tween(if (reduced) MilkMotion.reduced else 180, easing = MilkMotion.EaseOut)) +
-                    slideInVertically(tween(if (reduced) 0 else 180, easing = MilkMotion.EaseOut)) { it / 2 },
-                exit = fadeOut(tween(if (reduced) MilkMotion.reduced else 120, easing = MilkMotion.EaseOut)) +
-                    slideOutVertically(tween(if (reduced) 0 else 120, easing = MilkMotion.EaseOut)) { it / 2 },
-            ) {
-                // 意图条:底部深色胶囊(DESIGN-V2 snip-bar);当前意图 = 蓝 22% 淡底 + 浅蓝字
-                if (state.attachOnly) {
-                    Row(
-                        Modifier
-                            .clip(PillShape)
-                            .background(OverlaySurfaceLight)
-                            .padding(5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SnipAction("重新框选") { onDrag(r) }
-                        Spacer(Modifier.width(MilkSpace.xxs))
+            } else {
+                Row(
+                    Modifier
+                        .softShadow(10.dp, PillShape)
+                        .clip(PillShape)
+                        .background(overlayBg)
+                        .border(1.dp, OverlayBorderDark, PillShape)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Intents.all.forEach { spec ->
+                        val active = state.intent == spec.id
                         Box(
                             Modifier
                                 .clip(PillShape)
-                                .clickable { onSaveCard { x, y -> surface()?.viewToPage(x, y) ?: (0f to 0f) } }
-                                .defaultMinSize(minHeight = 36.dp)
+                                .background(if (active) cs.primary.copy(alpha = 0.24f) else Color.Transparent)
+                                .softClickable { onIntent(spec.id) }
+                                .defaultMinSize(minHeight = 44.dp)
                                 .padding(horizontal = MilkSpace.md),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("存卡片", style = MilkText.label, color = OverlayMuted)
-                        }
-                        Spacer(Modifier.width(MilkSpace.xxs))
-                        Box(
-                            Modifier
-                                .clip(PillShape)
-                                .background(AccentBlue)
-                                .clickable {
-                                    (onAttach ?: onSend) { x, y -> surface()?.viewToPage(x, y) ?: (0f to 0f) }
-                                }
-                                .defaultMinSize(minHeight = 34.dp)
-                                .padding(horizontal = MilkSpace.lg - 2.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
                             Text(
-                                "加入附件 ↵",
-                                style = MilkText.label.copy(fontWeight = FontWeight.Medium),
-                                color = Color.White,
+                                spec.label,
+                                style = if (active) MilkText.label.copy(fontWeight = FontWeight.SemiBold) else MilkText.label,
+                                color = if (active) cs.primary else OverlayText,
                             )
                         }
                     }
-                } else {
-                    Row(
+                    SnipAction("存卡片") { onSaveCard { x, y -> surface()?.viewToPage(x, y) ?: (0f to 0f) } }
+                    if (onAttach != null) {
+                        SnipAction("加入附件") {
+                            onAttach { x, y -> surface()?.viewToPage(x, y) ?: (0f to 0f) }
+                        }
+                    }
+                    Spacer(Modifier.width(MilkSpace.xxs))
+                    Box(
                         Modifier
                             .clip(PillShape)
-                            .background(OverlaySurfaceLight)
-                            .padding(5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .background(cs.primary)
+                            .softClickable { onSend { x, y -> surface()?.viewToPage(x, y) ?: (0f to 0f) } }
+                            .defaultMinSize(minHeight = 44.dp)
+                            .padding(horizontal = MilkSpace.lg),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Intents.all.forEach { spec ->
-                            val active = state.intent == spec.id
-                            Box(
-                                Modifier
-                                    .clip(PillShape)
-                                    .background(if (active) AccentBlueDark.copy(alpha = 0.22f) else Color.Transparent)
-                                    .clickable { onIntent(spec.id) }
-                                    .defaultMinSize(minHeight = 36.dp)
-                                    .padding(horizontal = MilkSpace.md),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    spec.label,
-                                    style = if (active) MilkText.label.copy(fontWeight = FontWeight.SemiBold) else MilkText.label,
-                                    color = if (active) AccentBlueDark else OverlayMuted,
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(MilkSpace.xxs))
-                        Box(
-                            Modifier
-                                .clip(PillShape)
-                                .clickable { onSaveCard { x, y -> surface()?.viewToPage(x, y) ?: (0f to 0f) } }
-                                .defaultMinSize(minHeight = 36.dp)
-                                .padding(horizontal = MilkSpace.md),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("存卡片", style = MilkText.label, color = OverlayMuted)
-                        }
-                        if (onAttach != null) {
-                            Spacer(Modifier.width(MilkSpace.xxs))
-                            Box(
-                                Modifier
-                                    .clip(PillShape)
-                                    .clickable {
-                                        onAttach { x, y -> surface()?.viewToPage(x, y) ?: (0f to 0f) }
-                                    }
-                                    .defaultMinSize(minHeight = 36.dp)
-                                    .padding(horizontal = MilkSpace.md),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text("加入附件", style = MilkText.label, color = OverlayMuted)
-                            }
-                        }
-                        Spacer(Modifier.width(MilkSpace.xxs))
-                        Box(
-                            Modifier
-                                .clip(PillShape)
-                                .background(AccentBlue)
-                                .clickable { onSend { x, y -> surface()?.viewToPage(x, y) ?: (0f to 0f) } }
-                                .defaultMinSize(minHeight = 34.dp)
-                                .padding(horizontal = MilkSpace.lg - 2.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                "发送 ↵",
-                                style = MilkText.label.copy(fontWeight = FontWeight.Medium),
-                                color = Color.White,
-                            )
-                        }
+                        Text(
+                            "发送 ↵",
+                            style = MilkText.label.copy(fontWeight = FontWeight.Medium),
+                            color = cs.onPrimary,
+                        )
                     }
                 }
             }
@@ -383,12 +385,12 @@ private fun SnipAction(label: String, onClick: () -> Unit) {
     Box(
         Modifier
             .clip(PillShape)
-            .clickable(onClick = onClick)
-            .defaultMinSize(minHeight = 36.dp)
+            .softClickable(onClick = onClick)
+            .defaultMinSize(minHeight = 44.dp)
             .padding(horizontal = MilkSpace.md),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = MilkText.label, color = OverlayMuted)
+        Text(label, style = MilkText.label, color = OverlayText)
     }
 }
 
@@ -396,8 +398,8 @@ private fun nearestCorner(r: Rect4, x: Float, y: Float, tolPx: Float): Int? {
     var best: Int? = null
     var bestD = Float.MAX_VALUE
     listOf(0 to (r.l to r.t), 1 to (r.r to r.t), 2 to (r.l to r.b), 3 to (r.r to r.b)).forEach { (i, c) ->
-        val d = abs(x - c.first) + abs(y - c.second)
-        if (d < tolPx && d < bestD) {
+        val d = hypot(x - c.first, y - c.second)
+        if (d <= tolPx && d < bestD) {
             bestD = d
             best = i
         }

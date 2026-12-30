@@ -5,13 +5,20 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,7 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.milknote.app.agent.FlashcardReview
 import com.milknote.app.agent.FlashcardStore
@@ -32,10 +39,13 @@ import com.milknote.app.di.ServiceLocator
 import com.milknote.app.ui.common.MilkButton
 import com.milknote.app.ui.common.MilkButtonVariant
 import com.milknote.app.ui.common.MilkHairlineDivider
+import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkInlineAction
-import com.milknote.app.ui.common.MilkSurfaceGroup
+import com.milknote.app.ui.common.MilkStatusTone
 import com.milknote.app.ui.theme.LocalMilkMotion
+import com.milknote.app.ui.theme.LocalMilkSuccess
 import com.milknote.app.ui.theme.MilkMotion
+import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
 import kotlinx.coroutines.CoroutineStart
@@ -86,25 +96,19 @@ internal fun FlashcardDeck(
             }
         }
 
-        MilkSurfaceGroup {
+        val current = review
+        val mastered = current?.let { cards.size - it.pending.size } ?: 0
+        val allDone = current != null && cards.isNotEmpty() && current.pending.isEmpty()
+        StudyCardShell(
+            icon = MilkIcons.Cards,
+            title = doc.title.takeUnless { it == "卡片" } ?: "闪卡",
+            badgeText = if (current != null && cards.isNotEmpty()) "已掌握 $mastered/${cards.size}" else null,
+            badgeTone = if (allDone) MilkStatusTone.SUCCESS else MilkStatusTone.NEUTRAL,
+        ) {
             Column(
-                Modifier.fillMaxWidth().padding(MilkSpace.md),
+                Modifier.fillMaxWidth().padding(top = MilkSpace.sm),
                 verticalArrangement = Arrangement.spacedBy(MilkSpace.sm),
             ) {
-                val current = review
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        doc.title.takeUnless { it == "卡片" } ?: "闪卡",
-                        style = MilkText.groupTitle, color = cs.onSurface, maxLines = 2,
-                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                    )
-                    if (current != null && cards.isNotEmpty()) {
-                        Text(
-                            "已掌握 ${cards.size - current.pending.size}/${cards.size}",
-                            style = MilkText.caption, color = cs.onSurfaceVariant,
-                        )
-                    }
-                }
                 if (cards.size != doc.cards.size || cards.isEmpty()) {
                     Text(if (cards.isEmpty()) "缺少闪卡答案" else "已跳过 ${doc.cards.size - cards.size} 张空白答案",
                         color = cs.error, style = MilkText.caption)
@@ -112,6 +116,21 @@ internal fun FlashcardDeck(
                 if (current == null || cards.isEmpty()) return@Column
                 val index = current.pending.firstOrNull()
                 if (index == null) {
+                    val success = LocalMilkSuccess.current
+                    val bannerShape = RoundedCornerShape(MilkRadius.md)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(bannerShape)
+                            .background(success.copy(alpha = 0.08f))
+                            .border(1.dp, success.copy(alpha = 0.35f), bannerShape)
+                            .padding(MilkSpace.md),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(MilkIcons.CheckCircle, contentDescription = null, tint = success, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(MilkSpace.sm))
+                        Text("本组全部掌握", style = MilkText.bodyMedium, color = success)
+                    }
                     MilkButton("再来一轮", { advance(FlashcardReview.start(cards.size), false) },
                         Modifier.fillMaxWidth(), enabled = !saving)
                 } else {

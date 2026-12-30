@@ -14,6 +14,7 @@ import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -23,9 +24,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
+import java.util.Locale
 import kotlinx.coroutines.delay
 
 /**
@@ -131,7 +137,26 @@ fun MarkdownKaTeXWebView(
     selfScroll: Boolean = true,
     onHeight: (Int) -> Unit = {},
 ) {
-    val html = remember(markdown, dark) { MarkdownHtmlRenderer.renderFullHtml(markdown, dark) }
+    val cs = MaterialTheme.colorScheme
+    val elevated = LocalMilkSurfaceElevated.current
+    val fontScale = LocalDensity.current.fontScale.coerceIn(0.85f, 1.4f)
+    val accentHex = remember(cs.primary) { colorToHex(cs.primary) }
+    val pageHex = remember(cs.surface) { colorToHex(cs.surface) }
+    val surfaceHex = remember(dark, elevated, cs.surfaceVariant) {
+        colorToHex(if (dark) elevated else cs.surfaceVariant)
+    }
+    val lineHex = remember(cs.outline) { colorToHex(cs.outline) }
+    val html = remember(markdown, dark, fontScale, accentHex, pageHex, surfaceHex, lineHex) {
+        MarkdownHtmlRenderer.renderFullHtml(
+            markdown = markdown,
+            dark = dark,
+            fontScale = fontScale,
+            accentHex = accentHex,
+            pageHex = pageHex,
+            surfaceHex = surfaceHex,
+            lineHex = lineHex,
+        )
+    }
     val currentOnHeight by rememberUpdatedState(onHeight)
     var failed by remember { mutableStateOf(false) }
     // ready 与高度分开:超时兜底看 ready,量高看 heightDp
@@ -239,6 +264,9 @@ private fun configureOffline(webView: WebView, scrollable: Boolean) {
     webView.isHorizontalScrollBarEnabled = false
     webView.overScrollMode = if (scrollable) View.OVER_SCROLL_IF_CONTENT_SCROLLS else View.OVER_SCROLL_NEVER
 }
+
+private fun colorToHex(color: Color): String =
+    String.format(Locale.US, "#%06X", color.toArgb() and 0xFFFFFF)
 
 /** JS 回调在 WebView 线程,统一 post 回主线程再写 Compose 状态;参数为 CSS px(等价 dp) */
 private class MathHeightBridge(private val onHeightDp: (Int) -> Unit) {

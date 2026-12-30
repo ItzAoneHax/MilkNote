@@ -11,12 +11,15 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.grid.LazyGridItemScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 
@@ -128,8 +131,9 @@ fun Modifier.milkPanelEnter(): Modifier {
 }
 
 /**
- * 锚定弹出层(Popover)入场:从触发角 [origin] 以 0.94→1 长出 + 淡化 + 上移 4dp→0,
- * 160ms 强 ease-out;减弱动效时直接呈现。
+ * 锚定弹出层(Popover)入场:从触发角 [origin] 以 0.94→1 长出 + 淡化 + 沿展开方向轻移 4dp→0,
+ * 160ms 强 ease-out;底部锚定向上弹出(pivotFractionY > 0.5)时向上轻移,顶部弹出时向下轻移;
+ * 减弱动效时直接呈现。
  */
 @Composable
 fun Modifier.milkPopoverEnter(origin: TransformOrigin = TransformOrigin(1f, 0f)): Modifier {
@@ -144,6 +148,23 @@ fun Modifier.milkPopoverEnter(origin: TransformOrigin = TransformOrigin(1f, 0f))
         val s = 0.94f + 0.06f * progress.value
         scaleX = s
         scaleY = s
-        translationY = -4.dp.toPx() * (1f - progress.value)
+        val travel = if (origin.pivotFractionY > 0.5f) 4.dp.toPx() else -4.dp.toPx()
+        translationY = travel * (1f - progress.value)
     }
 }
+
+/** 列表项重排/增删过渡:临界阻尼无回弹,减弱动效时关闭空间位移。 */
+fun LazyItemScope.milkAnimateItem(modifier: Modifier = Modifier, reduced: Boolean): Modifier =
+    modifier.animateItem(
+        fadeInSpec = if (reduced) null else tween(MilkMotion.enter, easing = MilkMotion.EaseOut),
+        placementSpec = if (reduced) null else MilkMotion.uiSpring<IntOffset>(),
+        fadeOutSpec = if (reduced) null else tween(MilkMotion.exit, easing = MilkMotion.EaseOut),
+    )
+
+/** 网格项重排/增删过渡:临界阻尼无回弹,减弱动效时关闭空间位移。 */
+fun LazyGridItemScope.milkAnimateItem(modifier: Modifier = Modifier, reduced: Boolean): Modifier =
+    modifier.animateItem(
+        fadeInSpec = if (reduced) null else tween(MilkMotion.enter, easing = MilkMotion.EaseOut),
+        placementSpec = if (reduced) null else MilkMotion.uiSpring<IntOffset>(),
+        fadeOutSpec = if (reduced) null else tween(MilkMotion.exit, easing = MilkMotion.EaseOut),
+    )

@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.milknote.agent.UserQuestion
 import com.milknote.app.ui.common.MilkButton
 import com.milknote.app.ui.common.MilkButtonVariant
+import com.milknote.app.ui.common.MilkHairlineDivider
 import com.milknote.app.ui.common.MilkIconButton
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkRadioRow
@@ -89,12 +90,18 @@ internal fun QuestionComposer(
                 onClear = { text = "" },
             )
         }
+        MilkHairlineDivider()
         Row(
-            Modifier.fillMaxWidth().padding(start = MilkSpace.xs, end = MilkSpace.md, bottom = MilkSpace.xs),
+            Modifier.fillMaxWidth().padding(start = MilkSpace.xs, end = MilkSpace.md, top = MilkSpace.xs, bottom = MilkSpace.xs),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs),
         ) {
-            MilkIconButton(MilkIcons.StopSquare, "停止生成", onClick = { focus.clearFocus(); onStop() })
+            MilkIconButton(
+                imageVector = MilkIcons.StopSquare,
+                contentDescription = "停止生成",
+                onClick = { focus.clearFocus(); onStop() },
+                tint = MaterialTheme.colorScheme.error,
+            )
             Spacer(Modifier.weight(1f))
             MilkButton("跳过", { focus.clearFocus(); onAnswer(null) }, variant = MilkButtonVariant.TEXT)
             MilkButton("继续", submit, enabled = answer != null)

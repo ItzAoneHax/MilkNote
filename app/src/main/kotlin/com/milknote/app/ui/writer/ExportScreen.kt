@@ -1,8 +1,14 @@
 package com.milknote.app.ui.writer
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +34,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -73,7 +81,11 @@ import com.milknote.app.ui.settings.SettingsGroup
 import com.milknote.app.ui.settings.SettingsPageHeader
 import com.milknote.app.ui.settings.SettingsSectionHeader
 import com.milknote.app.ui.settings.TextAction
+import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkMotion
 import com.milknote.app.ui.theme.LocalMilkSuccess
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
+import com.milknote.app.ui.theme.LocalMilkWriterPaper
 import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
@@ -86,6 +98,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private data class ExportOutcome(
+    val ok: Boolean,
     val message: String,
     val mimeType: String,
     val files: List<SavedExport> = emptyList(),
@@ -112,7 +125,9 @@ fun ExportScreen(
     var rangeMode by remember(nb?.id) { mutableStateOf(ExportRangeMode.ALL) }
     var selectedPages by remember(nb?.id) { mutableStateOf<Set<String>>(emptySet()) }
     var exporting by remember { mutableStateOf(false) }
+    var exportProgress by remember { mutableStateOf<String?>(null) }
     var outcome by remember { mutableStateOf<ExportOutcome?>(null) }
+    val reduced = LocalMilkMotion.current
 
     // 内容滚动位置:顶栏底边 hairline 只在离开顶部后浮现
     val scrollState = rememberScrollState()
@@ -139,18 +154,24 @@ fun ExportScreen(
             val baseName = fileName
             focusManager.clearFocus()
             exporting = true
+            exportProgress = null
             outcome = null
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
-                    runCatching { performExport(notebook, exportFormat, baseName, ids) }
-                        .getOrElse { t ->
-                            ExportOutcome(
-                                message = "导出失败：${t.message ?: "未知错误"}",
-                                mimeType = exportFormat.mimeType,
-                            )
+                    runCatching {
+                        performExport(notebook, exportFormat, baseName, ids) { current, total ->
+                            exportProgress = "正在导出 $current/$total…"
                         }
+                    }.getOrElse { t ->
+                        ExportOutcome(
+                            ok = false,
+                            message = "导出失败：${t.message ?: "未知错误"}",
+                            mimeType = exportFormat.mimeType,
+                        )
+                    }
                 }
                 exporting = false
+                exportProgress = null
                 outcome = result
             }
         }
@@ -291,32 +312,42 @@ fun ExportScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
 
-                                if (rangeMode == ExportRangeMode.SELECTED) {
-                                    Spacer(Modifier.height(10.dp))
-                                    PageRangePicker(
-                                        pages = pages,
-                                        thumbs = thumbs,
-                                        selected = validSelected,
-                                        currentPageId = state.currentPageId,
-                                        pageAspect = pageAspect,
-                                        enabled = !exporting,
-                                        onToggle = { pageId ->
-                                            selectedPages = if (pageId in selectedPages) {
-                                                selectedPages - pageId
-                                            } else {
-                                                selectedPages + pageId
-                                            }
-                                            outcome = null
-                                        },
-                                        onSelectAll = {
-                                            selectedPages = pageIds.toSet()
-                                            outcome = null
-                                        },
-                                        onClear = {
-                                            selectedPages = emptySet()
-                                            outcome = null
-                                        },
-                                    )
+                                AnimatedVisibility(
+                                    visible = rangeMode == ExportRangeMode.SELECTED,
+                                    enter = if (reduced) fadeIn(tween(MilkMotion.reduced))
+                                    else fadeIn(tween(MilkMotion.enter, easing = MilkMotion.EaseOut)) +
+                                        expandVertically(tween(MilkMotion.enter, easing = MilkMotion.EaseOut)),
+                                    exit = if (reduced) fadeOut(tween(MilkMotion.reduced))
+                                    else fadeOut(tween(MilkMotion.exit, easing = MilkMotion.EaseOut)) +
+                                        shrinkVertically(tween(MilkMotion.exit, easing = MilkMotion.EaseOut)),
+                                ) {
+                                    Column {
+                                        Spacer(Modifier.height(10.dp))
+                                        PageRangePicker(
+                                            pages = pages,
+                                            thumbs = thumbs,
+                                            selected = validSelected,
+                                            currentPageId = state.currentPageId,
+                                            pageAspect = pageAspect,
+                                            enabled = !exporting,
+                                            onToggle = { pageId ->
+                                                selectedPages = if (pageId in selectedPages) {
+                                                    selectedPages - pageId
+                                                } else {
+                                                    selectedPages + pageId
+                                                }
+                                                outcome = null
+                                            },
+                                            onSelectAll = {
+                                                selectedPages = pageIds.toSet()
+                                                outcome = null
+                                            },
+                                            onClear = {
+                                                selectedPages = emptySet()
+                                                outcome = null
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -330,7 +361,7 @@ fun ExportScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     MilkButton(
-                        label = if (exporting) "导出中…" else actionLabel(format),
+                        label = if (exporting) (exportProgress ?: "导出中…") else actionLabel(format),
                         busy = exporting,
                         enabled = canExport,
                         onClick = startExport,
@@ -352,7 +383,19 @@ fun ExportScreen(
                     }
                 }
 
-                outcome?.let { ResultLine(it.message) }
+                var lastOutcome by remember { mutableStateOf<ExportOutcome?>(null) }
+                outcome?.let { lastOutcome = it }
+                AnimatedVisibility(
+                    visible = outcome != null,
+                    enter = if (reduced) fadeIn(tween(MilkMotion.reduced))
+                    else fadeIn(tween(MilkMotion.enter, easing = MilkMotion.EaseOut)) +
+                        expandVertically(tween(MilkMotion.enter, easing = MilkMotion.EaseOut)),
+                    exit = if (reduced) fadeOut(tween(MilkMotion.reduced))
+                    else fadeOut(tween(MilkMotion.exit, easing = MilkMotion.EaseOut)) +
+                        shrinkVertically(tween(MilkMotion.exit, easing = MilkMotion.EaseOut)),
+                ) {
+                    lastOutcome?.let { ResultLine(it.ok, it.message) }
+                }
 
                 Text(
                     "图片保存到「图片/MilkNote」，PDF/ZIP 保存到「文档/MilkNote」；无需存储权限。",
@@ -381,13 +424,14 @@ private fun performExport(
     format: ExportFormat,
     baseName: String,
     pageIds: List<String>,
+    onProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
 ): ExportOutcome {
     val context = ServiceLocator.appContext
     val repo = ServiceLocator.repository
     val dir = repo.notebookDir(notebook.id)
     val names = exportFileNames(baseName, format, pageIds)
     if (!format.isBackup && (pageIds.isEmpty() || names.isEmpty())) {
-        return ExportOutcome("请选择至少一页", format.mimeType)
+        return ExportOutcome(false, "请选择至少一页", format.mimeType)
     }
 
     return when (format) {
@@ -411,14 +455,15 @@ private fun performExport(
                 imagesOf = { pageId -> drawings[pageId]?.images ?: emptyList() },
                 mediaOf = { pageId -> drawings[pageId]?.media ?: emptyList() },
                 pageSpecOf = { pageId -> notebook.pageSpec(pageId) },
-            ) ?: return ExportOutcome("PDF 保存失败，请检查存储空间", format.mimeType)
-            ExportOutcome("已导出 PDF（${pageIds.size} 页）→ ${saved.location}", format.mimeType, listOf(saved))
+            ) ?: return ExportOutcome(false, "PDF 保存失败，请检查存储空间", format.mimeType)
+            ExportOutcome(true, "已导出 PDF（${pageIds.size} 页）→ ${saved.location}", format.mimeType, listOf(saved))
         }
 
         ExportFormat.JPG, ExportFormat.PNG -> {
             var failed = 0
             val saved = ArrayList<SavedExport>(pageIds.size)
             for ((index, pageId) in pageIds.withIndex()) {
+                if (pageIds.size > 1) onProgress(index + 1, pageIds.size)
                 val file = runCatching {
                     val spec = notebook.pageSpec(pageId)
                     // 单次 loadDrawing:笔迹/批注/图片/媒体来自同一份回放结果
@@ -446,10 +491,11 @@ private fun performExport(
                 if (file == null) failed++ else saved += file
             }
             if (saved.isEmpty()) {
-                ExportOutcome("图片保存失败，请检查存储空间", format.mimeType)
+                ExportOutcome(false, "图片保存失败，请检查存储空间", format.mimeType)
             } else {
                 val suffix = if (failed > 0) "，${failed} 页失败" else ""
                 ExportOutcome(
+                    ok = true,
                     message = "已导出 ${saved.size} 张 ${format.label}$suffix → ${saved.first().location}",
                     mimeType = format.mimeType,
                     files = saved,
@@ -463,8 +509,8 @@ private fun performExport(
                 notebookDir = dir,
                 fileName = names.first(),
                 rootDirName = exportZipRootDir(notebook.name),
-            ) ?: return ExportOutcome("备份保存失败，请检查存储空间", format.mimeType)
-            ExportOutcome("已导出 MilkNote 备份 → ${saved.location}", format.mimeType, listOf(saved))
+            ) ?: return ExportOutcome(false, "备份保存失败，请检查存储空间", format.mimeType)
+            ExportOutcome(true, "已导出 MilkNote 备份 → ${saved.location}", format.mimeType, listOf(saved))
         }
     }
 }
@@ -486,9 +532,10 @@ private fun hMmRatio(width: Float, height: Float): Float =
 @Composable
 private fun ExportTopBar(notebookName: String, onBack: () -> Unit, scrolled: Boolean = false) {
     val cs = MaterialTheme.colorScheme
+    val reduced = LocalMilkMotion.current
     val edgeAlpha by animateFloatAsState(
         targetValue = if (scrolled) 1f else 0f,
-        animationSpec = tween(MilkMotion.color, easing = MilkMotion.EaseOut),
+        animationSpec = if (reduced) snap() else tween(MilkMotion.color, easing = MilkMotion.EaseOut),
         label = "exportTopBarEdge",
     )
     Row(
@@ -528,21 +575,24 @@ private fun ExportFormatRow(
     onSelect: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val reduced = LocalMilkMotion.current
     val haptics = LocalHapticFeedback.current
+    val inactiveIconBg = if (dark) LocalMilkSurfaceElevated.current else cs.surfaceVariant.copy(alpha = 0.5f)
     val iconTint by animateColorAsState(
         if (selected) cs.primary else cs.onSurfaceVariant,
-        MilkMotion.colorSpec(),
+        if (reduced) snap() else MilkMotion.colorSpec(),
         label = "exportFormatTint",
     )
     val iconBg by animateColorAsState(
-        if (selected) cs.primary.copy(alpha = 0.12f) else cs.surfaceVariant.copy(alpha = 0.5f),
-        MilkMotion.colorSpec(),
+        if (selected) cs.primary.copy(alpha = 0.12f) else inactiveIconBg,
+        if (reduced) snap() else MilkMotion.colorSpec(),
         label = "exportFormatBg",
     )
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(enabled = enabled, role = Role.RadioButton) {
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton) {
                 // 同帧触感:只有真的切换到另一种格式才震
                 if (!selected) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onSelect()
@@ -661,6 +711,7 @@ private fun PageRangePicker(
                 itemsIndexed(pages, key = { _, page -> page.pageId }) { index, page ->
                     val isSelected = page.pageId in selected
                     val isCurrent = page.pageId == currentPageId
+                    val paperBg = LocalMilkWriterPaper.current
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -671,7 +722,12 @@ private fun PageRangePicker(
                                 color = if (isSelected) cs.primary else cs.outline,
                                 shape = RoundedCornerShape(MilkRadius.md),
                             )
-                            .clickable(enabled = enabled) { onToggle(page.pageId) }
+                            .toggleable(
+                                value = isSelected,
+                                enabled = enabled,
+                                role = Role.Checkbox,
+                                onValueChange = { onToggle(page.pageId) },
+                            )
                             .padding(5.dp),
                     ) {
                         Box(
@@ -679,7 +735,7 @@ private fun PageRangePicker(
                                 .fillMaxWidth()
                                 .aspectRatio(pageAspect)
                                 .clip(RoundedCornerShape(MilkRadius.sm))
-                                .background(cs.surfaceVariant.copy(alpha = 0.35f)),
+                                .background(paperBg),
                         ) {
                             val thumb = thumbs[page.pageId]
                             if (thumb != null) {
@@ -710,7 +766,7 @@ private fun PageRangePicker(
                                     Icon(
                                         MilkIcons.Check,
                                         contentDescription = "已选择",
-                                        tint = Color.White,
+                                        tint = cs.onPrimary,
                                         modifier = Modifier.size(12.dp),
                                     )
                                 }
@@ -722,6 +778,7 @@ private fun PageRangePicker(
                             if (isCurrent) "第 ${index + 1} 页 · 当前" else "第 ${index + 1} 页",
                             style = MilkText.micro,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             color = if (isSelected) cs.primary else cs.onSurfaceVariant,
                             modifier = Modifier.align(Alignment.CenterHorizontally),
                         )
@@ -732,16 +789,17 @@ private fun PageRangePicker(
     }
 }
 
-/** 结果状态行:成功色(已导出…) / 错误色(保存失败/没有页面),就地展示不弹窗 */
+/** 结果状态行:显式成功/失败标记,柔和描边卡片就地展示 */
 @Composable
-private fun ResultLine(msg: String) {
-    val ok = msg.startsWith("已导出")
+private fun ResultLine(ok: Boolean, msg: String) {
     val tint = if (ok) LocalMilkSuccess.current else MaterialTheme.colorScheme.error
+    val shape = RoundedCornerShape(MilkRadius.lg)
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(MilkRadius.lg))
+            .clip(shape)
             .background(tint.copy(alpha = 0.08f))
+            .border(1.dp, tint.copy(alpha = 0.28f), shape)
             .padding(horizontal = 14.dp, vertical = MilkSpace.md),
         verticalAlignment = Alignment.Top,
     ) {

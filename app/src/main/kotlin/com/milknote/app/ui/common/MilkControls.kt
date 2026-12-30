@@ -50,12 +50,12 @@ import androidx.compose.ui.unit.dp
 import com.milknote.app.ui.theme.LocalMilkDark
 import com.milknote.app.ui.theme.LocalMilkMotion
 import com.milknote.app.ui.theme.LocalMilkSuccess
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
 import com.milknote.app.ui.theme.LocalMilkWarning
 import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkText
 import com.milknote.app.ui.theme.PillShape
-import com.milknote.app.ui.theme.SurfaceElevatedDark
 
 /**
  * 第二代浮层表面(DESIGN-V2 · 材质受光):18dp 圆角 + 柔和投影 +
@@ -314,7 +314,7 @@ private fun inlinePaint(
             fill = if (statusSurface) {
                 cs.surfaceVariant.copy(alpha = 0.7f)
             } else {
-                if (dark) SurfaceElevatedDark else cs.surface
+                if (dark) LocalMilkSurfaceElevated.current else cs.surface
             },
             border = cs.outline,
             fg = if (statusSurface) cs.onSurfaceVariant else cs.onSurface,

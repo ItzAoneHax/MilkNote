@@ -15,9 +15,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,7 +30,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -39,12 +38,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.milknote.app.ui.common.MilkFilterChip
+import com.milknote.app.ui.common.MilkHairlineDivider
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkInlineAction
 import com.milknote.app.ui.common.MilkInlineTone
 import com.milknote.app.ui.common.MilkSlider
 import com.milknote.app.ui.common.MilkStatusBadge
 import com.milknote.app.ui.common.MilkStatusTone
+import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
 import com.milknote.app.ui.theme.LocalMilkWarning
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
@@ -61,7 +63,6 @@ internal fun InteractiveCard(
     block: MarkdownLite.Block.Interactive,
 ) {
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(MilkRadius.lg)
     val document = remember(block.source, block.type, block.title, block.params) {
         InteractiveDsl.parse(block.source, block.type, block.title, block.params)
     }
@@ -71,45 +72,14 @@ internal fun InteractiveCard(
     }
     val type = InteractiveType.from(document.type)
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .border(1.dp, cs.outline.copy(alpha = 0.75f), shape)
-            .background(cs.surface)
-            .padding(MilkSpace.md),
+    StudyCardShell(
+        icon = MilkIcons.Sliders,
+        title = document.title,
+        badgeText = type?.label ?: document.type,
+        badgeTone = MilkStatusTone.ACCENT,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = MilkIcons.Play,
-                contentDescription = null,
-                tint = cs.primary,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(MilkSpace.sm))
-            Text(
-                text = document.title,
-                style = MilkText.rowTitle,
-                color = cs.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(MilkSpace.xs))
-            MilkStatusBadge(
-                text = type?.label ?: document.type,
-                tone = MilkStatusTone.ACCENT,
-                mono = true,
-            )
-        }
-        Spacer(Modifier.height(MilkSpace.xs))
-        Text(
-            text = "本地重算 · 不执行模型代码",
-            style = MilkText.monoMicro,
-            color = cs.onSurfaceVariant,
-        )
         Spacer(Modifier.height(MilkSpace.sm))
-        HorizontalDivider(color = cs.outline.copy(alpha = 0.35f))
+        MilkHairlineDivider()
         Spacer(Modifier.height(MilkSpace.sm))
 
         when (result) {
@@ -216,13 +186,14 @@ private fun MappingBody(model: MappingModel, onChange: (String, String) -> Unit)
 @Composable
 private fun RealLineBody(model: RealLineModel, onChange: (String, String) -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val probeColor = LocalMilkWarning.current
     Canvas(
         Modifier
             .fillMaxWidth()
             .height(200.dp)
             .clip(RoundedCornerShape(MilkRadius.md))
             .background(cs.surfaceVariant.copy(alpha = 0.25f))
-            .border(1.dp, cs.outline.copy(alpha = 0.35f), RoundedCornerShape(MilkRadius.md)),
+            .border(1.dp, cs.outline.copy(alpha = 0.45f), RoundedCornerShape(MilkRadius.md)),
     ) {
         val left = 34.dp.toPx()
         val top = 12.dp.toPx()
@@ -248,16 +219,16 @@ private fun RealLineBody(model: RealLineModel, onChange: (String, String) -> Uni
         }
         val currentX = px(model.x)
         drawLine(
-            cs.tertiary.copy(alpha = 0.65f),
+            probeColor.copy(alpha = 0.72f),
             Offset(currentX, top),
             Offset(currentX, bottom),
             1.2f,
         )
         model.y?.let { y ->
             val pyValue = py(y)
-            drawCircle(cs.tertiary, 5.dp.toPx(), Offset(currentX, pyValue))
+            drawCircle(probeColor, 5.dp.toPx(), Offset(currentX, pyValue))
             drawLine(
-                cs.tertiary.copy(alpha = 0.65f),
+                probeColor.copy(alpha = 0.72f),
                 Offset(left, pyValue),
                 Offset(right, pyValue),
                 1f,
@@ -356,17 +327,19 @@ private fun PowerSetBody(model: PowerSetModel, onChange: (String, String) -> Uni
 @Composable
 private fun StarsBarsBody(model: StarsBarsModel, onChange: (String, String) -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         repeat(model.stars) {
             Box(
                 Modifier
                     .size(16.dp)
                     .clip(CircleShape)
-                    .background(cs.primary.copy(alpha = 0.75f)),
+                    .background(cs.primary.copy(alpha = 0.78f)),
             )
-            Spacer(Modifier.width(2.dp))
         }
-        Text("  共 ${model.stars} 个", style = MilkText.monoMeta, color = cs.onSurfaceVariant)
+        Text("共 ${model.stars} 个", style = MilkText.monoMeta, color = cs.onSurfaceVariant)
     }
     Spacer(Modifier.height(MilkSpace.xs))
     model.cuts.forEachIndexed { index, cut ->
@@ -404,20 +377,26 @@ private fun StarsBarsBody(model: StarsBarsModel, onChange: (String, String) -> U
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PigeonholeBody(model: PigeonholeModel, onChange: (String, String) -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Row(horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs)) {
+    val cellShape = RoundedCornerShape(MilkRadius.md)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs),
+        verticalArrangement = Arrangement.spacedBy(MilkSpace.xs),
+    ) {
         model.holeCounts.forEachIndexed { index, count ->
             Column(
                 Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(MilkRadius.md))
+                    .widthIn(min = 64.dp)
+                    .clip(cellShape)
                     .background(cs.surfaceVariant.copy(alpha = 0.35f))
+                    .border(1.dp, cs.outline.copy(alpha = 0.45f), cellShape)
                     .padding(MilkSpace.sm),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("笼${index + 1}", style = MilkText.monoMicro, color = cs.onSurfaceVariant)
+                Text("笼${index + 1}", style = MilkText.monoMicro, color = cs.onSurfaceVariant, maxLines = 1)
                 Text("$count", style = MilkText.sectionTitle, color = cs.primary)
             }
         }
@@ -561,7 +540,10 @@ private fun CantorBody(model: CantorModel, onChange: (String, String) -> Unit) {
 @Composable
 private fun PermutationBody(model: PermutationModel, onChange: (String, String) -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Text("n = ${model.n}，r = ${model.r}", style = MilkText.monoMeta, color = cs.onSurfaceVariant)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("总数 n", style = MilkText.caption, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
+        Text("n = ${model.n}", style = MilkText.monoMeta, color = cs.onSurface)
+    }
     MilkSlider(
         value = model.n.toFloat(),
         onValueChange = {
@@ -572,6 +554,10 @@ private fun PermutationBody(model: PermutationModel, onChange: (String, String) 
         valueRange = 0f..12f,
         modifier = Modifier.semantics { contentDescription = "n 滑块" },
     )
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("选取 r", style = MilkText.caption, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
+        Text("r = ${model.r}", style = MilkText.monoMeta, color = cs.onSurface)
+    }
     MilkSlider(
         value = model.r.toFloat(),
         onValueChange = { onChange("r", it.roundToInt().coerceIn(0, model.n).toString()) },
@@ -625,10 +611,13 @@ private fun BijectionBody(model: BijectionModel) {
 @Composable
 private fun BigValue(value: String, label: String, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val shape = RoundedCornerShape(MilkRadius.md)
     Column(
         modifier
-            .clip(RoundedCornerShape(MilkRadius.md))
-            .background(cs.surfaceVariant.copy(alpha = 0.35f))
+            .clip(shape)
+            .background(if (dark) LocalMilkSurfaceElevated.current else cs.surfaceVariant.copy(alpha = 0.35f))
+            .border(1.dp, cs.outline.copy(alpha = 0.5f), shape)
             .padding(vertical = MilkSpace.sm, horizontal = MilkSpace.md),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

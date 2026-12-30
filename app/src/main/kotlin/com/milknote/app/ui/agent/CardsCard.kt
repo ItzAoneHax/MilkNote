@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,9 +24,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.milknote.app.ui.common.MilkHairlineDivider
 import com.milknote.app.ui.common.MilkIcons
-import com.milknote.app.ui.common.MilkStatusBadge
 import com.milknote.app.ui.common.MilkStatusTone
+import com.milknote.app.ui.theme.LocalMilkSuccess
 import com.milknote.app.ui.theme.LocalMilkWarning
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
@@ -40,41 +40,15 @@ import com.milknote.app.ui.theme.MilkText
 @Composable
 internal fun CardsCard(block: MarkdownLite.Block.Cards) {
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(MilkRadius.lg)
     val doc = remember(block.source, block.title, block.columns) {
         CardsDsl.parseCards(block.source, block.title, block.columns)
     }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .border(1.dp, cs.outline.copy(alpha = 0.75f), shape)
-            .background(cs.surface)
-            .padding(MilkSpace.md),
+    StudyCardShell(
+        icon = MilkIcons.Bookmark,
+        title = doc.title,
+        badgeText = "${doc.cards.size} 张",
+        badgeTone = MilkStatusTone.NEUTRAL,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = MilkIcons.Bookmark,
-                contentDescription = null,
-                tint = cs.primary,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(MilkSpace.sm))
-            Text(
-                text = doc.title,
-                style = MilkText.rowTitle,
-                color = cs.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(MilkSpace.xs))
-            MilkStatusBadge(
-                text = "${doc.cards.size} 张",
-                tone = MilkStatusTone.NEUTRAL,
-                mono = true,
-            )
-        }
         Spacer(Modifier.height(MilkSpace.sm))
         if (doc.cards.isEmpty()) {
             Text("没有卡片内容", style = MilkText.caption, color = cs.onSurfaceVariant)
@@ -109,12 +83,16 @@ internal fun CardsCard(block: MarkdownLite.Block.Cards) {
 @Composable
 private fun MilkCardView(card: MilkCard, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
-    val color = when (card.tone) {
-        CardTone.SUCCESS -> cs.primary
+    val success = LocalMilkSuccess.current
+    val accent = when (card.tone) {
+        CardTone.SUCCESS -> success
         CardTone.ERROR -> cs.error
-        CardTone.ACCENT -> cs.tertiary
-        CardTone.NEUTRAL -> cs.outline
+        CardTone.ACCENT -> cs.primary
+        CardTone.NEUTRAL -> cs.onSurfaceVariant
     }
+    val valueColor = if (card.tone == CardTone.NEUTRAL) cs.onSurface else accent
+    val bgColor = if (card.tone == CardTone.NEUTRAL) cs.surfaceVariant.copy(alpha = 0.28f) else accent.copy(alpha = 0.08f)
+    val borderColor = if (card.tone == CardTone.NEUTRAL) cs.outline.copy(alpha = 0.7f) else accent.copy(alpha = 0.45f)
     val icon = when (card.icon?.lowercase()) {
         "check", "success", "done" -> MilkIcons.CheckCircle
         "error", "warning", "danger" -> MilkIcons.ErrorCircle
@@ -125,8 +103,8 @@ private fun MilkCardView(card: MilkCard, modifier: Modifier = Modifier) {
     Column(
         modifier
             .clip(RoundedCornerShape(MilkRadius.md))
-            .background(color.copy(alpha = if (card.tone == CardTone.NEUTRAL) 0.04f else 0.07f))
-            .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(MilkRadius.md))
+            .background(bgColor)
+            .border(1.dp, borderColor, RoundedCornerShape(MilkRadius.md))
             .padding(MilkSpace.sm),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -134,7 +112,7 @@ private fun MilkCardView(card: MilkCard, modifier: Modifier = Modifier) {
                 Icon(
                     imageVector = it,
                     contentDescription = null,
-                    tint = color,
+                    tint = accent,
                     modifier = Modifier.size(15.dp),
                 )
                 Spacer(Modifier.width(MilkSpace.xxs))
@@ -152,7 +130,7 @@ private fun MilkCardView(card: MilkCard, modifier: Modifier = Modifier) {
             Text(
                 text = it,
                 style = MilkText.sectionTitle,
-                color = color,
+                color = valueColor,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -174,44 +152,27 @@ private fun MilkCardView(card: MilkCard, modifier: Modifier = Modifier) {
 @Composable
 internal fun DerivationCard(block: MarkdownLite.Block.Derivation) {
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(MilkRadius.lg)
+    val success = LocalMilkSuccess.current
     val doc = remember(block.source, block.title) {
         CardsDsl.parseDerivation(block.source, block.title)
     }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .border(1.dp, cs.outline.copy(alpha = 0.75f), shape)
-            .background(cs.surface)
-            .padding(MilkSpace.md),
+    StudyCardShell(
+        icon = MilkIcons.ListBullet,
+        title = doc.title,
+        badgeText = "${doc.steps.size} 步",
+        badgeTone = MilkStatusTone.NEUTRAL,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = MilkIcons.Article,
-                contentDescription = null,
-                tint = cs.primary,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(MilkSpace.sm))
-            Text(
-                text = doc.title,
-                style = MilkText.rowTitle,
-                color = cs.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-        }
         Spacer(Modifier.height(MilkSpace.sm))
         doc.steps.forEach { step ->
             when (step) {
                 is DerivationStep.Formula -> {
+                    val fShape = RoundedCornerShape(MilkRadius.md)
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(MilkRadius.md))
+                            .clip(fShape)
                             .background(cs.surfaceVariant.copy(alpha = 0.28f))
+                            .border(1.dp, cs.outline.copy(alpha = 0.45f), fShape)
                             .padding(MilkSpace.sm),
                     ) {
                         MilkMarkdownView(text = "$$${step.latex}$$")
@@ -225,11 +186,11 @@ internal fun DerivationCard(block: MarkdownLite.Block.Derivation) {
                             .padding(vertical = MilkSpace.xxs),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        HorizontalDivider(
-                            Modifier.weight(1f),
-                            color = cs.outline.copy(alpha = 0.35f),
-                        )
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        MilkHairlineDivider(Modifier.weight(1f))
+                        Column(
+                            Modifier.padding(horizontal = MilkSpace.sm),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
                             Text("⇕", style = MilkText.sectionTitle, color = cs.primary)
                             if (step.label.isNotBlank()) {
                                 Text(
@@ -239,23 +200,21 @@ internal fun DerivationCard(block: MarkdownLite.Block.Derivation) {
                                 )
                             }
                         }
-                        HorizontalDivider(
-                            Modifier.weight(1f),
-                            color = cs.outline.copy(alpha = 0.35f),
-                        )
+                        MilkHairlineDivider(Modifier.weight(1f))
                     }
                 }
 
                 is DerivationStep.Conclusion -> {
+                    val cShape = RoundedCornerShape(MilkRadius.md)
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(MilkRadius.md))
-                            .background(cs.primary.copy(alpha = 0.08f))
-                            .border(1.dp, cs.primary.copy(alpha = 0.45f), RoundedCornerShape(MilkRadius.md))
+                            .clip(cShape)
+                            .background(success.copy(alpha = 0.08f))
+                            .border(1.dp, success.copy(alpha = 0.45f), cShape)
                             .padding(MilkSpace.sm),
                     ) {
-                        Text(step.text, style = MilkText.bodyMedium, color = cs.primary)
+                        Text(step.text, style = MilkText.bodyMedium, color = success)
                     }
                 }
             }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -29,10 +31,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.milknote.app.di.ServiceLocator
 import com.milknote.app.ui.common.MilkButton
@@ -40,14 +44,16 @@ import com.milknote.app.ui.common.MilkButtonSize
 import com.milknote.app.ui.common.MilkButtonVariant
 import com.milknote.app.ui.common.MilkCenterPanel
 import com.milknote.app.ui.common.MilkIcons
+import com.milknote.app.ui.common.MilkInlineAction
 import com.milknote.app.ui.common.MilkSectionLabel
-import com.milknote.app.ui.settings.TextAction
 import com.milknote.app.ui.theme.ConsoleAccent
 import com.milknote.app.ui.theme.ConsoleBg
 import com.milknote.app.ui.theme.ConsoleExport
 import com.milknote.app.ui.theme.ConsoleSuccess
 import com.milknote.app.ui.theme.ConsoleText
 import com.milknote.app.ui.theme.ConsoleWarn
+import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
@@ -134,6 +140,7 @@ fun PenDiagnosticsSheet(onDismiss: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(MilkSpace.xxs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val cs = MaterialTheme.colorScheme
                 MilkButton(
                     label = "复制",
                     onClick = { copyLog() },
@@ -143,7 +150,7 @@ fun PenDiagnosticsSheet(onDismiss: () -> Unit) {
                         Icon(
                             MilkIcons.Copy,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = cs.primary,
                             modifier = Modifier.size(15.dp),
                         )
                     },
@@ -157,7 +164,7 @@ fun PenDiagnosticsSheet(onDismiss: () -> Unit) {
                         Icon(
                             MilkIcons.Export,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = cs.primary,
                             modifier = Modifier.size(15.dp),
                         )
                     },
@@ -167,11 +174,13 @@ fun PenDiagnosticsSheet(onDismiss: () -> Unit) {
                     onClick = { port.eventLog.clear() },
                     variant = MilkButtonVariant.TEXT,
                     size = MilkButtonSize.SMALL,
+                    destructive = true,
+                    enabled = entries.isNotEmpty(),
                     leading = {
                         Icon(
                             MilkIcons.ClearSweep,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (entries.isNotEmpty()) cs.error else cs.error.copy(alpha = 0.45f),
                             modifier = Modifier.size(15.dp),
                         )
                     },
@@ -212,7 +221,7 @@ fun PenDiagnosticsSheet(onDismiss: () -> Unit) {
             // ---- 30s 压力直方图(§3.5 / §7-P2) ----
             Row(verticalAlignment = Alignment.CenterVertically) {
                 MilkSectionLabel("压力 30s", Modifier.weight(1f))
-                TextAction("重置", onClick = { port.histogram.reset() })
+                MilkInlineAction(label = "重置", onClick = { port.histogram.reset() })
             }
             Spacer(Modifier.height(MilkSpace.sm))
             InfoBlock {
@@ -230,29 +239,41 @@ fun PenDiagnosticsSheet(onDismiss: () -> Unit) {
             // ---- 事件流水 ----
             MilkSectionLabel("事件流水", description = "${entries.size} 条")
             Spacer(Modifier.height(MilkSpace.sm))
-            val timeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+            val timeFmt = remember { SimpleDateFormat("HH:mm:ss.SSS", Locale.US) }
+            val consoleShape = RoundedCornerShape(MilkRadius.md)
             Box(
                 Modifier
                     .fillMaxWidth()
                     .height(240.dp)
-                    .clip(RoundedCornerShape(MilkRadius.md))
-                    // 终端语义(A-01):不随主题反转的固定深底——暗色下不得复用 onBackground(浅色)
+                    .clip(consoleShape)
+                    // 终端语义(A-01):不随主题反转的固定深底 + 1dp 描边(OLED 纯黑下边界仍清晰)
                     .background(ConsoleBg)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, consoleShape)
                     .padding(MilkSpace.md),
             ) {
-                LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    items(entries) { e ->
-                        Text(
-                            "${timeFmt.format(Date(e.timeMs))}  ${e.text}",
-                            style = MilkText.monoMicro,
-                            color = when {
-                                e.text.startsWith("TRIGGER") -> ConsoleAccent
-                                e.text.startsWith("PALM") -> ConsoleWarn
-                                e.text.startsWith("EXPORT") -> ConsoleExport
-                                e.text.startsWith("KEY") || e.text.startsWith("BTN") -> ConsoleSuccess
-                                else -> ConsoleText
-                            },
-                        )
+                if (entries.isEmpty()) {
+                    Text(
+                        "等待笔事件…（用笔悬停、书写或按侧键后记录于此）",
+                        style = MilkText.monoMicro,
+                        color = ConsoleText.copy(alpha = 0.6f),
+                        modifier = Modifier.align(Alignment.Center),
+                        textAlign = TextAlign.Center,
+                    )
+                } else {
+                    LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        items(entries) { e ->
+                            Text(
+                                "${timeFmt.format(Date(e.timeMs))}  ${e.text}",
+                                style = MilkText.monoMicro,
+                                color = when {
+                                    e.text.startsWith("TRIGGER") -> ConsoleAccent
+                                    e.text.startsWith("PALM") -> ConsoleWarn
+                                    e.text.startsWith("EXPORT") -> ConsoleExport
+                                    e.text.startsWith("KEY") || e.text.startsWith("BTN") -> ConsoleSuccess
+                                    else -> ConsoleText
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -261,40 +282,64 @@ fun PenDiagnosticsSheet(onDismiss: () -> Unit) {
     }
 }
 
-/** 信息块:淡灰圆角容器,内放 mono 行 */
+/** 信息块:圆角容器 + 细描边(暗色与 OLED 纯黑下不塌陷),内放 mono 行 */
 @Composable
 private fun InfoBlock(content: @Composable () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val shape = RoundedCornerShape(MilkRadius.md)
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(MilkRadius.md))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            .clip(shape)
+            .background(if (dark) LocalMilkSurfaceElevated.current.copy(alpha = 0.65f) else cs.surfaceVariant.copy(alpha = 0.5f))
+            .border(1.dp, cs.outline.copy(alpha = 0.75f), shape)
             .padding(MilkSpace.md),
     ) { content() }
 }
 
-/** min/p50/max 三条横条(0–1 归一;诊断可读性优先,非精确图形) */
+/** min/p50/max 三条横条(0–1 归一 + 满宽参考轨道 + 数值右对齐) */
 @Composable
 private fun PressureBars(min: Float, p50: Float, max: Float) {
-    val accent = MaterialTheme.colorScheme.primary
-    val track = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)   // 可见灰(outline 在奶白底上≈隐形)
-    listOf("min" to min, "p50" to p50, "max" to max).forEach { (label, v) ->
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                label,
-                style = MilkText.monoMicro,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(30.dp),
-            )
-            Box(
-                Modifier
-                    .height(6.dp)
-                    .fillMaxWidth(v.coerceIn(0.003f, 1f))
-                    .clip(RoundedCornerShape(MilkRadius.xs / 2))
-                    .background(if (label == "p50") accent else track),
-            ) {}
+    val cs = MaterialTheme.colorScheme
+    val accent = cs.primary
+    val fillMuted = cs.onSurfaceVariant.copy(alpha = 0.55f)
+    val railBg = cs.outline.copy(alpha = 0.45f)
+    val barShape = RoundedCornerShape(MilkRadius.xs / 2)
+    Column(verticalArrangement = Arrangement.spacedBy(MilkSpace.xs)) {
+        listOf("min" to min, "p50" to p50, "max" to max).forEach { (label, v) ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    label,
+                    style = MilkText.monoMicro,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.widthIn(min = 34.dp),
+                )
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(6.dp)
+                        .clip(barShape)
+                        .background(railBg),
+                ) {
+                    Box(
+                        Modifier
+                            .height(6.dp)
+                            .fillMaxWidth(v.coerceIn(0.01f, 1f))
+                            .clip(barShape)
+                            .background(if (label == "p50") accent else fillMuted),
+                    )
+                }
+                Spacer(Modifier.width(MilkSpace.sm))
+                Text(
+                    "%.3f".format(v),
+                    style = MilkText.monoMicro,
+                    color = if (label == "p50") accent else cs.onSurfaceVariant,
+                    modifier = Modifier.widthIn(min = 40.dp),
+                    textAlign = TextAlign.End,
+                )
+            }
         }
-        Spacer(Modifier.height(3.dp))
     }
 }
 

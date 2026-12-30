@@ -69,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.milknote.app.di.ServiceLocator
 import com.milknote.app.ui.common.MilkConfirmDialog
+import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkOptionCard
 import com.milknote.app.ui.common.MilkOptionRow
 import com.milknote.app.ui.common.MilkSegmented
@@ -363,6 +364,7 @@ private fun AppearancePage(
         SettingsCard {
             AppearanceChoiceRow(
                 title = "深色背景",
+                subtitle = if (!LocalMilkDark.current) "切换到深色模式后生效" else null,
                 options = DarkBase.entries,
                 selected = appSettings.darkBase,
                 label = { it.label },
@@ -378,15 +380,10 @@ private fun AppearancePage(
                 onSelect = setTextScale,
             )
             Hairline()
-            SettingsRow(
+            SettingsToggleRow(
                 title = "减弱动效",
-                onClick = { setReducedMotion(!appSettings.reducedMotion) },
-                trailing = {
-                    MilkSwitch(
-                        checked = appSettings.reducedMotion,
-                        onChange = setReducedMotion,
-                    )
-                },
+                checked = appSettings.reducedMotion,
+                onChange = setReducedMotion,
             )
         }
     }
@@ -419,7 +416,19 @@ private fun AppearancePage(
         SettingsSectionHeader("默认纸张")
         SettingsCard {
             Column(Modifier.padding(horizontal = MilkSpace.lg, vertical = MilkSpace.md)) {
-                Text("默认纸纹", style = MilkText.rowTitle, color = MaterialTheme.colorScheme.onBackground)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "默认纸纹",
+                        style = MilkText.rowTitle,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "长按纸样预览",
+                        style = MilkText.micro,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 DefaultPaperKindSelector(
                     selected = appSettings.defaultPaper,
@@ -468,33 +477,31 @@ private fun WritingPage(
     SettingsPageHeader("书写")
     SettingsGroup {
         SettingsSectionHeader("压感曲线", PRESSURE_DESCRIPTION)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PressureGamma.entries.forEach { gamma ->
-                PressureCurveCard(
-                    gamma = gamma,
-                    selected = appSettings.pressureGamma == gamma,
-                    onClick = { setPressure(gamma) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
+        MilkOptionRow(itemCount = PressureGamma.entries.size) { index ->
+            val gamma = PressureGamma.entries[index]
+            PressureCurveCard(
+                gamma = gamma,
+                selected = appSettings.pressureGamma == gamma,
+                onClick = { setPressure(gamma) },
+            )
         }
     }
     PenHoldSettings(appSettings.penHoldActions, setPenHoldAction)
     SettingsGroup {
         SettingsSectionHeader("出墨与翻页")
         SettingsCard {
-            SettingsRow(
+            SettingsToggleRow(
                 title = "前置缓冲出墨",
                 subtitle = FRONT_BUFFER_DESCRIPTION,
-                onClick = { setFrontBuffer(!appSettings.frontBufferInk) },
-                trailing = { MilkSwitch(checked = appSettings.frontBufferInk, onChange = setFrontBuffer) },
+                checked = appSettings.frontBufferInk,
+                onChange = setFrontBuffer,
             )
             Hairline()
-            SettingsRow(
+            SettingsToggleRow(
                 title = SWIPE_NEW_PAGE_TITLE,
                 subtitle = SWIPE_NEW_PAGE_DESCRIPTION,
-                onClick = { setSwipeNewPage(!appSettings.swipeNewPage) },
-                trailing = { MilkSwitch(checked = appSettings.swipeNewPage, onChange = setSwipeNewPage) },
+                checked = appSettings.swipeNewPage,
+                onChange = setSwipeNewPage,
             )
         }
     }
@@ -550,11 +557,44 @@ private fun PenPage(
             if (takeoverGranted) {
                 StatusLine("长按接管已启用，长按侧键完全交由下方映射", tone = StatusTone.OK)
             } else {
-                StatusLine("未激活：长按侧键仍触发系统截图 / 小米创作。一次性激活，连接电脑执行", tone = StatusTone.WARN)
-                StatusLine(
-                    "adb shell pm grant com.milknote.app android.permission.WRITE_SECURE_SETTINGS",
-                    tone = StatusTone.WARN, mono = true,
-                )
+                val adbCmd = "adb shell pm grant com.milknote.app android.permission.WRITE_SECURE_SETTINGS"
+                var copiedCmd by remember { mutableStateOf(false) }
+                LaunchedEffect(copiedCmd) {
+                    if (copiedCmd) {
+                        kotlinx.coroutines.delay(1500)
+                        copiedCmd = false
+                    }
+                }
+                StatusLine("未激活：长按侧键仍触发系统截图 / 小米创作。连接电脑执行一次命令即可激活：", tone = StatusTone.WARN)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = MilkSpace.lg, end = MilkSpace.lg, bottom = MilkSpace.md)
+                        .clip(RoundedCornerShape(MilkRadius.sm))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(MilkRadius.sm))
+                        .padding(start = MilkSpace.md, end = MilkSpace.xs, top = MilkSpace.xs, bottom = MilkSpace.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        adbCmd,
+                        style = MilkText.monoMicro,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(MilkSpace.sm))
+                    com.milknote.app.ui.common.MilkInlineAction(
+                        label = if (copiedCmd) "已复制" else "复制",
+                        icon = if (copiedCmd) MilkIcons.Check else MilkIcons.Copy,
+                        tone = if (copiedCmd) com.milknote.app.ui.common.MilkInlineTone.SUCCESS else com.milknote.app.ui.common.MilkInlineTone.NEUTRAL,
+                        minWidth = 74.dp,
+                        onClick = {
+                            val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("adb", adbCmd))
+                            copiedCmd = true
+                        },
+                    )
+                }
             }
         }
     }
@@ -576,7 +616,7 @@ private fun PenPage(
             }
             Hairline()
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = MilkSpace.md),
+                Modifier.fillMaxWidth().padding(horizontal = MilkSpace.md, vertical = MilkSpace.xs),
                 horizontalArrangement = Arrangement.End,
             ) {
                 TextAction("恢复默认映射", onClick = { router.resetDefault() })
@@ -687,13 +727,13 @@ private fun StoragePage(appSettings: AppSettings, onToast: (String) -> Unit) {
                 title = "回收站保留时长",
                 subtitle = TRASH_DAYS_DESCRIPTION,
             )
-            Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
+            Box(Modifier.padding(start = MilkSpace.lg, end = MilkSpace.lg, bottom = 14.dp)) {
                 MilkSegmented(
                     options = trashDaysOptions,
                     selected = appSettings.trashDays,
                     label = ::trashDaysLabel,
                     onSelect = { days -> ServiceLocator.appScope.launch(Dispatchers.Main.immediate) { settings.setTrashDays(days) } },
-                    modifier = Modifier.width(204.dp),
+                    modifier = Modifier.fillMaxWidth().widthIn(max = 260.dp),
                 )
             }
         }
@@ -720,12 +760,16 @@ internal fun UpdateServerControls(savedAddress: String, pageLayout: Boolean = fa
     val updater = ServiceLocator.appUpdater
     val state by updater.state.collectAsState()
     var server by rememberSaveable(savedAddress) { mutableStateOf(savedAddress) }
+    val serverDirty = AppUpdater.normalizeServer(server) != savedAddress
     if (pageLayout) {
         SettingsInputField(
             value = server,
             onValueChange = { server = it },
             placeholder = "http://192.168.x.x:8765",
             label = "电脑地址",
+            dirty = serverDirty,
+            onSave = { ServiceLocator.appScope.launch { settings.setUpdateServer(AppUpdater.normalizeServer(server)) } },
+            onCancel = { server = savedAddress },
         )
         Hairline()
     } else {
@@ -737,7 +781,7 @@ internal fun UpdateServerControls(savedAddress: String, pageLayout: Boolean = fa
             mono = true,
             onClear = { server = "" },
         )
-        if (AppUpdater.normalizeServer(server) != savedAddress) {
+        if (serverDirty) {
             TextAction("保存地址", primary = true) {
                 ServiceLocator.appScope.launch { settings.setUpdateServer(AppUpdater.normalizeServer(server)) }
             }
@@ -759,12 +803,20 @@ internal fun UpdateServerControls(savedAddress: String, pageLayout: Boolean = fa
         ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (state is AppUpdater.State.Checking || state is AppUpdater.State.Downloading) {
+            androidx.compose.material3.CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(MilkSpace.sm))
+        }
         Text(
             statusText,
             style = MilkText.caption,
             color = when (state) {
                 is AppUpdater.State.Failed -> MaterialTheme.colorScheme.error
-                is AppUpdater.State.UpToDate -> MaterialTheme.colorScheme.primary
+                is AppUpdater.State.UpToDate -> com.milknote.app.ui.theme.LocalMilkSuccess.current
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             },
             modifier = Modifier.weight(1f),
@@ -810,7 +862,7 @@ internal fun TrashAction(onToast: (String) -> Unit, showCount: Boolean = false) 
     }
     if (showCount) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("$trashedCount 本", style = MilkText.caption)
+            Text("$trashedCount 本", style = MilkText.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.weight(1f))
             button()
         }
@@ -827,6 +879,7 @@ internal fun TrashAction(onToast: (String) -> Unit, showCount: Boolean = false) 
             title = "清空回收站？",
             body = "回收站内的 $trashedCount 本笔记本将被永久删除，无法恢复。",
             confirmLabel = "清空",
+            icon = MilkIcons.Trash,
             onDismiss = { confirmEmptyTrash = false },
             onConfirm = {
                 confirmEmptyTrash = false

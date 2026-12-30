@@ -1,6 +1,5 @@
 package com.milknote.app.ui.agent
 
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +26,8 @@ import com.milknote.app.di.ServiceLocator
 import com.milknote.app.ui.common.MilkIconButton
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkInlineAction
+import com.milknote.app.ui.common.MilkInlineStatus
+import com.milknote.app.ui.common.MilkInlineTone
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +50,7 @@ internal fun StudyTableActions(
     val clipboard = LocalClipboardManager.current
     var copied by remember(data, order) { mutableStateOf(false) }
     var export by remember { mutableStateOf<String?>(null) }
+    var exportStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         val csv = export
         export = null
@@ -61,7 +63,7 @@ internal fun StudyTableActions(
                     }
                 }.isSuccess
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, if (ok) "已导出表格" else "表格导出失败", Toast.LENGTH_SHORT).show()
+                    exportStatus = ok to if (ok) "已导出表格" else "表格导出失败"
                 }
             }
         }
@@ -72,29 +74,53 @@ internal fun StudyTableActions(
             copied = false
         }
     }
+    LaunchedEffect(exportStatus) {
+        if (exportStatus != null) {
+            delay(2200)
+            exportStatus = null
+        }
+    }
     val stats = remember(data, order?.column) { order?.let { data.stats(it.column) } }
     if (stats != null) {
         Text(
             "均值 ${studyNumber(stats.mean)}   中位数 ${studyNumber(stats.median)}   合计 ${studyNumber(stats.sum)}",
-            modifier = Modifier.padding(top = MilkSpace.xs), style = MilkText.caption,
+            modifier = Modifier.padding(top = MilkSpace.xs), style = MilkText.monoMeta,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
     FlowRow(
         Modifier.fillMaxWidth().padding(top = MilkSpace.xxs),
         horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs),
+        verticalArrangement = Arrangement.spacedBy(MilkSpace.xxs),
     ) {
-        MilkInlineAction(if (copied) "已复制" else "复制表格", {
-            clipboard.setText(AnnotatedString(data.delimited(indices, '\t')))
-            copied = true
-        }, icon = if (copied) MilkIcons.Check else MilkIcons.Copy)
-        MilkInlineAction("导出 CSV", {
-            export = data.delimited(indices, ',')
-            runCatching { launcher.launch("MilkNote.csv") }.onFailure {
-                export = null
-                Toast.makeText(context, "无法打开文件选择器", Toast.LENGTH_SHORT).show()
-            }
-        }, icon = MilkIcons.Export)
+        MilkInlineAction(
+            label = if (copied) "已复制" else "复制表格",
+            onClick = {
+                clipboard.setText(AnnotatedString(data.delimited(indices, '\t')))
+                copied = true
+            },
+            icon = if (copied) MilkIcons.Check else MilkIcons.Copy,
+            tone = if (copied) MilkInlineTone.SUCCESS else MilkInlineTone.NEUTRAL,
+            minWidth = 88.dp,
+        )
+        MilkInlineAction(
+            label = "导出 CSV",
+            onClick = {
+                export = data.delimited(indices, ',')
+                runCatching { launcher.launch("MilkNote.csv") }.onFailure {
+                    export = null
+                    exportStatus = false to "无法打开文件选择器"
+                }
+            },
+            icon = MilkIcons.Export,
+        )
+        exportStatus?.let { (ok, message) ->
+            MilkInlineStatus(
+                label = message,
+                icon = if (ok) MilkIcons.Check else MilkIcons.ErrorCircle,
+                tone = if (ok) MilkInlineTone.SUCCESS else MilkInlineTone.DANGER,
+            )
+        }
         if (indices.size > TABLE_PAGE_SIZE) {
             val last = indices.lastIndex / TABLE_PAGE_SIZE
             Row(verticalAlignment = Alignment.CenterVertically) {

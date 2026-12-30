@@ -1,6 +1,12 @@
 package com.milknote.app.ui.common
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -31,11 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -46,17 +48,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.milknote.agent.BuiltinTools
 import com.milknote.agent.PendingToolConfirmation
 import com.milknote.agent.ToolSettingOption
 import com.milknote.agent.ToolTrace
-import com.milknote.app.ui.theme.LocalMilkDark
 import com.milknote.app.ui.theme.LocalMilkMotion
 import com.milknote.app.ui.theme.LocalMilkSuccess
 import com.milknote.app.ui.theme.LocalMilkWarning
@@ -96,15 +100,15 @@ fun MilkCapabilitySectionHeader(
     ) {
         Text(
             text = title,
-            style = MilkText.label,
-            color = cs.onSurfaceVariant,
+            style = MilkText.groupTitle,
+            color = cs.onSurface,
             maxLines = 1,
         )
         Spacer(Modifier.width(MilkSpace.sm))
         Text(
             text = count.toString(),
-            style = MilkText.monoMicro,
-            color = cs.onSurfaceVariant.copy(alpha = 0.72f),
+            style = MilkText.monoMeta,
+            color = cs.onSurfaceVariant,
             maxLines = 1,
         )
         if (actionLabel != null && onAction != null) {
@@ -138,7 +142,6 @@ fun MilkCapabilityRow(
     badgeTone: MilkStatusTone = MilkStatusTone.NEUTRAL,
 ) {
     val cs = MaterialTheme.colorScheme
-    val dark = LocalMilkDark.current
     Row(
         modifier
             .fillMaxWidth()
@@ -147,26 +150,11 @@ fun MilkCapabilityRow(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .size(30.dp)
-                .clip(RoundedCornerShape(MilkRadius.sm))
-                .background(
-                    if (enabled) {
-                        cs.primary.copy(alpha = if (dark) 0.18f else 0.10f)
-                    } else {
-                        cs.surfaceVariant.copy(alpha = if (dark) 0.55f else 0.75f)
-                    },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(17.dp),
-                tint = if (enabled) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.45f),
-            )
-        }
+        MilkIconBadge(
+            icon = icon,
+            active = enabled,
+            tint = cs.onSurface,
+        )
         Spacer(Modifier.width(MilkSpace.md))
         Column(Modifier.weight(1f)) {
             Text(
@@ -195,10 +183,10 @@ fun MilkCapabilityRow(
         MilkSwitch(checked = enabled, onChange = onToggle)
         Spacer(Modifier.width(MilkSpace.xs))
         Icon(
-            Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            MilkIcons.ChevronRight,
             contentDescription = null,
-            modifier = Modifier.size(16.dp),
-            tint = cs.onSurfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier.size(18.dp),
+            tint = cs.onSurfaceVariant.copy(alpha = 0.65f),
         )
     }
 }
@@ -337,6 +325,11 @@ private fun MilkToolTraceRow(trace: ToolTrace) {
     val cs = MaterialTheme.colorScheme
     val reduced = LocalMilkMotion.current
     var expanded by remember(trace.callId) { mutableStateOf(false) }
+    val chevronAngle by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = if (reduced) snap() else MilkMotion.uiSpring(),
+        label = "toolTraceChevron",
+    )
     val summary = trace.resultSummary.ifBlank { trace.actionSummary }
 
     Column(Modifier.fillMaxWidth()) {
@@ -344,7 +337,8 @@ private fun MilkToolTraceRow(trace: ToolTrace) {
             Modifier
                 .fillMaxWidth()
                 .clickable(role = Role.Button) { expanded = !expanded }
-                .heightIn(min = 36.dp)
+                .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
+                .heightIn(min = 44.dp)
                 .padding(horizontal = 10.dp, vertical = MilkSpace.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -371,12 +365,12 @@ private fun MilkToolTraceRow(trace: ToolTrace) {
             }
             Spacer(Modifier.width(MilkSpace.xxs))
             Icon(
-                Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                MilkIcons.ChevronRight,
                 contentDescription = null,
                 modifier = Modifier
-                    .size(14.dp)
-                    .rotate(if (expanded) 90f else 0f),
-                tint = cs.onSurfaceVariant.copy(alpha = 0.6f),
+                    .size(16.dp)
+                    .graphicsLayer { rotationZ = chevronAngle },
+                tint = cs.onSurfaceVariant.copy(alpha = 0.65f),
             )
         }
         AnimatedVisibility(
@@ -430,21 +424,38 @@ private fun MilkToolTraceRow(trace: ToolTrace) {
     }
 }
 
-/** 轨迹状态符号:进行中/待确认 = 色点;完成 = 勾;被拒/出错 = 中性/错误图标 */
+/** 轨迹状态符号:进行中呼吸色点 / 待确认色点 / 完成勾 / 被拒 / 出错 */
 @Composable
 private fun ToolTraceGlyph(status: ToolTrace.Status) {
     val cs = MaterialTheme.colorScheme
+    val reduced = LocalMilkMotion.current
     Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
         when (status) {
-            ToolTrace.Status.RUNNING ->
-                Box(Modifier.size(7.dp).clip(CircleShape).background(cs.primary))
+            ToolTrace.Status.RUNNING -> {
+                val pulseAlpha = if (reduced) {
+                    1f
+                } else {
+                    val inf = rememberInfiniteTransition(label = "toolRunning")
+                    val a by inf.animateFloat(
+                        initialValue = 0.35f,
+                        targetValue = 1f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(700, easing = MilkMotion.EaseInOut),
+                            repeatMode = RepeatMode.Reverse,
+                        ),
+                        label = "toolRunningAlpha",
+                    )
+                    a
+                }
+                Box(Modifier.size(7.dp).alpha(pulseAlpha).clip(CircleShape).background(cs.primary))
+            }
 
             ToolTrace.Status.PENDING_CONFIRM ->
                 Box(Modifier.size(7.dp).clip(CircleShape).background(LocalMilkWarning.current))
 
             ToolTrace.Status.DONE ->
                 Icon(
-                    Icons.Outlined.Check,
+                    MilkIcons.Check,
                     contentDescription = null,
                     modifier = Modifier.size(14.dp),
                     tint = LocalMilkSuccess.current,
@@ -460,7 +471,7 @@ private fun ToolTraceGlyph(status: ToolTrace.Status) {
 
             ToolTrace.Status.ERROR ->
                 Icon(
-                    Icons.Outlined.ErrorOutline,
+                    MilkIcons.ErrorCircle,
                     contentDescription = null,
                     modifier = Modifier.size(14.dp),
                     tint = cs.error,
@@ -501,7 +512,7 @@ fun MilkToolConfirmBar(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    Icons.Outlined.Warning,
+                    MilkIcons.WarningTriangle,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                     tint = warning,

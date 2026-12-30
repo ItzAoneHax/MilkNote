@@ -15,11 +15,19 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
@@ -30,6 +38,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -41,6 +51,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -87,6 +98,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -101,16 +113,18 @@ import com.milknote.app.di.ServiceLocator
 import com.milknote.app.ui.common.MilkButton
 import com.milknote.app.ui.common.MilkButtonSize
 import com.milknote.app.ui.common.MilkButtonVariant
+import com.milknote.app.ui.common.MilkIconButton
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkSegmented
-import com.milknote.app.ui.common.softShadow
-import com.milknote.app.ui.theme.AccentBlue
-import com.milknote.app.ui.theme.AccentBlueDark
+import com.milknote.app.ui.common.milkGlassRim
+import com.milknote.app.ui.common.softClickable
+import com.milknote.app.ui.theme.LocalMilkMotion
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
+import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
 import com.milknote.app.ui.theme.OverlayBorderDark
-import com.milknote.app.ui.theme.OverlayMuted
 import com.milknote.app.ui.theme.OverlaySurfaceLight
 import com.milknote.app.ui.theme.OverlayText
 import com.milknote.app.ui.theme.PillShape
@@ -869,16 +883,17 @@ internal fun BilibiliFloatingPlayer(
         latestOnStateChange { it.copy(bounds = next) }
     }
 
+    val reduced = LocalMilkMotion.current
     val shape = RoundedCornerShape(MilkRadius.lg)
-    val frameBorder = if (isResizing || isDragging) {
-        cs.primary.copy(alpha = 0.65f)
-    } else {
-        cs.outline
-    }
-    val chromeBg = cs.surfaceVariant.copy(alpha = if (dark) 0.48f else 0.35f)
+    val rimElevation by animateDpAsState(
+        targetValue = if (isDragging || isResizing) 12.dp else 8.dp,
+        animationSpec = if (reduced) snap() else tween(MilkMotion.press, easing = MilkMotion.EaseOut),
+        label = "bilibiliRimElevation",
+    )
+    val chromeBg = if (dark) LocalMilkSurfaceElevated.current.copy(alpha = 0.85f) else cs.surfaceVariant.copy(alpha = 0.35f)
     val widthDp = with(density) { resolvedBounds.width.toDp() }
     val heightDp = with(density) { resolvedBounds.height.toDp() }
-    val compactWindow = widthDp < 366.dp
+    val compactWindow = widthDp < 400.dp
     val showCapture = state.activePage == BilibiliNavPage.PLAYER &&
         (state.loadedUrl != null || captureOverride != null)
 
@@ -895,10 +910,11 @@ internal fun BilibiliFloatingPlayer(
             }
             .offset { IntOffset(resolvedBounds.x.roundToInt(), resolvedBounds.y.roundToInt()) }
             .size(width = widthDp, height = heightDp)
-            .softShadow(if (isDragging || isResizing) 12.dp else 8.dp, shape)
-            .clip(shape)
-            .background(cs.surface)
-            .border(if (isResizing || isDragging) 1.5.dp else 1.dp, frameBorder, shape)
+            .milkGlassRim(shape, dark = dark, elevation = rimElevation)
+            .then(
+                if (isResizing || isDragging) Modifier.border(1.5.dp, cs.primary.copy(alpha = 0.65f), shape)
+                else Modifier,
+            )
             // 作为兄弟层命中屏障阻断穿透到底层纸面，但不消费子控件的 Main 手势事件，也不合并语义树
             .pointerInput(Unit) {
                 awaitPointerEventScope {
@@ -991,7 +1007,11 @@ internal fun BilibiliFloatingPlayer(
                         }
                     },
                     onSelect = switchTab,
-                    modifier = Modifier.width(if (compactWindow) 144.dp else 174.dp),
+                    compact = true,
+                    modifier = Modifier.widthIn(
+                        min = if (compactWindow) 144.dp else 168.dp,
+                        max = if (compactWindow) 168.dp else 196.dp,
+                    ),
                     testTagFor = { "bilibili-tab-${it.name.lowercase()}" },
                 )
 
@@ -1240,31 +1260,26 @@ internal fun BilibiliFloatingPlayer(
                             }
 
                             webError?.let { msg ->
-                                Column(
-                                    Modifier
-                                        .fillMaxSize()
-                                        .background(cs.surface)
-                                        .padding(MilkSpace.lg),
-                                    verticalArrangement = Arrangement.Center,
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Icon(MilkIcons.WarningTriangle, contentDescription = null, tint = cs.error, modifier = Modifier.size(22.dp))
-                                    Spacer(Modifier.height(MilkSpace.sm))
-                                    Text(msg, style = MilkText.body, color = cs.onSurface)
-                                    Spacer(Modifier.height(MilkSpace.md))
-                                    MilkButton(
-                                        label = "重新加载",
-                                        size = MilkButtonSize.SMALL,
-                                        onClick = reloadVideo,
+                                Box(Modifier.fillMaxSize().background(cs.surface)) {
+                                    BilibiliPageFeedback(
+                                        message = msg,
+                                        actionLabel = "重新加载",
+                                        onAction = reloadVideo,
+                                        icon = MilkIcons.WarningTriangle,
                                     )
                                 }
                             }
 
+                            val progressFraction by animateFloatAsState(
+                                targetValue = (loadProgress / 100f).coerceIn(0.05f, 1f),
+                                animationSpec = if (reduced) snap() else tween(MilkMotion.color, easing = MilkMotion.EaseOut),
+                                label = "bilibiliLoadProgress",
+                            )
                             if (loadProgress in 1..99 && targetUrl != null && webError == null) {
                                 Box(
                                     Modifier
                                         .align(Alignment.TopStart)
-                                        .fillMaxWidth((loadProgress / 100f).coerceIn(0.05f, 1f))
+                                        .fillMaxWidth(progressFraction)
                                         .height(2.dp)
                                         .background(cs.primary),
                                 )
@@ -1272,15 +1287,26 @@ internal fun BilibiliFloatingPlayer(
 
                             // 原生分P / 合集选集浮层（视频在底层不销毁）
                             val detail = state.videoDetail
-                            if (partsOpen && detail != null && (detail.pages.size > 1 || detail.seasonEpisodes.size > 1)) {
-                                BilibiliPartsOverlay(
-                                    detail = detail,
-                                    currentBvid = state.videoRef?.bvid.orEmpty(),
-                                    currentPage = state.currentPage,
-                                    onSelectPart = selectPart,
-                                    onSelectEpisode = selectSeasonEpisode,
-                                    onDismiss = { partsOpen = false },
-                                )
+                            val partsAvailable = detail != null && (detail.pages.size > 1 || detail.seasonEpisodes.size > 1)
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = partsOpen && partsAvailable,
+                                enter = if (reduced) fadeIn(tween(MilkMotion.reduced))
+                                else fadeIn(tween(MilkMotion.enter, easing = MilkMotion.EaseOut)) +
+                                    slideInHorizontally(tween(MilkMotion.drawerEnter, easing = MilkMotion.EaseDrawer)) { it / 2 },
+                                exit = if (reduced) fadeOut(tween(MilkMotion.reduced))
+                                else fadeOut(tween(MilkMotion.exit, easing = MilkMotion.EaseOut)) +
+                                    slideOutHorizontally(tween(MilkMotion.drawerExit, easing = MilkMotion.EaseDrawer)) { it / 2 },
+                            ) {
+                                detail?.let { currentDetail ->
+                                    BilibiliPartsOverlay(
+                                        detail = currentDetail,
+                                        currentBvid = state.videoRef?.bvid.orEmpty(),
+                                        currentPage = state.currentPage,
+                                        onSelectPart = selectPart,
+                                        onSelectEpisode = selectSeasonEpisode,
+                                        onDismiss = { partsOpen = false },
+                                    )
+                                }
                             }
                         }
                     }
@@ -1568,6 +1594,7 @@ private fun PlayerControlSubBar(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BilibiliEmptyPlayerView(
     onGoSearch: () -> Unit,
@@ -1584,9 +1611,9 @@ private fun BilibiliEmptyPlayerView(
         Spacer(Modifier.height(MilkSpace.sm))
         Text("尚未选择视频", style = MilkText.panelTitle, color = cs.onSurface)
         Spacer(Modifier.height(MilkSpace.md))
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(MilkSpace.sm),
-            verticalAlignment = Alignment.CenterVertically,
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(MilkSpace.sm, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(MilkSpace.sm),
         ) {
             MilkButton(
                 label = "搜索视频",
@@ -1667,31 +1694,17 @@ internal fun BilibiliIconButton(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
-    Box(
-        Modifier
-            .size(48.dp)
-            .clip(RoundedCornerShape(MilkRadius.sm))
-            .alpha(if (enabled) 1f else 0.36f)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .testTag(tag)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier
-                .size(32.dp)
-                .background(if (active) cs.primary.copy(alpha = 0.12f) else Color.Transparent, MaterialTheme.shapes.small),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (active) cs.primary else cs.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-    }
+    MilkIconButton(
+        imageVector = icon,
+        contentDescription = label,
+        onClick = onClick,
+        enabled = enabled,
+        selected = active,
+        iconSize = 18.dp,
+        visualSize = 34.dp,
+        touchSize = 48.dp,
+        modifier = Modifier.testTag(tag),
+    )
 }
 
 @Composable
@@ -2081,6 +2094,7 @@ private fun BilibiliSnipOverlay(
                 modifier = Modifier.fillMaxSize(),
             )
 
+            val cs = MaterialTheme.colorScheme
             Canvas(Modifier.fillMaxSize()) {
                 val rect = crop
                 if (rect == null || rect.width <= 0f || rect.height <= 0f) {
@@ -2106,12 +2120,13 @@ private fun BilibiliSnipOverlay(
                     val strokeW = 2.dp.toPx()
                     listOf(Offset(l, t), Offset(r, t), Offset(l, b), Offset(r, b)).forEach { pt ->
                         drawCircle(OverlayText, radius = radius, center = pt)
-                        drawCircle(AccentBlueDark, radius = radius, center = pt, style = Stroke(strokeW))
+                        drawCircle(cs.primary, radius = radius, center = pt, style = Stroke(strokeW))
                     }
                 }
             }
         }
 
+        val cs = MaterialTheme.colorScheme
         Box(
             Modifier
                 .align(Alignment.TopEnd)
@@ -2119,13 +2134,15 @@ private fun BilibiliSnipOverlay(
                 .clip(PillShape)
                 .background(OverlaySurfaceLight)
                 .border(1.dp, OverlayBorderDark, PillShape)
-                .clickable(enabled = !busy, role = Role.Button, onClick = onCancel)
-                .defaultMinSize(minHeight = 30.dp)
-                .padding(horizontal = 10.dp)
+                .alpha(if (busy) 0.45f else 1f)
+                .softClickable(enabled = !busy, onClick = onCancel)
+                .semantics { role = Role.Button }
+                .defaultMinSize(minHeight = 40.dp)
+                .padding(horizontal = 12.dp)
                 .testTag("bilibili-snip-cancel"),
             contentAlignment = Alignment.Center,
         ) {
-            Text("取消", style = MilkText.caption, color = OverlayText)
+            Text("取消", style = MilkText.label, color = OverlayText)
         }
 
         if (crop != null && crop.width > 0f && crop.height > 0f) {
@@ -2139,7 +2156,8 @@ private fun BilibiliSnipOverlay(
                     .padding(8.dp)
                     .clip(RoundedCornerShape(MilkRadius.xs))
                     .background(OverlaySurfaceLight)
-                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                    .border(1.dp, OverlayBorderDark, RoundedCornerShape(MilkRadius.xs))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
                     .testTag("bilibili-snip-dimensions"),
             )
         }
@@ -2154,6 +2172,7 @@ private fun BilibiliSnipOverlay(
                         .align(Alignment.Center)
                         .clip(RoundedCornerShape(MilkRadius.sm))
                         .background(OverlaySurfaceLight)
+                        .border(1.dp, OverlayBorderDark, RoundedCornerShape(MilkRadius.sm))
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
@@ -2190,17 +2209,19 @@ private fun BilibiliSnipOverlay(
                 Box(
                     Modifier
                         .clip(PillShape)
-                        .background(AccentBlue)
-                        .clickable(enabled = !busy, role = Role.Button, onClick = onInsert)
-                        .defaultMinSize(minHeight = 30.dp)
-                        .padding(horizontal = 12.dp)
+                        .background(cs.primary)
+                        .alpha(if (busy) 0.6f else 1f)
+                        .softClickable(enabled = !busy, onClick = onInsert)
+                        .semantics { role = Role.Button }
+                        .defaultMinSize(minHeight = 40.dp)
+                        .padding(horizontal = 14.dp)
                         .testTag("bilibili-snip-insert"),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         if (busy) "处理中…" else "插入笔记",
-                        style = MilkText.caption.copy(fontWeight = FontWeight.Medium),
-                        color = Color.White,
+                        style = MilkText.label,
+                        color = cs.onPrimary,
                     )
                 }
             }
@@ -2218,12 +2239,14 @@ private fun SnipPillButton(
     Box(
         Modifier
             .clip(PillShape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .defaultMinSize(minHeight = 30.dp)
-            .padding(horizontal = 10.dp)
+            .alpha(if (enabled) 1f else 0.45f)
+            .softClickable(enabled = enabled, onClick = onClick)
+            .semantics { role = Role.Button }
+            .defaultMinSize(minHeight = 40.dp)
+            .padding(horizontal = 11.dp)
             .testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = MilkText.caption, color = OverlayMuted)
+        Text(label, style = MilkText.label, color = OverlayText)
     }
 }

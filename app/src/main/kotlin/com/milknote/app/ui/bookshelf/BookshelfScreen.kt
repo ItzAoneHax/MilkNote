@@ -1,18 +1,22 @@
 package com.milknote.app.ui.bookshelf
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,11 +39,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -50,6 +56,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -67,8 +74,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -82,7 +92,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -91,9 +107,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.milknote.app.R
 import com.milknote.app.di.ServiceLocator
-import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.cards.CardEditorPanel
 import com.milknote.app.ui.cards.CardFilterRow
+import com.milknote.app.ui.cards.CardGridMinCellWidth
 import com.milknote.app.ui.cards.CardsViewModel
 import com.milknote.app.ui.cards.InsertCardPanel
 import com.milknote.app.ui.cards.MilkNoteCard
@@ -107,6 +123,7 @@ import com.milknote.app.ui.common.MilkConfirmDialog
 import com.milknote.app.ui.common.MilkEmptyState
 import com.milknote.app.ui.common.MilkHairlineDivider
 import com.milknote.app.ui.common.MilkIconButton
+import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkKeyCap
 import com.milknote.app.ui.common.MilkMenuRow
 import com.milknote.app.ui.common.MilkPanelAction
@@ -116,18 +133,20 @@ import com.milknote.app.ui.common.MonoText
 import com.milknote.app.ui.common.formatRelative
 import com.milknote.app.ui.common.milkEdgeHairline
 import com.milknote.app.ui.common.softShadow
-import com.milknote.app.ui.theme.GreenOk
-import com.milknote.app.ui.theme.GreenOkDark
+import com.milknote.app.ui.theme.AccentBlue
 import com.milknote.app.ui.theme.LocalMilkDark
 import com.milknote.app.ui.theme.LocalMilkMotion
+import com.milknote.app.ui.theme.LocalMilkSuccess
 import com.milknote.app.ui.theme.LocalMilkWarning
 import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
+import com.milknote.app.ui.theme.MilkScrim
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
+import com.milknote.app.ui.theme.PaperBorder
+import com.milknote.app.ui.theme.PaperInk
 import com.milknote.app.ui.theme.PillShape
-import com.milknote.app.ui.theme.RedPen
-import com.milknote.app.ui.theme.SurfaceElevatedDark
+import com.milknote.app.ui.theme.milkAnimateItem
 import com.milknote.notes.model.NoteCard
 import com.milknote.notes.model.NotebookMeta
 import com.milknote.notes.storage.CardTagFilter
@@ -240,18 +259,18 @@ fun BookshelfScreen(
         }
     }
 
-    // 排序:锚定在排序钮下方的弹出菜单(当前项 ✓)
+    // 排序:锚定在排序钮下方的单选菜单(强调色高亮 + RadioButton 无障碍语义)
     val sortContent: @Composable ColumnScope.() -> Unit = {
         BookshelfSortMode.entries.forEach { mode ->
             MilkMenuRow(
-                MilkPanelAction(
+                action = MilkPanelAction(
                     label = mode.label,
-                    trailingText = if (mode == sortMode) "✓" else null,
                     onClick = {
                         vm.setSortMode(mode)
                         sortExpanded = false
                     },
                 ),
+                selected = mode == sortMode,
             )
         }
     }
@@ -341,6 +360,10 @@ fun BookshelfScreen(
                     vm.setNav(target)
                 },
                 onAddFolder = { showNewFolderDialog = true },
+                onLongClickFolder = { folder ->
+                    drawerOpen = false
+                    renameFolderTarget = folder
+                },
                 onCollapseRail = toggleRail,
                 onOpenPenSettings = { drawerOpen = false; onOpenPenSettings() },
                 onOpenDiagnostics = onOpenDiagnostics,
@@ -373,7 +396,7 @@ fun BookshelfScreen(
             }
 
             // 右侧主区:侧栏展开时只避让上/下/结束边,侧栏收起时才需要避让起始边
-            Column(
+            BoxWithConstraints(
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
@@ -384,161 +407,180 @@ fun BookshelfScreen(
                         else WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End),
                     ),
             ) {
-                BookshelfHeaderBar(
-                    title = when (val n = nav) {
-                        BookshelfNav.All -> "全部"
-                        BookshelfNav.Pinned -> "星标"
-                        BookshelfNav.Cards -> "卡片"
-                        BookshelfNav.Trash -> "回收站"
-                        is BookshelfNav.Folder -> n.name
-                    },
-                    railCollapsed = railCollapsed,
-                    isCards = nav is BookshelfNav.Cards,
-                    isTrash = nav is BookshelfNav.Trash,
-                    hasTrash = trashedNotebooks.isNotEmpty(),
-                    listView = listView,
-                    onExpandRail = toggleRail,
-                    emptyShelf = emptyShelf,
-                    showLibrarySearch = nav !is BookshelfNav.Cards,
-                    onSearch = onOpenPalette,
-                    onToggleListView = vm::toggleListView,
-                    sortExpanded = sortExpanded,
-                    onSortToggle = { sortExpanded = !sortExpanded },
-                    onSortDismiss = { sortExpanded = false },
-                    sortContent = sortContent,
-                    onPrimaryNew = {
-                        if (nav is BookshelfNav.Cards) creatingCard = true
-                        else showCreate = true
-                    },
-                    onPrimaryMoreCreate = { showCreateActions = true },
-                    onEmptyTrash = { showEmptyTrashConfirm = true },
-                    scrolled = scrolled,
-                    // 进入文件夹后顶栏给一枚固定返回位:标题左侧、无位移动画,点了回「全部」
-                    showBack = nav is BookshelfNav.Folder,
-                    onBack = { vm.setNav(BookshelfNav.All) },
-                )
+                val contentInsetH = if (maxWidth < 580.dp) MilkSpace.lg else 28.dp
+                Column(Modifier.fillMaxSize()) {
+                    BookshelfHeaderBar(
+                        title = when (val n = nav) {
+                            BookshelfNav.All -> "全部"
+                            BookshelfNav.Pinned -> "星标"
+                            BookshelfNav.Cards -> "卡片"
+                            BookshelfNav.Trash -> "回收站"
+                            is BookshelfNav.Folder -> n.name
+                        },
+                        railCollapsed = railCollapsed,
+                        isCards = nav is BookshelfNav.Cards,
+                        isTrash = nav is BookshelfNav.Trash,
+                        hasTrash = trashedNotebooks.isNotEmpty(),
+                        listView = listView,
+                        onExpandRail = toggleRail,
+                        emptyShelf = emptyShelf,
+                        showLibrarySearch = nav !is BookshelfNav.Cards,
+                        onSearch = onOpenPalette,
+                        onToggleListView = vm::toggleListView,
+                        sortExpanded = sortExpanded,
+                        onSortToggle = { sortExpanded = !sortExpanded },
+                        onSortDismiss = { sortExpanded = false },
+                        sortContent = sortContent,
+                        onPrimaryNew = {
+                            if (nav is BookshelfNav.Cards) creatingCard = true
+                            else showCreate = true
+                        },
+                        onPrimaryMoreCreate = { showCreateActions = true },
+                        onEmptyTrash = { showEmptyTrashConfirm = true },
+                        scrolled = if (nav is BookshelfNav.Cards) false else scrolled,
+                        // 进入文件夹后顶栏给一枚固定返回位:标题左侧、无位移动画,点了回「全部」
+                        showBack = nav is BookshelfNav.Folder,
+                        onBack = { vm.setNav(BookshelfNav.All) },
+                    )
 
-                when (val current = nav) {
-                    BookshelfNav.Cards -> {
-                        BookshelfCardsContent(
-                            vm = cardsVm,
-                            onEditCard = { editingCard = it },
-                            onDeleteCard = { deletingCard = it },
-                            onInsertCard = { insertingCard = it },
-                            gridState = cardsGridState,
-                            modifier = Modifier.fillMaxWidth().weight(1f),
-                        )
-                    }
-                    else -> {
-                        // 「全部」在有文件夹时:文件夹自己排在最前,未分组笔记本随后——
-                        // 已归档的笔记本不重复出现在这一层,否则「全部」会变成同一本书出现两次
-                        val showFolders = current is BookshelfNav.All && folders.isNotEmpty()
-                        val displayedNotebooks =
-                            if (showFolders) notebooks.filter { it.folder.isBlank() } else notebooks
-                        val isEmptyView = emptyShelf || notebooks.isEmpty() &&
-                            (current is BookshelfNav.Trash || current is BookshelfNav.Pinned || current is BookshelfNav.Folder)
-                        if (isEmptyView) {
-                            Box(
-                                Modifier.fillMaxWidth().weight(1f),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                when (current) {
-                                    is BookshelfNav.All -> EmptyBookshelf(
-                                        onCreate = { showCreate = true },
-                                        onImport = { showCreateActions = true },
-                                    )
-                                    is BookshelfNav.Trash -> MilkEmptyState(
-                                        title = "回收站为空",
-                                        icon = MilkIcons.Trash,
-                                    )
-                                    is BookshelfNav.Pinned -> MilkEmptyState(
-                                        title = "暂无星标笔记",
-                                        icon = MilkIcons.Star,
-                                    )
-                                    is BookshelfNav.Folder -> MilkEmptyState(
-                                        title = "文件夹为空",
-                                        icon = MilkIcons.Folder,
-                                    )
-                                    else -> Unit
-                                }
+                    AnimatedContent(
+                        targetState = Pair(nav, listView),
+                        transitionSpec = {
+                            MilkMotion.pageEnter(reducedMotion)
+                                .togetherWith(MilkMotion.pageExit(reducedMotion))
+                        },
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        label = "bookshelfContent",
+                    ) { (current, isList) ->
+                        when (current) {
+                            BookshelfNav.Cards -> {
+                                BookshelfCardsContent(
+                                    vm = cardsVm,
+                                    onEditCard = { editingCard = it },
+                                    onDeleteCard = { deletingCard = it },
+                                    onInsertCard = { insertingCard = it },
+                                    onCreateCard = { creatingCard = true },
+                                    contentInsetH = contentInsetH,
+                                    gridState = cardsGridState,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
                             }
-                        } else if (listView) {
-                            LazyColumn(
-                                state = notebooksListState,
-                                contentPadding = PaddingValues(horizontal = 32.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.fillMaxWidth().weight(1f).testTag("bookshelf-list"),
-                            ) {
-                                if (showFolders) {
-                                    items(folders, key = { "__folder_row__$it" }) { folderName ->
-                                        MilkFolderListRow(
-                                            name = folderName,
-                                            count = folderBooks[folderName]?.size ?: 0,
-                                            onOpen = { vm.setNav(BookshelfNav.Folder(folderName)) },
-                                            menuExpanded = folderMenuTarget == folderName,
-                                            onMore = {
-                                                folderMenuTarget = if (folderMenuTarget == folderName) null else folderName
-                                            },
-                                            onDismissMenu = { folderMenuTarget = null },
-                                            menu = { folderActions(folderName).forEach { MilkMenuRow(it) } },
-                                        )
-                                    }
-                                    if (displayedNotebooks.isNotEmpty()) {
-                                        item(key = "__folder_sep__") {
-                                            MilkHairlineDivider(Modifier.padding(vertical = MilkSpace.xs))
-                                        }
-                                    }
-                                }
-                                items(displayedNotebooks, key = { it.id }) { nb ->
-                                    PortraitBookListRow(
-                                        meta = nb,
-                                        pageCount = vm.pageCountOf(nb.id),
-                                        onOpen = { if (nb.trashed) actionMenuTarget = nb else onOpenNotebook(nb.id) },
-                                        menuExpanded = actionMenuTarget?.id == nb.id,
-                                        onMore = { actionMenuTarget = if (actionMenuTarget?.id == nb.id) null else nb },
-                                        onDismissMenu = { actionMenuTarget = null },
-                                        menu = { bookActions(nb).forEach { MilkMenuRow(it) } },
-                                    )
-                                }
-                            }
-                        } else {
-                            LazyVerticalGrid(
-                                columns = GridCells.Adaptive(minSize = appSettings.coverScale.minCellDp.dp),
-                                state = notebooksGridState,
-                                contentPadding = PaddingValues(start = 34.dp, end = 34.dp, top = 18.dp, bottom = 48.dp),
-                                horizontalArrangement = Arrangement.spacedBy(28.dp),
-                                verticalArrangement = Arrangement.spacedBy(34.dp),
-                                modifier = Modifier.fillMaxWidth().weight(1f).testTag("bookshelf-grid"),
-                            ) {
-                                if (showFolders) {
-                                    items(folders, key = { "__folder__$it" }) { folderName ->
-                                        Box(Modifier.animateItem()) {
-                                            MilkFolderGridTile(
-                                                name = folderName,
-                                                books = folderBooks[folderName].orEmpty(),
-                                                onOpen = { vm.setNav(BookshelfNav.Folder(folderName)) },
-                                                menuExpanded = folderMenuTarget == folderName,
-                                                onMore = {
-                                                    folderMenuTarget = if (folderMenuTarget == folderName) null else folderName
-                                                },
-                                                onDismissMenu = { folderMenuTarget = null },
-                                                menu = { folderActions(folderName).forEach { MilkMenuRow(it) } },
+                            else -> {
+                                val showFolders = current is BookshelfNav.All && folders.isNotEmpty()
+                                val displayedNotebooks =
+                                    if (showFolders) notebooks.filter { it.folder.isBlank() } else notebooks
+                                val isEmptyView = emptyShelf || notebooks.isEmpty() &&
+                                    (current is BookshelfNav.Trash || current is BookshelfNav.Pinned || current is BookshelfNav.Folder)
+                                if (isEmptyView) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        when (current) {
+                                            is BookshelfNav.All -> EmptyBookshelf(
+                                                onCreate = { showCreate = true },
+                                                onImport = { showCreateActions = true },
                                             )
+                                            is BookshelfNav.Trash -> MilkEmptyState(
+                                                title = "回收站为空",
+                                                description = "删除的笔记本会暂存在这里，随时可以恢复",
+                                                icon = MilkIcons.Trash,
+                                            )
+                                            is BookshelfNav.Pinned -> MilkEmptyState(
+                                                title = "暂无星标笔记",
+                                                description = "在封面右下角菜单里把常用笔记本设为星标",
+                                                icon = MilkIcons.Star,
+                                            )
+                                            is BookshelfNav.Folder -> MilkEmptyState(
+                                                title = "文件夹为空",
+                                                description = "在这里新建笔记本，或从「全部」移入已有笔记",
+                                                icon = MilkIcons.Folder,
+                                                actionLabel = "新建笔记本",
+                                                onAction = { showCreate = true },
+                                            )
+                                            else -> Unit
                                         }
                                     }
-                                }
-                                items(displayedNotebooks, key = { it.id }) { nb ->
-                                    Box(Modifier.animateItem()) {
-                                        PortraitBookItem(
-                                            meta = nb,
-                                            pageCount = vm.pageCountOf(nb.id),
-                                            coverThumb = covers[nb.id],
-                                            onOpen = { if (nb.trashed) actionMenuTarget = nb else onOpenNotebook(nb.id) },
-                                            menuExpanded = actionMenuTarget?.id == nb.id,
-                                            onMore = { actionMenuTarget = if (actionMenuTarget?.id == nb.id) null else nb },
-                                            onDismissMenu = { actionMenuTarget = null },
-                                            menu = { bookActions(nb).forEach { MilkMenuRow(it) } },
-                                        )
+                                } else if (isList) {
+                                    LazyColumn(
+                                        state = notebooksListState,
+                                        contentPadding = PaddingValues(horizontal = contentInsetH, vertical = 14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(MilkSpace.xxs),
+                                        modifier = Modifier.fillMaxSize().testTag("bookshelf-list"),
+                                    ) {
+                                        if (showFolders) {
+                                            items(folders, key = { "__folder_row__$it" }) { folderName ->
+                                                Box(milkAnimateItem(reduced = reducedMotion)) {
+                                                    MilkFolderListRow(
+                                                        name = folderName,
+                                                        count = folderBooks[folderName]?.size ?: 0,
+                                                        onOpen = { vm.setNav(BookshelfNav.Folder(folderName)) },
+                                                        menuExpanded = folderMenuTarget == folderName,
+                                                        onMore = {
+                                                            folderMenuTarget = if (folderMenuTarget == folderName) null else folderName
+                                                        },
+                                                        onDismissMenu = { folderMenuTarget = null },
+                                                        menu = { folderActions(folderName).forEach { MilkMenuRow(it) } },
+                                                    )
+                                                }
+                                            }
+                                            if (displayedNotebooks.isNotEmpty()) {
+                                                item(key = "__folder_sep__") {
+                                                    MilkHairlineDivider(Modifier.padding(vertical = MilkSpace.xs))
+                                                }
+                                            }
+                                        }
+                                        items(displayedNotebooks, key = { it.id }) { nb ->
+                                            Box(milkAnimateItem(reduced = reducedMotion)) {
+                                                PortraitBookListRow(
+                                                    meta = nb,
+                                                    pageCount = vm.pageCountOf(nb.id),
+                                                    onOpen = { if (nb.trashed) actionMenuTarget = nb else onOpenNotebook(nb.id) },
+                                                    menuExpanded = actionMenuTarget?.id == nb.id,
+                                                    onMore = { actionMenuTarget = if (actionMenuTarget?.id == nb.id) null else nb },
+                                                    onDismissMenu = { actionMenuTarget = null },
+                                                    menu = { bookActions(nb).forEach { MilkMenuRow(it) } },
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    LazyVerticalGrid(
+                                        columns = GridCells.Adaptive(minSize = appSettings.coverScale.minCellDp.dp),
+                                        state = notebooksGridState,
+                                        contentPadding = PaddingValues(start = contentInsetH, end = contentInsetH, top = 18.dp, bottom = 48.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(MilkSpace.xxl),
+                                        verticalArrangement = Arrangement.spacedBy(32.dp),
+                                        modifier = Modifier.fillMaxSize().testTag("bookshelf-grid"),
+                                    ) {
+                                        if (showFolders) {
+                                            items(folders, key = { "__folder__$it" }) { folderName ->
+                                                Box(milkAnimateItem(reduced = reducedMotion)) {
+                                                    MilkFolderGridTile(
+                                                        name = folderName,
+                                                        books = folderBooks[folderName].orEmpty(),
+                                                        onOpen = { vm.setNav(BookshelfNav.Folder(folderName)) },
+                                                        menuExpanded = folderMenuTarget == folderName,
+                                                        onMore = {
+                                                            folderMenuTarget = if (folderMenuTarget == folderName) null else folderName
+                                                        },
+                                                        onDismissMenu = { folderMenuTarget = null },
+                                                        menu = { folderActions(folderName).forEach { MilkMenuRow(it) } },
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        items(displayedNotebooks, key = { it.id }) { nb ->
+                                            Box(milkAnimateItem(reduced = reducedMotion)) {
+                                                PortraitBookItem(
+                                                    meta = nb,
+                                                    pageCount = vm.pageCountOf(nb.id),
+                                                    coverThumb = covers[nb.id],
+                                                    onOpen = { if (nb.trashed) actionMenuTarget = nb else onOpenNotebook(nb.id) },
+                                                    menuExpanded = actionMenuTarget?.id == nb.id,
+                                                    onMore = { actionMenuTarget = if (actionMenuTarget?.id == nb.id) null else nb },
+                                                    onDismissMenu = { actionMenuTarget = null },
+                                                    menu = { bookActions(nb).forEach { MilkMenuRow(it) } },
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -553,12 +595,14 @@ fun BookshelfScreen(
             enter = MilkMotion.pageEnter(reducedMotion),
             exit = MilkMotion.pageExit(reducedMotion),
         ) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f))
-                .clickable(
-                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                    indication = null,
-                    onClickLabel = "收起侧栏",
-                ) { drawerOpen = false })
+            Box(
+                Modifier.fillMaxSize().background(MilkScrim)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClickLabel = "收起侧栏",
+                    ) { drawerOpen = false },
+            )
         }
         AnimatedVisibility(
             visible = overlayRail && drawerOpen,
@@ -566,7 +610,9 @@ fun BookshelfScreen(
                 else slideInHorizontally(tween(MilkMotion.drawerEnter, easing = MilkMotion.EaseDrawer)) { -it },
             exit = if (reducedMotion) MilkMotion.pageExit(true)
                 else slideOutHorizontally(tween(MilkMotion.drawerExit, easing = MilkMotion.EaseDrawer)) { -it },
-        ) { sideRail() }
+        ) {
+            Box(Modifier.softShadow(12.dp, RoundedCornerShape(0.dp))) { sideRail() }
+        }
         // 应用内轻提示(DESIGN-V2 toast):底部居中深色胶囊,避开导航栏
         MilkToast(
             visible = toastText.isNotEmpty(),
@@ -585,7 +631,11 @@ fun BookshelfScreen(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CircularProgressIndicator(Modifier.size(24.dp))
+                CircularProgressIndicator(
+                    Modifier.size(22.dp),
+                    strokeWidth = 2.5.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
                 Spacer(Modifier.width(12.dp))
                 Text("正在校验文件并生成新笔记本…", style = MilkText.body, color = MaterialTheme.colorScheme.onSurface)
             }
@@ -676,9 +726,12 @@ fun BookshelfScreen(
                 placeholder = "文件夹名称",
                 label = "文件夹名称",
                 mono = false,
+                imeAction = ImeAction.Done,
                 onDone = {
-                    vm.renameFolder(target, renamed)
-                    renameFolderTarget = null
+                    if (renamed.isNotBlank()) {
+                        vm.renameFolder(target, renamed)
+                        renameFolderTarget = null
+                    }
                 },
                 onClear = { renamed = "" },
             )
@@ -691,6 +744,7 @@ fun BookshelfScreen(
             title = "删除文件夹「$target」？",
             body = "文件夹将被移除，其中的笔记本会保留在「全部」的未分组列表中，不会被删除。",
             confirmLabel = "删除",
+            icon = MilkIcons.Trash,
             onDismiss = { deleteFolderTarget = null },
             onConfirm = {
                 vm.deleteFolder(target)
@@ -704,6 +758,7 @@ fun BookshelfScreen(
             title = "彻底删除「${target.name}」？",
             body = "笔记本目录（${target.id}.milk）将被永久删除，包括全部页面笔迹。此操作不可撤销。",
             confirmLabel = "彻底删除",
+            icon = MilkIcons.Trash,
             onDismiss = { deleteTarget = null },
             onConfirm = { vm.delete(target.id); deleteTarget = null },
         )
@@ -714,6 +769,7 @@ fun BookshelfScreen(
             title = "清空回收站？",
             body = "回收站中的 ${trashedNotebooks.size} 本笔记将被永久删除，此操作不可撤销。",
             confirmLabel = "清空",
+            icon = MilkIcons.Trash,
             onDismiss = { showEmptyTrashConfirm = false },
             onConfirm = {
                 showEmptyTrashConfirm = false
@@ -749,9 +805,13 @@ fun BookshelfScreen(
                 placeholder = "如：高数与线代",
                 label = "文件夹名称",
                 mono = false,
+                imeAction = ImeAction.Done,
+                onClear = { folderName = "" },
                 onDone = {
-                    vm.addFolder(folderName)
-                    showNewFolderDialog = false
+                    if (folderName.isNotBlank()) {
+                        vm.addFolder(folderName)
+                        showNewFolderDialog = false
+                    }
                 },
             )
             Spacer(Modifier.height(MilkSpace.md))
@@ -784,6 +844,7 @@ fun BookshelfScreen(
             title = "删除「${card.title.ifBlank { "无标题卡片" }}」？",
             body = "卡片会从卡片库移除，已经插入到笔记里的副本不受影响。",
             confirmLabel = "删除",
+            icon = MilkIcons.Trash,
             onDismiss = { deletingCard = null },
             onConfirm = { cardsVm.delete(card.id); deletingCard = null },
         )
@@ -815,6 +876,7 @@ private fun BookshelfSideRail(
     battery: Int,
     onSelectNav: (BookshelfNav) -> Unit,
     onAddFolder: () -> Unit,
+    onLongClickFolder: (String) -> Unit = {},
     onCollapseRail: () -> Unit,
     onOpenPenSettings: () -> Unit,
     onOpenDiagnostics: () -> Unit,
@@ -840,16 +902,18 @@ private fun BookshelfSideRail(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .height(58.dp)
+                    .heightIn(min = 58.dp)
                     .padding(start = 18.dp, end = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val logoShape = RoundedCornerShape(MilkRadius.xs)
                 Image(
                     painter = painterResource(R.drawable.ic_launcher),
                     contentDescription = "牛奶笔记",
                     modifier = Modifier
                         .size(26.dp)
-                        .clip(RoundedCornerShape(MilkRadius.xs)),
+                        .clip(logoShape)
+                        .border(0.5.dp, cs.outline.copy(alpha = 0.5f), logoShape),
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
@@ -872,6 +936,7 @@ private fun BookshelfSideRail(
                 Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
+                    .selectableGroup()
                     .padding(horizontal = MilkSpace.sm, vertical = 4.dp),
             ) {
                 SideNavRow(
@@ -906,7 +971,7 @@ private fun BookshelfSideRail(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(start = 10.dp, top = 12.dp),
+                        .padding(start = 10.dp, top = MilkSpace.xs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -931,6 +996,7 @@ private fun BookshelfSideRail(
                         count = folderCount(folder),
                         selected = (nav as? BookshelfNav.Folder)?.name == folder,
                         onClick = { onSelectNav(BookshelfNav.Folder(folder)) },
+                        onLongClick = { onLongClickFolder(folder) },
                     )
                 }
             }
@@ -944,19 +1010,23 @@ private fun BookshelfSideRail(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                val dark = LocalMilkDark.current
                 val dotColor = when {
                     battery < 0 -> cs.onSurfaceVariant
                     battery in 0..19 -> LocalMilkWarning.current
-                    else -> if (dark) GreenOkDark else GreenOk
+                    else -> LocalMilkSuccess.current
                 }
+                val penDesc = if (battery >= 0) "触控笔电量 $battery%，点按打开设置，长按打开诊断" else "触控笔设置，长按打开诊断"
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(MilkRadius.sm))
                         .combinedClickable(
+                            role = Role.Button,
+                            onClickLabel = "触控笔设置",
                             onClick = onOpenPenSettings,
+                            onLongClickLabel = "打开笔诊断",
                             onLongClick = onOpenDiagnostics,
                         )
+                        .semantics { contentDescription = penDesc }
                         .defaultMinSize(minHeight = 48.dp)
                         .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -980,6 +1050,7 @@ private fun BookshelfSideRail(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SideNavRow(
     label: String,
@@ -987,17 +1058,20 @@ private fun SideNavRow(
     count: Int,
     selected: Boolean,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
-    // 选中底色与文字色走同一 160ms 颜色语义,切换页签不再瞬跳
+    val dark = LocalMilkDark.current
+    val reduced = LocalMilkMotion.current
+    val colorSpec = if (reduced) snap<Color>() else MilkMotion.colorSpec<Color>()
     val bg by animateColorAsState(
-        if (selected) cs.primary.copy(alpha = 0.10f) else Color.Transparent,
-        MilkMotion.colorSpec(),
+        if (selected) cs.primary.copy(alpha = if (dark) 0.16f else 0.10f) else Color.Transparent,
+        colorSpec,
         label = "sideNavBg",
     )
     val fg by animateColorAsState(
         if (selected) cs.primary else cs.onSurfaceVariant,
-        MilkMotion.colorSpec(),
+        colorSpec,
         label = "sideNavFg",
     )
     Row(
@@ -1006,7 +1080,15 @@ private fun SideNavRow(
             .padding(bottom = 2.dp)
             .clip(RoundedCornerShape(MilkRadius.sm))
             .background(bg)
-            .clickable(role = Role.Button, onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClickLabel = if (onLongClick != null) "重命名文件夹" else null,
+                onLongClick = onLongClick,
+            )
+            .semantics {
+                this.selected = selected
+                this.role = Role.Tab
+            }
             .defaultMinSize(minHeight = 48.dp)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1031,7 +1113,7 @@ private fun SideNavRow(
         if (count > 0) Text(
             count.toString(),
             style = MilkText.monoMeta,
-            color = if (selected) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.75f),
+            color = if (selected) cs.primary else cs.onSurfaceVariant,
         )
     }
 }
@@ -1075,12 +1157,13 @@ internal fun BookshelfHeaderBar(
         val compact = maxWidth < (if (showBack) 700.dp else 580.dp)
         val overflow = !isCards && maxWidth < (if (showBack) 500.dp else 440.dp)
         val iconOnly = maxWidth < (if (showBack) 386.dp else 335.dp) && !isCards
+        val headerInsetH = if (maxWidth < 580.dp) MilkSpace.lg else 28.dp
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(58.dp)
+                .heightIn(min = 58.dp)
                 .milkEdgeHairline(cs.outline.copy(alpha = hairline), bottom = true)
-                .padding(start = if (compact) 12.dp else 28.dp, end = if (compact) 12.dp else 32.dp),
+                .padding(horizontal = headerInsetH),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (railCollapsed) {
@@ -1235,36 +1318,124 @@ internal fun BookshelfHeaderBar(
     }
 }
 
-/** 搜索→⌘K 胶囊(书架顶栏):surfaceVariant 轻底 + 1dp hairline,内置 ⌘K 键帽 */
+/** 搜索→⌘K 胶囊(书架顶栏):外层 48dp 命中 + 内层 36dp 胶囊 + 按压微缩 + ⌘K 键帽 */
 @Composable
 internal fun SearchCommandPill(onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .width(210.dp)
-            .height(36.dp)
-            .clip(PillShape)
-            .background(cs.surfaceVariant)
-            .border(1.dp, cs.outline.copy(alpha = 0.7f), PillShape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(start = 12.dp, end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val dark = LocalMilkDark.current
+    val reduced = LocalMilkMotion.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && !reduced) 0.975f else 1f,
+        animationSpec = tween(MilkMotion.press, easing = MilkMotion.EaseOut),
+        label = "searchPillPress",
+    )
+    Box(
+        Modifier
+            .heightIn(min = 48.dp)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(MilkIcons.Search, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(15.dp))
-        Spacer(Modifier.width(MilkSpace.sm))
-        Text(
-            "搜索",
-            style = MilkText.body,
-            color = cs.onSurfaceVariant,
-            maxLines = 1,
-            modifier = Modifier.weight(1f),
-        )
-        MilkKeyCap(
-            "⌘K",
+        Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(MilkRadius.xs))
-                .background(cs.surface),
-        )
+                .widthIn(min = 184.dp, max = 216.dp)
+                .height(36.dp)
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .clip(PillShape)
+                .background(cs.surfaceVariant)
+                .border(1.dp, if (dark) cs.outline else cs.outline.copy(alpha = 0.75f), PillShape)
+                .padding(start = 12.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(MilkIcons.Search, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(MilkSpace.sm))
+            Text(
+                "搜索",
+                style = MilkText.body,
+                color = cs.onSurfaceVariant,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            MilkKeyCap(
+                "⌘K",
+                modifier = Modifier
+                    .clip(RoundedCornerShape(MilkRadius.xs))
+                    .background(cs.surface),
+            )
+        }
+    }
+}
+
+/** 封面与文件夹网格瓦片共用的右下角「…」按钮:外层 48×48dp 舒适命中、内层 30dp 实体圆形 */
+@Composable
+private fun TileMoreButton(
+    itemName: String,
+    onPaperSurface: Boolean,
+    menuExpanded: Boolean,
+    onMore: () -> Unit,
+    onDismissMenu: () -> Unit,
+    menu: @Composable ColumnScope.() -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val reduced = LocalMilkMotion.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && !reduced) 0.94f else 1f,
+        animationSpec = tween(MilkMotion.press, easing = MilkMotion.EaseOut),
+        label = "tileMorePress",
+    )
+    val bg = if (onPaperSurface) Color.White.copy(alpha = 0.92f)
+        else if (dark) cs.surface.copy(alpha = 0.94f) else Color.White.copy(alpha = 0.92f)
+    val border = if (onPaperSurface) PaperBorder
+        else if (dark) cs.outline else PaperBorder
+    val tint = if (onPaperSurface) PaperInk
+        else if (dark) cs.onSurface else PaperInk
+
+    Box {
+        Box(
+            Modifier
+                .size(48.dp)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onMore,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier
+                    .size(30.dp)
+                    .graphicsLayer { scaleX = scale; scaleY = scale }
+                    .softShadow(3.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(bg)
+                    .border(0.75.dp, border, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    MilkIcons.MoreDots,
+                    contentDescription = "$itemName 更多操作",
+                    tint = tint,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        MilkAnchoredMenu(
+            expanded = menuExpanded,
+            onDismiss = onDismissMenu,
+            anchorHeight = 48.dp,
+            minWidth = 200.dp,
+            scrollable = true,
+        ) { menu() }
     }
 }
 
@@ -1282,7 +1453,7 @@ private fun PortraitBookItem(
     onDismissMenu: () -> Unit,
     menu: @Composable ColumnScope.() -> Unit,
 ) {
-    val cover = remember(meta.coverColor) { parseColor(meta.coverColor, Color(0xFF2563EB)) }
+    val cover = remember(meta.coverColor) { parseColor(meta.coverColor, AccentBlue) }
     val sheetBg = remember(meta.paperColor) { parseColor(meta.paperColor, Color.White) }
     // 按压反馈挂在封面上(MilkBookCover 内部 0.97 微缩);整列不再叠方框按压阴影,
     // 否则连下方标题一起变灰,封面微缩这一下就不干净了。
@@ -1304,44 +1475,28 @@ private fun PortraitBookItem(
             cover = cover,
             paperColor = sheetBg,
             paper = meta.paper,
-            modifier = Modifier.fillMaxWidth().aspectRatio(0.76f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.76f)
+                .alpha(if (meta.trashed) 0.82f else 1f),
             thumbnail = coverThumb,
             pinned = meta.pinned,
             isPdf = meta.isPdf,
             shadowElevation = 6.dp,
             pressed = pressed,
             overlay = {
-                // 右下角安静的「…」圆形操作钮 + 锚定在其下方的操作菜单
-                Box {
-                    Box(
-                        Modifier
-                            .padding(MilkSpace.sm)
-                            .size(30.dp)
-                            .softShadow(3.dp, CircleShape)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.92f))
-                            .border(0.5.dp, Color(0x1F18191B), CircleShape)
-                            .clickable(role = Role.Button, onClick = onMore),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            MilkIcons.MoreDots,
-                            contentDescription = "更多操作",
-                            tint = Color(0xFF18191B),
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                    MilkAnchoredMenu(
-                        expanded = menuExpanded,
-                        onDismiss = onDismissMenu,
-                        anchorHeight = 30.dp,
-                        minWidth = 200.dp,
-                    ) { menu() }
-                }
+                TileMoreButton(
+                    itemName = meta.name,
+                    onPaperSurface = true,
+                    menuExpanded = menuExpanded,
+                    onMore = onMore,
+                    onDismissMenu = onDismissMenu,
+                    menu = menu,
+                )
             },
         )
 
-        // 书本下方简洁标题与单行元信息
+        // 书本下方简洁标题与单行省略元信息(不破坏同行书架基线)
         Column(Modifier.padding(top = 10.dp, start = 2.dp, end = 2.dp)) {
             Text(
                 meta.name,
@@ -1353,6 +1508,8 @@ private fun PortraitBookItem(
             Spacer(Modifier.height(3.dp))
             MonoText(
                 text = "${pageCount} 页 · ${formatRelative(meta.updatedAt)}${if (meta.folder.isBlank()) "" else " · ${meta.folder}"}",
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -1366,9 +1523,9 @@ private fun parseColor(hex: String, fallback: Color): Color =
 private fun EmptyBookshelf(onCreate: () -> Unit, onImport: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Column(
-        Modifier.verticalScroll(rememberScrollState()).padding(24.dp).testTag("bookshelf-empty"),
+        Modifier.verticalScroll(rememberScrollState()).padding(MilkSpace.xxl).testTag("bookshelf-empty"),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        verticalArrangement = Arrangement.spacedBy(MilkSpace.lg),
     ) {
         Box(Modifier.size(width = 152.dp, height = 128.dp), contentAlignment = Alignment.Center) {
             listOf("line", "grid", "dot").forEachIndexed { index, paper ->
@@ -1394,6 +1551,21 @@ private fun EmptyBookshelf(onCreate: () -> Unit, onImport: () -> Unit) {
                 }
             }
         }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                "书架还是空的",
+                style = MilkText.sectionTitle,
+                color = cs.onBackground,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(MilkSpace.xs))
+            Text(
+                "新建一本手写笔记，或导入 PDF 讲义开始",
+                style = MilkText.caption,
+                color = cs.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(MilkSpace.md), verticalAlignment = Alignment.CenterVertically) {
             MilkButton("导入", onImport, variant = MilkButtonVariant.SECONDARY)
             MilkButton("新建笔记本", onCreate, leading = { Icon(MilkIcons.Add, null, Modifier.size(16.dp), cs.onPrimary) })
@@ -1401,7 +1573,8 @@ private fun EmptyBookshelf(onCreate: () -> Unit, onImport: () -> Unit) {
     }
 }
 
-/** 列表视图单行 */
+/** 列表视图单行:双行标题+元数据不挤压,支持长按菜单与深色清晰描边 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PortraitBookListRow(
     meta: NotebookMeta,
@@ -1413,7 +1586,8 @@ private fun PortraitBookListRow(
     menu: @Composable ColumnScope.() -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    val cover = remember(meta.coverColor) { parseColor(meta.coverColor, Color(0xFF2563EB)) }
+    val dark = LocalMilkDark.current
+    val cover = remember(meta.coverColor) { parseColor(meta.coverColor, AccentBlue) }
     val sheetBg = remember(meta.paperColor) { parseColor(meta.paperColor, Color.White) }
     val miniShape = RoundedCornerShape(
         topStart = 2.dp,
@@ -1421,13 +1595,19 @@ private fun PortraitBookListRow(
         topEnd = MilkRadius.xs,
         bottomEnd = MilkRadius.xs,
     )
+    val coverBorder = if (dark) Color.White.copy(alpha = 0.14f) else PaperBorder
 
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(MilkRadius.md))
-            .clickable(onClick = onOpen)
-            .padding(start = 12.dp, end = 2.dp),
+            .combinedClickable(
+                role = Role.Button,
+                onClick = onOpen,
+                onLongClickLabel = "更多操作",
+                onLongClick = onMore,
+            )
+            .padding(start = MilkSpace.md, end = 2.dp, top = MilkSpace.sm, bottom = MilkSpace.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 迷你 3:4 封面
@@ -1435,9 +1615,10 @@ private fun PortraitBookListRow(
             Modifier
                 .width(38.dp)
                 .aspectRatio(0.78f)
+                .alpha(if (meta.trashed) 0.78f else 1f)
                 .clip(miniShape)
                 .background(sheetBg)
-                .border(1.dp, Color(0x1818191B), miniShape),
+                .border(1.dp, coverBorder, miniShape),
         ) {
             Box(
                 Modifier
@@ -1448,28 +1629,50 @@ private fun PortraitBookListRow(
             )
         }
         Spacer(Modifier.width(14.dp))
-        Text(
-            meta.name,
-            style = MilkText.rowTitle,
-            color = cs.onBackground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (meta.pinned) {
-            Icon(
-                MilkIcons.Star,
-                contentDescription = "星标",
-                tint = RedPen,
-                modifier = Modifier.size(16.dp),
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    meta.name,
+                    style = MilkText.rowTitle,
+                    color = cs.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (meta.pinned) {
+                    Spacer(Modifier.width(MilkSpace.xs))
+                    Icon(
+                        MilkIcons.Star,
+                        contentDescription = "星标",
+                        tint = cs.error,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                if (meta.isPdf) {
+                    Spacer(Modifier.width(MilkSpace.xs))
+                    Text(
+                        "PDF",
+                        style = MilkText.monoMicro.copy(fontWeight = FontWeight.Bold),
+                        color = cs.error,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(MilkRadius.xs))
+                            .background(cs.error.copy(alpha = if (dark) 0.16f else 0.10f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            MonoText(
+                text = "${pageCount} 页 · ${formatRelative(meta.updatedAt)}${if (meta.folder.isBlank()) "" else " · ${meta.folder}"}",
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.width(10.dp))
         }
-        MonoText("${pageCount} 页 · ${formatRelative(meta.updatedAt)}${if (meta.folder.isBlank()) "" else " · ${meta.folder}"}")
+        Spacer(Modifier.width(MilkSpace.xs))
         Box {
             MilkIconButton(
                 imageVector = MilkIcons.MoreDots,
-                contentDescription = "更多操作",
+                contentDescription = "${meta.name} 更多操作",
                 onClick = onMore,
                 iconSize = 18.dp,
             )
@@ -1478,6 +1681,7 @@ private fun PortraitBookListRow(
                 onDismiss = onDismissMenu,
                 anchorHeight = 48.dp,
                 minWidth = 200.dp,
+                scrollable = true,
             ) { menu() }
         }
     }
@@ -1487,7 +1691,7 @@ private fun PortraitBookListRow(
 
 /**
  * 网格文件夹块:与 [PortraitBookItem] 完全同一列几何(3:4 视觉块 + 10dp 间距 + 两行说明),
- * 文件夹与笔记本混排时行高严格对齐。右下角「…」与书本封面上的操作钮是同一枚。
+ * 文件夹与笔记本混排时行高严格对齐。右下角「…」随瓦片按压一同微缩。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1523,43 +1727,35 @@ private fun MilkFolderGridTile(
                 onLongClick = onMore,
             ),
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(0.76f)) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { scaleX = scale; scaleY = scale }
-                    .softShadow(4.dp, shape)
-                    .clip(shape)
-                    .background(if (dark) SurfaceElevatedDark else cs.surfaceVariant.copy(alpha = 0.72f))
-                    .border(1.dp, cs.outline, shape),
-            ) {
-                FolderCardBody(books = books)
-            }
-            Box(Modifier.align(Alignment.BottomEnd)) {
-                Box(
-                    Modifier
-                        .padding(MilkSpace.sm)
-                        .size(30.dp)
-                        .softShadow(3.dp, CircleShape)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.92f))
-                        .border(0.5.dp, Color(0x1F18191B), CircleShape)
-                        .clickable(role = Role.Button, onClick = onMore),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        MilkIcons.MoreDots,
-                        contentDescription = "更多操作",
-                        tint = Color(0xFF18191B),
-                        modifier = Modifier.size(16.dp),
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.76f)
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .softShadow(4.dp, shape)
+                .clip(shape)
+                .background(if (dark) cs.surface else cs.surfaceVariant)
+                .drawBehind {
+                    val lipY = 14.dp.toPx()
+                    drawLine(
+                        color = cs.outline.copy(alpha = if (dark) 0.7f else 0.55f),
+                        start = Offset(0f, lipY),
+                        end = Offset(size.width, lipY),
+                        strokeWidth = 0.75.dp.toPx(),
                     )
                 }
-                MilkAnchoredMenu(
-                    expanded = menuExpanded,
-                    onDismiss = onDismissMenu,
-                    anchorHeight = 30.dp,
-                    minWidth = 200.dp,
-                ) { menu() }
+                .border(1.dp, cs.outline, shape),
+        ) {
+            FolderCardBody(books = books)
+            Box(Modifier.align(Alignment.BottomEnd)) {
+                TileMoreButton(
+                    itemName = name,
+                    onPaperSurface = false,
+                    menuExpanded = menuExpanded,
+                    onMore = onMore,
+                    onDismissMenu = onDismissMenu,
+                    menu = menu,
+                )
             }
         }
 
@@ -1572,14 +1768,18 @@ private fun MilkFolderGridTile(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(3.dp))
-            MonoText("${books.size} 本$latestRel")
+            MonoText(
+                text = "${books.size} 本$latestRel",
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
 
 /**
- * 文件夹轮廓内部:有内容时铺 2×2 迷你封面(宽、高双向约束取小值,任何瓦片尺寸都不溢出);
- * 空文件夹只留一枚克制的淡图标。底部 40dp 留白专供「…」钮,两者永不重叠。
+ * 文件夹轮廓内部:有内容时居中铺 2×2 迷你封面(宽、高双向约束取小值,任何瓦片尺寸都不溢出);
+ * 空文件夹只留一枚克制的淡图标。底部 44dp 留白专供「…」钮,两者永不重叠。
  */
 @Composable
 private fun FolderCardBody(books: List<NotebookMeta>) {
@@ -1598,19 +1798,19 @@ private fun FolderCardBody(books: List<NotebookMeta>) {
             )
         } else {
             val gap = 6.dp
-            val horizontal = 16.dp
+            val horizontal = 14.dp
             val top = tabHeight + 14.dp
-            val bottom = 40.dp
-            val availableWidth = maxWidth - horizontal * 2
-            val availableHeight = maxHeight - top - bottom
+            val bottom = 44.dp
+            val availableWidth = (maxWidth - horizontal * 2).coerceAtLeast(0.dp)
+            val availableHeight = (maxHeight - top - bottom).coerceAtLeast(0.dp)
             val swatchWidth = minOf(
                 (availableWidth - gap) / 2,
                 ((availableHeight - gap) / 2) * 0.78f,
-            )
+            ).coerceAtLeast(0.dp)
             Column(
                 Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = horizontal, top = top),
+                    .align(Alignment.TopCenter)
+                    .padding(top = top),
                 verticalArrangement = Arrangement.spacedBy(gap),
             ) {
                 for (row in 0 until 2) {
@@ -1630,10 +1830,11 @@ private fun FolderCardBody(books: List<NotebookMeta>) {
     }
 }
 
-/** 文件夹里的迷你书本:只保留书脊色、纸色与 3:4 比例,hairline 描边,缩小后仍一眼可辨 */
+/** 文件夹里的迷你书本:只保留书脊色、纸色与 3:4 比例,深浅主题均保持清晰描边 */
 @Composable
 private fun MiniFolderBookSwatch(meta: NotebookMeta, width: Dp) {
-    val cover = remember(meta.coverColor) { parseColor(meta.coverColor, Color(0xFF2563EB)) }
+    val dark = LocalMilkDark.current
+    val cover = remember(meta.coverColor) { parseColor(meta.coverColor, AccentBlue) }
     val sheet = remember(meta.paperColor) { parseColor(meta.paperColor, Color.White) }
     val shape = RoundedCornerShape(topStart = 2.dp, bottomStart = 2.dp, topEnd = 4.dp, bottomEnd = 4.dp)
     Box(
@@ -1641,7 +1842,7 @@ private fun MiniFolderBookSwatch(meta: NotebookMeta, width: Dp) {
             .size(width = width, height = width / 0.78f)
             .clip(shape)
             .background(sheet)
-            .border(0.5.dp, Color(0x1F18191B), shape),
+            .border(0.5.dp, if (dark) Color.White.copy(alpha = 0.14f) else PaperBorder, shape),
     ) {
         Box(
             Modifier
@@ -1653,7 +1854,8 @@ private fun MiniFolderBookSwatch(meta: NotebookMeta, width: Dp) {
     }
 }
 
-/** 列表文件夹行:与 [PortraitBookListRow] 同行高、同内边距;左侧 38dp 文件夹徽章替代迷你封面 */
+/** 列表文件夹行:与 [PortraitBookListRow] 同行高、同内边距,支持长按菜单 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MilkFolderListRow(
     name: String,
@@ -1675,8 +1877,13 @@ private fun MilkFolderListRow(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(MilkRadius.md))
-            .clickable(onClick = onOpen)
-            .padding(start = 12.dp, end = 2.dp),
+            .combinedClickable(
+                role = Role.Button,
+                onClick = onOpen,
+                onLongClickLabel = "更多操作",
+                onLongClick = onMore,
+            )
+            .padding(start = MilkSpace.md, end = 2.dp, top = MilkSpace.sm, bottom = MilkSpace.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -1704,11 +1911,11 @@ private fun MilkFolderListRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        MonoText("$count 本")
+        MonoText("$count 本", maxLines = 1, overflow = TextOverflow.Ellipsis)
         Box {
             MilkIconButton(
                 imageVector = MilkIcons.MoreDots,
-                contentDescription = "更多操作",
+                contentDescription = "$name 更多操作",
                 onClick = onMore,
                 iconSize = 18.dp,
             )
@@ -1717,6 +1924,7 @@ private fun MilkFolderListRow(
                 onDismiss = onDismissMenu,
                 anchorHeight = 48.dp,
                 minWidth = 200.dp,
+                scrollable = true,
             ) { menu() }
         }
     }
@@ -1779,18 +1987,33 @@ private fun BookshelfCardsContent(
     onEditCard: (NoteCard) -> Unit,
     onDeleteCard: (NoteCard) -> Unit,
     onInsertCard: (NoteCard) -> Unit,
+    onCreateCard: () -> Unit,
+    contentInsetH: Dp = 28.dp,
     gridState: LazyGridState = rememberLazyGridState(),
     modifier: Modifier = Modifier,
 ) {
     val state by vm.state.collectAsState()
+    val reduced = LocalMilkMotion.current
+    val cs = MaterialTheme.colorScheme
     val filtered = state.query.isNotBlank() || state.tag != CardTagFilter.All || state.color != null
+    val scrolled by remember {
+        derivedStateOf {
+            gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0
+        }
+    }
+    val edgeDivider by animateColorAsState(
+        targetValue = if (scrolled) cs.outline.copy(alpha = 0.7f) else Color.Transparent,
+        animationSpec = if (reduced) snap() else MilkMotion.colorSpec(),
+        label = "shelfCardsScrollEdge",
+    )
 
     Column(modifier) {
-        // 搜索 + 筛选:宽屏横向并排,窄屏搜索在上、筛选在下
+        // 搜索 + 筛选:宽屏横向并排,窄屏搜索在上、筛选在下;滚动边缘 hairline 紧贴筛选条底缘
         BoxWithConstraints(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 32.dp, vertical = 6.dp),
+                .milkEdgeHairline(edgeDivider, bottom = true)
+                .padding(horizontal = contentInsetH, vertical = MilkSpace.xs),
         ) {
             if (maxWidth >= 560.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1828,6 +2051,7 @@ private fun BookshelfCardsContent(
                 if (filtered) {
                     MilkEmptyState(
                         title = "没有匹配的卡片",
+                        description = "换一个关键词，或清除标签与颜色筛选",
                         icon = MilkIcons.Search,
                         actionLabel = "清除筛选",
                         onAction = vm::clearFilters,
@@ -1835,17 +2059,20 @@ private fun BookshelfCardsContent(
                 } else {
                     MilkEmptyState(
                         title = "暂无卡片",
+                        description = "新建一张，或在书写页把摘取保存为卡片",
                         icon = MilkIcons.Cards,
+                        actionLabel = "新建卡片",
+                        onAction = onCreateCard,
                     )
                 }
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(264.dp),
+                columns = GridCells.Adaptive(CardGridMinCellWidth),
                 state = gridState,
-                contentPadding = PaddingValues(start = 32.dp, end = 32.dp, top = 10.dp, bottom = 48.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                contentPadding = PaddingValues(start = contentInsetH, end = contentInsetH, top = MilkSpace.md, bottom = 48.dp),
+                horizontalArrangement = Arrangement.spacedBy(MilkSpace.lg),
+                verticalArrangement = Arrangement.spacedBy(MilkSpace.lg),
                 modifier = Modifier.fillMaxWidth().weight(1f),
             ) {
                 items(state.cards, key = { it.id }) { card ->
@@ -1854,6 +2081,7 @@ private fun BookshelfCardsContent(
                         onClick = { onEditCard(card) },
                         onInsert = { onInsertCard(card) },
                         onDelete = { onDeleteCard(card) },
+                        modifier = milkAnimateItem(reduced = reduced),
                         sourceLabel = state.sourceLabels[card.id],
                     )
                 }

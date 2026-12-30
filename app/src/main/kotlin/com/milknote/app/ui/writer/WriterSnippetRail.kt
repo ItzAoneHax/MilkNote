@@ -42,9 +42,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -65,7 +67,11 @@ import com.milknote.app.ui.common.MilkIconButton
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkTextInput
 import com.milknote.app.ui.common.coverColorName
-import com.milknote.app.ui.common.softShadow
+import com.milknote.app.ui.common.milkGlassRim
+import com.milknote.app.ui.theme.CoverPalette
+import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkPureBlack
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
@@ -118,6 +124,8 @@ internal fun WriterSnippetRail(
     var dragPos by remember { mutableStateOf(Offset.Zero) }
     var railOrigin by remember { mutableStateOf(Offset.Zero) }
     var railWidthPx by remember { mutableStateOf(0f) }
+    var dragOverCanvas by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
 
     val allTags = remember(allCards) {
         allCards.flatMap { it.tags }
@@ -160,7 +168,7 @@ internal fun WriterSnippetRail(
                 .fillMaxHeight()
                 .width(WriterExpandedRailWidth)
                 .background(MaterialTheme.colorScheme.surface)
-                .edgeHairline(MaterialTheme.colorScheme.outline.copy(alpha = 0.75f), right = true),
+                .edgeHairline(MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), right = true),
         ) {
         WriterRailSegmentBar(
             activeMode = WriterRailMode.SNIPPETS,
@@ -310,14 +318,21 @@ internal fun WriterSnippetRail(
                             .pointerInput(card.id) {
                                 detectDragGesturesAfterLongPress(
                                     onDragStart = { pos ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         dragAmount.value = Offset.Zero
                                         dragCard = card
+                                        dragOverCanvas = false
                                         dragPos = cardOrigin.value + pos
                                     },
                                     onDrag = { change, amount ->
                                         change.consume()
                                         dragAmount.value += amount
                                         dragPos = cardOrigin.value + dragAmount.value
+                                        val nowOverCanvas = dragPos.x - railOrigin.x > railWidthPx
+                                        if (nowOverCanvas != dragOverCanvas) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            dragOverCanvas = nowOverCanvas
+                                        }
                                     },
                                     onDragEnd = {
                                         val target = dragCard
@@ -325,8 +340,12 @@ internal fun WriterSnippetRail(
                                             onInsert(target)
                                         }
                                         dragCard = null
+                                        dragOverCanvas = false
                                     },
-                                    onDragCancel = { dragCard = null },
+                                    onDragCancel = {
+                                        dragCard = null
+                                        dragOverCanvas = false
+                                    },
                                 )
                             },
                     ) {
@@ -343,24 +362,35 @@ internal fun WriterSnippetRail(
         }
         }
 
-        // 拖拽影子:小卡片片名跟随手指,越过侧栏右缘即视为拖入画布
+        // 拖拽影子:小卡片片名跟随手指,越过侧栏右缘高亮提示「松手插入」
         dragCard?.let { card ->
-            Box(
+            val cs = MaterialTheme.colorScheme
+            val ghostShape = RoundedCornerShape(MilkRadius.md)
+            val ready = dragOverCanvas
+            Column(
                 Modifier
-                    .offset { IntOffset((dragPos - railOrigin).x.roundToInt() - 60.dp.roundToPx() / 2, (dragPos - railOrigin).y.roundToInt() - 18.dp.roundToPx()) }
-                    .width(120.dp)
-                    .softShadow(10.dp, RoundedCornerShape(MilkRadius.sm))
-                    .clip(RoundedCornerShape(MilkRadius.sm))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(MilkRadius.sm))
+                    .offset { IntOffset((dragPos - railOrigin).x.roundToInt() - 72.dp.roundToPx(), (dragPos - railOrigin).y.roundToInt() - 22.dp.roundToPx()) }
+                    .width(144.dp)
+                    .milkGlassRim(ghostShape, elevation = 12.dp)
+                    .border(if (ready) 1.5.dp else 1.dp, if (ready) cs.primary else cs.outline, ghostShape)
                     .padding(horizontal = 10.dp, vertical = 8.dp),
             ) {
                 Text(
                     card.title.ifBlank { "无标题卡片" },
                     style = MilkText.label,
+                    color = cs.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (ready) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "松手插入画布",
+                        style = MilkText.micro,
+                        color = cs.primary,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -387,11 +417,12 @@ internal fun WriterSnippetRail(
                 deleting = null
             },
             destructive = true,
+            icon = MilkIcons.Trash,
         )
     }
 }
 
-/** 颜色筛选圆点：48dp 命中，选中时用 accent 描边（P061 顶部颜色条）。 */
+/** 颜色筛选圆点：48dp 命中，选中时紧贴色点外围画同心 2dp 强调色环（P061 顶部颜色条）。 */
 @Composable
 private fun ColorFilterDot(
     selected: Boolean,
@@ -400,27 +431,34 @@ private fun ColorFilterDot(
     onClick: () -> Unit,
     testTag: String,
 ) {
+    val cs = MaterialTheme.colorScheme
     Box(
         Modifier
             .size(48.dp)
             .clip(CircleShape)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .border(
-                width = if (selected) 3.dp else 0.dp,
-                color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                shape = CircleShape,
-            )
             .testTag(testTag)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
         Box(
             Modifier
-                .size(24.dp)
-                .clip(CircleShape)
-                .background(brush)
-                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), CircleShape),
-        )
+                .size(32.dp)
+                .border(
+                    width = if (selected) 2.dp else 0.dp,
+                    color = if (selected) cs.primary else Color.Transparent,
+                    shape = CircleShape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(brush)
+                    .border(1.dp, cs.outline.copy(alpha = 0.5f), CircleShape),
+            )
+        }
     }
 }
 
@@ -439,14 +477,19 @@ private fun SnippetCard(
     onDelete: () -> Unit,
     dimmed: Boolean = false,
 ) {
+    val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val pureBlack = LocalMilkPureBlack.current
+    val elevated = LocalMilkSurfaceElevated.current
     val accent = remember(card.color) { cardColor(card.color) }
+    val cardBg = if (dark) elevated.copy(alpha = if (pureBlack) 0.92f else 0.72f) else cs.surface
     Column(
         Modifier
             .fillMaxWidth()
             .graphicsLayer { alpha = if (dimmed) 0.35f else 1f }
             .clip(RoundedCornerShape(MilkRadius.lg))
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f), RoundedCornerShape(MilkRadius.lg))
+            .background(cardBg)
+            .border(1.dp, cs.outline, RoundedCornerShape(MilkRadius.lg))
             .testTag("writer-snippet-card-${card.id}"),
     ) {
         Row(
@@ -537,13 +580,5 @@ private fun SnippetCardAction(
 }
 
 private val rainbowBrush: Brush = Brush.sweepGradient(
-    listOf(
-        Color(0xFFD2483C),
-        Color(0xFFD98E04),
-        Color(0xFF2E9E6B),
-        Color(0xFF2C8CC8),
-        Color(0xFF3B5BEC),
-        Color(0xFF7C5CE0),
-        Color(0xFFD2483C),
-    ),
+    CoverPalette + CoverPalette.first(),
 )

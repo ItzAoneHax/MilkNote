@@ -53,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -82,6 +83,10 @@ import com.milknote.app.ui.common.MilkInlineAction
 import com.milknote.app.ui.common.MilkInlineTone
 import com.milknote.app.ui.common.MilkSegmented
 import com.milknote.app.ui.common.MilkTextField
+import com.milknote.app.ui.common.softClickable
+import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkSuccess
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
@@ -623,65 +628,74 @@ private fun BilibiliQrLoginPane(
     Column(
         Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(MilkSpace.md)
             .testTag("bilibili-qr-login-pane"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
     ) {
         Row(
-            Modifier.fillMaxWidth(),
+            Modifier
+                .fillMaxWidth()
+                .edgeHairline(cs.outline.copy(alpha = 0.6f), bottom = true)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SmallTextChip("返回", tag = "bilibili-qr-back", onClick = onBack)
             Spacer(Modifier.weight(1f))
             SmallTextChip("账号/短信登录", tag = "bilibili-qr-to-web", onClick = onSwitchWebLogin)
         }
-        Spacer(Modifier.height(MilkSpace.sm))
-        Text(
-            statusText,
-            style = MilkText.caption,
-            color = if (failed) cs.error else cs.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(MilkSpace.sm))
-        val qr = matrix
-        if (qr != null && !expired && !failed) {
-            Box(
-                Modifier
-                    .size(156.dp)
-                    .clip(RoundedCornerShape(MilkRadius.md))
-                    .background(Color.White)
-                    .border(1.dp, cs.outline, RoundedCornerShape(MilkRadius.md))
-                    .semantics { contentDescription = "B 站登录二维码" }
-                    .padding(10.dp),
-            ) {
-                Canvas(Modifier.fillMaxSize()) {
-                    val cell = size.minDimension / qr.size.toFloat()
-                    for (y in 0 until qr.size) {
-                        for (x in 0 until qr.size) {
-                            if (qr.get(x, y)) {
-                                drawRect(
-                                    color = Color.Black,
-                                    topLeft = Offset(x * cell, y * cell),
-                                    size = Size(cell + 0.4f, cell + 0.4f),
-                                )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(MilkSpace.md),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                statusText,
+                style = MilkText.caption,
+                color = if (failed) cs.error else cs.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(MilkSpace.sm))
+            val qr = matrix
+            if (qr != null && !expired && !failed) {
+                Box(
+                    Modifier
+                        .size(156.dp)
+                        .clip(RoundedCornerShape(MilkRadius.md))
+                        .background(Color.White)
+                        .border(1.dp, cs.outline, RoundedCornerShape(MilkRadius.md))
+                        .semantics { contentDescription = "B 站登录二维码" }
+                        .padding(10.dp),
+                ) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val cell = size.minDimension / qr.size.toFloat()
+                        for (y in 0 until qr.size) {
+                            for (x in 0 until qr.size) {
+                                if (qr.get(x, y)) {
+                                    drawRect(
+                                        color = Color.Black,
+                                        topLeft = Offset(x * cell, y * cell),
+                                        size = Size(cell + 0.4f, cell + 0.4f),
+                                    )
+                                }
                             }
                         }
                     }
                 }
+            } else if (!expired && !failed) {
+                Box(Modifier.size(156.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp), color = cs.primary, strokeWidth = 2.dp)
+                }
             }
-        } else if (!expired && !failed) {
-            Box(Modifier.size(156.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(modifier = Modifier.size(24.dp), color = cs.primary, strokeWidth = 2.dp)
+            if (expired || failed) {
+                Spacer(Modifier.height(MilkSpace.sm))
+                MilkButton(
+                    label = "刷新二维码",
+                    size = MilkButtonSize.SMALL,
+                    onClick = { refreshNonce++ },
+                )
             }
-        }
-        if (expired || failed) {
-            MilkButton(
-                label = "刷新二维码",
-                size = MilkButtonSize.SMALL,
-                onClick = { refreshNonce++ },
-            )
         }
     }
 }
@@ -852,6 +866,7 @@ internal fun BilibiliPartsOverlay(
                         tag = "bilibili-parts-tab-season",
                         onClick = { showSeason = true },
                     )
+                    Spacer(Modifier.weight(1f))
                 } else {
                     Text(
                         text = if (showSeason) {
@@ -863,9 +878,9 @@ internal fun BilibiliPartsOverlay(
                         color = cs.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                 }
-                Spacer(Modifier.weight(1f))
                 BilibiliIconButton(
                     MilkIcons.Close, "收起选集", active = false, tag = "bilibili-parts-close", onClick = onDismiss,
                 )
@@ -1050,8 +1065,9 @@ private fun BilibiliVideoRow(
     Row(
         modifier
             .fillMaxWidth()
+            .alpha(if (item.invalid) 0.55f else 1f)
             .clip(RoundedCornerShape(MilkRadius.md))
-            .clickable(enabled = !item.invalid, role = Role.Button, onClick = onClick)
+            .softClickable(enabled = !item.invalid, onClick = onClick)
             .padding(horizontal = MilkSpace.xs, vertical = MilkSpace.sm),
         horizontalArrangement = Arrangement.spacedBy(MilkSpace.md),
         verticalAlignment = Alignment.CenterVertically,
@@ -1087,10 +1103,15 @@ private fun BilibiliVideoRow(
                 )
             }
             if (status.isNotBlank()) {
+                val statusColor = when {
+                    status.contains("已看完") -> LocalMilkSuccess.current
+                    status.contains("看到") -> cs.primary
+                    else -> cs.onSurfaceVariant
+                }
                 Text(
                     text = status,
                     style = MilkText.caption,
-                    color = cs.onSurfaceVariant,
+                    color = statusColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1109,6 +1130,9 @@ private fun BilibiliCoverThumb(
     pageCount: Int,
 ) {
     val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val thumbBg = if (dark) LocalMilkSurfaceElevated.current else cs.surfaceVariant
+    val thumbShape = RoundedCornerShape(MilkRadius.sm)
     var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(BilibiliImageCache.peek(url)) }
     LaunchedEffect(url) {
         if (bitmap == null && url.isNotBlank()) {
@@ -1118,8 +1142,9 @@ private fun BilibiliCoverThumb(
     Box(
         Modifier
             .size(width = 96.dp, height = 54.dp)
-            .clip(RoundedCornerShape(MilkRadius.sm))
-            .background(cs.surfaceVariant),
+            .clip(thumbShape)
+            .background(thumbBg)
+            .border(0.75.dp, cs.outline.copy(alpha = 0.65f), thumbShape),
         contentAlignment = Alignment.Center,
     ) {
         val bmp = bitmap
@@ -1168,7 +1193,7 @@ private fun BilibiliCoverThumb(
 }
 
 @Composable
-private fun BilibiliPageFeedback(
+internal fun BilibiliPageFeedback(
     message: String,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
@@ -1200,8 +1225,14 @@ private fun BilibiliPageFeedback(
 @Composable
 internal fun BilibiliPageSymbol(icon: ImageVector) {
     val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val bg = if (dark) LocalMilkSurfaceElevated.current else cs.surfaceVariant
     Box(
-        Modifier.size(44.dp).background(cs.surfaceVariant, MaterialTheme.shapes.medium),
+        Modifier
+            .size(44.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .background(bg)
+            .border(1.dp, cs.outline.copy(alpha = 0.65f), MaterialTheme.shapes.medium),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(21.dp))
@@ -1217,6 +1248,8 @@ private fun BilibiliFilter(
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val idleBg = if (dark) LocalMilkSurfaceElevated.current else cs.surfaceVariant
     Box(
         modifier
             .heightIn(min = 44.dp)
@@ -1226,7 +1259,12 @@ private fun BilibiliFilter(
     ) {
         Row(
             Modifier
-                .background(if (selected) cs.primary.copy(alpha = 0.12f) else cs.surfaceVariant, PillShape)
+                .background(if (selected) cs.primary.copy(alpha = 0.12f) else idleBg, PillShape)
+                .border(
+                    width = 1.dp,
+                    color = if (selected) cs.primary.copy(alpha = 0.45f) else cs.outline.copy(alpha = 0.55f),
+                    shape = PillShape,
+                )
                 .padding(horizontal = MilkSpace.md, vertical = MilkSpace.xs),
             horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs),
             verticalAlignment = Alignment.CenterVertically,
@@ -1278,20 +1316,27 @@ internal fun SmallTextChip(
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val idleBg = if (dark) LocalMilkSurfaceElevated.current else cs.surfaceVariant
     Box(
         Modifier
             .then(if (tag != null) Modifier.testTag(tag) else Modifier)
             .clip(MaterialTheme.shapes.small)
             .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
-            .clickable(role = Role.Button, onClick = onClick)
+            .softClickable(onClick = onClick)
             .defaultMinSize(minWidth = 48.dp, minHeight = 44.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(
             Modifier
                 .background(
-                    if (selected) cs.primary.copy(alpha = 0.12f) else cs.surfaceVariant,
+                    if (selected) cs.primary.copy(alpha = 0.12f) else idleBg,
                     MaterialTheme.shapes.small,
+                )
+                .border(
+                    width = 1.dp,
+                    color = if (selected) cs.primary.copy(alpha = 0.45f) else cs.outline.copy(alpha = 0.55f),
+                    shape = MaterialTheme.shapes.small,
                 )
                 .padding(horizontal = MilkSpace.sm, vertical = MilkSpace.xs),
             horizontalArrangement = Arrangement.spacedBy(MilkSpace.xxs),

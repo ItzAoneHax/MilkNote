@@ -48,12 +48,17 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.milknote.app.ui.theme.LocalMilkDark
 import com.milknote.app.ui.theme.LocalMilkMotion
+import com.milknote.app.ui.theme.LocalMilkPureBlack
 import com.milknote.app.ui.theme.LocalMilkSuccess
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
 import com.milknote.app.ui.theme.LocalMilkWarning
 import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
@@ -63,22 +68,26 @@ import com.milknote.app.ui.theme.OverlaySurfaceDark
 import com.milknote.app.ui.theme.OverlaySurfaceLight
 import com.milknote.app.ui.theme.OverlayText
 import com.milknote.app.ui.theme.PillShape
-import com.milknote.app.ui.theme.SurfaceElevatedDark
 
-/** 笔电量胶囊:线性笔图标 + 单行百分比;<20% 琥珀;未知 --% */
+/** 笔电量胶囊:线性笔图标 + 单行百分比;<20% 琥珀淡底警示;未知 --% */
 @Composable
 fun PenBatteryCapsule(
     level: Int,
     modifier: Modifier = Modifier,
 ) {
-    val color = when {
-        level < 0 -> MaterialTheme.colorScheme.onSurfaceVariant
-        level < 20 -> LocalMilkWarning.current
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    val cs = MaterialTheme.colorScheme
+    val low = level in 0..19
+    val warn = LocalMilkWarning.current
+    val color = if (low) warn else cs.onSurfaceVariant
+    val bg = if (low) warn.copy(alpha = 0.12f) else Color.Transparent
+    val border = if (low) warn.copy(alpha = 0.36f) else cs.outline
+    val desc = if (level < 0) "触控笔电量未知" else "触控笔电量 $level%"
     Row(
         modifier = modifier
-            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+            .clip(CircleShape)
+            .background(bg)
+            .border(1.dp, border, CircleShape)
+            .semantics { contentDescription = desc }
             .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -115,11 +124,13 @@ fun MilkSurfaceGroup(
 ) {
     val cs = MaterialTheme.colorScheme
     val dark = LocalMilkDark.current
+    val pureBlack = LocalMilkPureBlack.current
+    val elevated = LocalMilkSurfaceElevated.current
     Column(
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(MilkRadius.lg))
-            .background(if (dark) SurfaceElevatedDark.copy(alpha = 0.65f) else cs.surface)
+            .background(if (dark) elevated.copy(alpha = if (pureBlack) 0.92f else 0.72f) else cs.surface)
             .border(1.dp, cs.outline, RoundedCornerShape(MilkRadius.lg)),
         content = content,
     )
@@ -262,17 +273,18 @@ fun MilkToast(visible: Boolean, text: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** 按压缩放 0.98(100ms,motionPress)+ 全局按压指示(无扩散波纹);CTA/工具按钮用 */
+/** 按压缩放 0.98(100ms 强 ease-out,减弱动效跳过缩放)+ 全局按压指示(无扩散波纹);CTA/工具按钮用 */
 @Composable
 fun Modifier.softClickable(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ): Modifier {
+    val reduced = LocalMilkMotion.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.98f else 1f,
-        animationSpec = tween(MilkMotion.press),
+        targetValue = if (pressed && enabled && !reduced) 0.98f else 1f,
+        animationSpec = tween(MilkMotion.press, easing = MilkMotion.EaseOut),
         label = "softClickable",
     )
     return this
@@ -287,8 +299,21 @@ fun Modifier.softClickable(
 
 /** 等宽元数据文本(页码/尺寸/时间) */
 @Composable
-fun MonoText(text: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
-    Text(text, modifier = modifier, style = MilkText.monoMeta, color = color)
+fun MonoText(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip,
+) {
+    Text(
+        text = text,
+        modifier = modifier,
+        style = MilkText.monoMeta,
+        color = color,
+        maxLines = maxLines,
+        overflow = overflow,
+    )
 }
 
 /** 时间友好显示(书架「最近编辑」):<1h 刚刚/N 分钟;<1d N 小时;<60d N 天;否则 N 个月(四舍五入,至少 1) */

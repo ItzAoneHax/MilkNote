@@ -68,8 +68,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -94,6 +92,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -108,12 +107,18 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -126,7 +131,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.milknote.agent.AgentError
 import com.milknote.agent.AgentMessage
 import com.milknote.agent.AgentUiState
@@ -174,12 +182,13 @@ import com.milknote.app.ui.common.softShadow
 import com.milknote.app.ui.theme.LocalMilkDark
 import com.milknote.app.ui.theme.LocalMilkMotion
 import com.milknote.app.ui.theme.LocalMilkSuccess
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
 import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
 import com.milknote.app.ui.theme.PaperBorder
-import com.milknote.app.ui.theme.SurfaceElevatedDark
+import com.milknote.app.ui.theme.milkPopoverEnter
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -230,6 +239,7 @@ fun AgentDrawerHost(
     val widthAnim = remember { Animatable(defaultW) }
     var rawWidth by remember { mutableFloatStateOf(defaultW) }
     var draggingWidth by remember { mutableStateOf(false) }
+    var headerHeightPx by remember { mutableFloatStateOf(with(density) { 92.dp.toPx() }) }
     // ---- 头部右滑关闭位移(px);rawOffset 允许越界以驱动橡皮筋 ----
     val offsetAnim = remember { Animatable(0f) }
     var rawOffset by remember { mutableFloatStateOf(0f) }
@@ -328,11 +338,10 @@ fun AgentDrawerHost(
                     if (reduced) alpha = openProgress.value
                 }
                 .pointerInput(Unit) {
-                    val edgePx = 48.dp.toPx()
-                    val headerPx = 84.dp.toPx()
+                    val edgePx = 24.dp.toPx()
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        if (down.position.x > edgePx || down.position.y < headerPx) {
+                        if (down.position.x > edgePx || down.position.y < headerHeightPx) {
                             return@awaitEachGesture
                         }
                         val tracker = VelocityTracker()
@@ -403,6 +412,7 @@ fun AgentDrawerHost(
                 onInsertCard = onInsertCard,
                 onSaveMessageCard = onSaveMessageCard,
                 allNotebooks = allNotebooks,
+                onHeaderHeightChange = { headerHeightPx = it.toFloat() },
                 headerDragModifier = Modifier.draggable(
                     orientation = Orientation.Horizontal,
                     state = headerDragState,
@@ -458,7 +468,7 @@ fun AgentDrawerHost(
                 label = "agentGripHeight",
             )
             val gripColor by animateColorAsState(
-                targetValue = if (draggingWidth) cs.primary else cs.outline.copy(alpha = 0.85f),
+                targetValue = if (draggingWidth) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.35f),
                 animationSpec = if (reduced) snap() else MilkMotion.colorSpec(),
                 label = "agentGripColor",
             )
@@ -493,6 +503,7 @@ private fun AgentDrawer(
     onInsertCard: (com.milknote.notes.model.NoteCard) -> Unit = {},
     onSaveMessageCard: (String) -> Unit = {},
     allNotebooks: List<com.milknote.notes.model.NotebookMeta> = emptyList(),
+    onHeaderHeightChange: (Int) -> Unit = {},
     headerDragModifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -531,6 +542,7 @@ private fun AgentDrawer(
             state = state,
             studioTab = studioTab,
             onSelectTab = { studioTab = it },
+            onHeaderHeightChange = onHeaderHeightChange,
             headerDragModifier = headerDragModifier,
             onOpenSettings = onOpenSettings,
             pageLabel = pageLabel,
@@ -655,15 +667,18 @@ private fun StudioMarkdownPane(
                 .fillMaxWidth()
                 .milkEdgeHairline(cs.outline, bottom = true)
                 .heightIn(min = 46.dp)
-                .padding(start = MilkSpace.md + 2.dp, end = MilkSpace.sm),
+                .padding(start = MilkSpace.md, end = MilkSpace.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 pageLabel,
                 style = MilkText.monoMeta,
                 color = cs.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            Spacer(Modifier.width(MilkSpace.xxs))
             MilkInlineAction(
                 label = "悬浮预览",
                 onClick = {
@@ -676,15 +691,15 @@ private fun StudioMarkdownPane(
                 icon = MilkIcons.Article,
                 enabled = markdown.isNotBlank(),
             )
-            Spacer(Modifier.width(MilkSpace.xs))
+            Spacer(Modifier.width(MilkSpace.xxs))
             // 定宽:源码/预览切换不推动右侧「存卡片」
             MilkInlineAction(
                 label = if (editSource) "预览" else "源码",
                 onClick = { editSource = !editSource },
                 selected = editSource,
-                minWidth = 56.dp,
+                minWidth = 52.dp,
             )
-            Spacer(Modifier.width(MilkSpace.xs))
+            Spacer(Modifier.width(MilkSpace.xxs))
             MilkInlineAction(
                 label = "存卡片",
                 onClick = onSaveCard,
@@ -719,7 +734,12 @@ private fun StudioMarkdownPane(
                     .padding(MilkSpace.md),
             ) {
                 if (markdown.isBlank()) {
-                    Text("记录本页要点…", color = cs.onSurfaceVariant, style = MilkText.body)
+                    MilkEmptyState(
+                        title = "暂无伴随笔记",
+                        icon = MilkIcons.Article,
+                        actionLabel = "开始记录",
+                        onAction = { editSource = true },
+                    )
                 } else {
                     MilkMarkdownView(
                         text = markdown,
@@ -894,6 +914,7 @@ private fun DrawerHeader(
     state: AgentUiState,
     studioTab: String = "ai",
     onSelectTab: (String) -> Unit = {},
+    onHeaderHeightChange: (Int) -> Unit = {},
     headerDragModifier: Modifier = Modifier,
     onOpenSettings: (page: String) -> Unit = {},
     pageLabel: String = "第 1 页",
@@ -905,6 +926,7 @@ private fun DrawerHeader(
     val agent = ServiceLocator.agentController
     val cs = MaterialTheme.colorScheme
     val dark = LocalMilkDark.current
+    val elevated = LocalMilkSurfaceElevated.current
     val scope = rememberCoroutineScope()
     var showModels by remember { mutableStateOf(false) }
     var showSessions by remember { mutableStateOf(false) }
@@ -916,6 +938,7 @@ private fun DrawerHeader(
     Column(
         Modifier
             .fillMaxWidth()
+            .onSizeChanged { onHeaderHeightChange(it.height) }
             .background(cs.surface)
             .milkEdgeHairline(cs.outline, bottom = true)
             .then(headerDragModifier),
@@ -924,8 +947,8 @@ private fun DrawerHeader(
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(44.dp)
-                .padding(start = 10.dp, end = 2.dp),
+                .heightIn(min = 48.dp)
+                .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             MilkSegmented(
@@ -971,7 +994,7 @@ private fun DrawerHeader(
                         .weight(1f)
                         .height(36.dp)
                         .clip(RoundedCornerShape(MilkRadius.sm))
-                        .background(if (dark) SurfaceElevatedDark else cs.surfaceVariant.copy(alpha = 0.55f))
+                        .background(if (dark) elevated else cs.surfaceVariant.copy(alpha = 0.55f))
                         .border(1.dp, cs.outline, RoundedCornerShape(MilkRadius.sm))
                         .softClickable { showModels = true }
                         .padding(horizontal = 10.dp)
@@ -1022,16 +1045,35 @@ private fun DrawerHeader(
                     iconSize = 17.dp,
                     shape = RoundedCornerShape(MilkRadius.sm),
                 )
-                MilkIconButton(
-                    imageVector = MilkIcons.History,
-                    contentDescription = "历史会话",
-                    onClick = { showSessions = !showSessions },
-                    selected = showSessions,
-                    touchSize = 36.dp,
-                    visualSize = 36.dp,
-                    iconSize = 17.dp,
-                    shape = RoundedCornerShape(MilkRadius.sm),
-                )
+                Box {
+                    MilkIconButton(
+                        imageVector = MilkIcons.History,
+                        contentDescription = "历史会话",
+                        onClick = { showSessions = !showSessions },
+                        selected = showSessions,
+                        touchSize = 36.dp,
+                        visualSize = 36.dp,
+                        iconSize = 17.dp,
+                        shape = RoundedCornerShape(MilkRadius.sm),
+                    )
+                    SessionSwitcherMenu(
+                        expanded = showSessions,
+                        state = state,
+                        pageIds = pageIds,
+                        onDismiss = { showSessions = false },
+                        onSwitchSession = { id ->
+                            agent.switchSession(id)
+                            showSessions = false
+                        },
+                        onNewSession = {
+                            agent.clearSession()
+                            showSessions = false
+                        },
+                        onDeleteSession = { id -> agent.deleteSession(id) },
+                        onRegenerateSummary = { id -> agent.regenerateSummary(id) },
+                        anchorHeight = 40.dp,
+                    )
+                }
                 MilkIconButton(
                     imageVector = MilkIcons.Add,
                     contentDescription = "新对话",
@@ -1052,23 +1094,6 @@ private fun DrawerHeader(
             onOpenSettings = onOpenSettings,
         )
     }
-    SessionSwitcherMenu(
-        expanded = showSessions,
-        state = state,
-        pageIds = pageIds,
-        onDismiss = { showSessions = false },
-        onSwitchSession = { id ->
-            agent.switchSession(id)
-            showSessions = false
-        },
-        onNewSession = {
-            agent.clearSession()
-            showSessions = false
-        },
-        onDeleteSession = { id -> agent.deleteSession(id) },
-        onRegenerateSummary = { id -> agent.regenerateSummary(id) },
-        anchorHeight = 88.dp,
-    )
     if (showHub) {
         val items = remember(state, pageMarkdown, pageLabel, pageIds) {
             collectSessionPreviewItems(state, pageMarkdown, pageLabel, pageIds)
@@ -1139,7 +1164,7 @@ private fun SetupGuide(onOpenSettings: (page: String) -> Unit, modifier: Modifie
             Modifier
                 .size(48.dp)
                 .clip(RoundedCornerShape(MilkRadius.lg))
-                .background(if (dark) SurfaceElevatedDark else cs.surfaceVariant.copy(alpha = 0.7f))
+                .background(if (dark) LocalMilkSurfaceElevated.current else cs.surfaceVariant.copy(alpha = 0.7f))
                 .border(1.dp, cs.outline, RoundedCornerShape(MilkRadius.lg)),
             contentAlignment = Alignment.Center,
         ) {
@@ -1372,7 +1397,8 @@ private fun Messages(
             // 1dp 底部锚点:滚到它才是真的贴底,滚到消息本体只会把消息顶到视口顶部
             item(key = "__bottom_anchor__") { Spacer(Modifier.height(1.dp)) }
         }
-        // 流式中用户上滑后:仅图标浮球「回到底部」(A-20)
+        // 流式中用户上滑后:玻璃浮球「回到底部」(A-20)
+        val dark = LocalMilkDark.current
         AnimatedVisibility(
             visible = !isAtBottom && state.messages.isNotEmpty(),
             enter = fadeIn(tween(if (reduced) MilkMotion.reduced else 150, easing = MilkMotion.EaseOut)) +
@@ -1383,31 +1409,46 @@ private fun Messages(
             exit = fadeOut(tween(if (reduced) MilkMotion.reduced else 110, easing = MilkMotion.EaseOut)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 6.dp),
+                .padding(bottom = 8.dp),
         ) {
-            MilkIconButton(
-                imageVector = MilkIcons.ChevronDown,
-                contentDescription = "回到底部",
-                onClick = {
-                    autoFollow = true
-                    scope.launch {
-                        listState.animateScrollToItem(
-                            (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0),
-                        )
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .softClickable {
+                        autoFollow = true
+                        scope.launch {
+                            listState.animateScrollToItem(
+                                (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0),
+                            )
+                        }
                     }
-                },
-                container = true,
-                shape = CircleShape,
-                touchSize = 48.dp,
-                visualSize = 34.dp,
-                iconSize = 18.dp,
-                tint = MaterialTheme.colorScheme.onSurface,
-            )
+                    .semantics { contentDescription = "回到底部" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .milkGlassRim(CircleShape, dark = dark, elevation = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        MilkIcons.ChevronDown,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
         }
+        val toastBottom by animateDpAsState(
+            targetValue = if (!isAtBottom && state.messages.isNotEmpty()) 58.dp else 10.dp,
+            animationSpec = if (reduced) snap() else MilkMotion.colorSpec(),
+            label = "agentToastBottom",
+        )
         MilkToast(
             visible = toast != null,
             text = toast.orEmpty(),
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = toastBottom),
         )
     }
     LaunchedEffect(toast) {
@@ -1553,20 +1594,20 @@ private fun ReasoningBlock(
                 .defaultMinSize(minHeight = 32.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Icon(
+                MilkIcons.ChevronRight,
+                contentDescription = null,
+                modifier = Modifier
+                    .size(14.dp)
+                    .graphicsLayer { rotationZ = rotation },
+                tint = cs.onSurfaceVariant,
+            )
+            Spacer(Modifier.width(MilkSpace.xs))
             if (streamingThought) {
                 PulsingDot(color = cs.primary, active = true)
                 Spacer(Modifier.width(MilkSpace.xs))
                 Text("思考中", style = MilkText.monoMeta, color = cs.onSurfaceVariant)
             } else {
-                Icon(
-                    MilkIcons.ChevronRight,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .size(14.dp)
-                        .graphicsLayer { rotationZ = rotation },
-                    tint = cs.onSurfaceVariant,
-                )
-                Spacer(Modifier.width(MilkSpace.xs))
                 Text(
                     "思考过程 · ${text.length} 字",
                     style = MilkText.monoMeta,
@@ -1733,7 +1774,7 @@ private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.con
     } while (event.changes.any { it.pressed })
 }
 
-/** 消息菜单:锚定在右键/长按位置;禁用项保留位置,只变灰不消失 */
+/** 消息菜单:锚定在右键/长按位置,复用统一玻璃受光弹出层;禁用项保留位置,只变灰不消失 */
 @Composable
 private fun MessageActionMenu(
     expanded: Boolean,
@@ -1742,35 +1783,68 @@ private fun MessageActionMenu(
     onDismiss: () -> Unit,
     onAction: (String) -> Unit,
 ) {
+    if (!expanded) return
     val cs = MaterialTheme.colorScheme
-    DropdownMenu(
-        expanded = expanded,
+    val dark = LocalMilkDark.current
+    val density = LocalDensity.current
+    val popupOffset = with(density) {
+        IntOffset(offset.x.roundToPx(), offset.y.roundToPx())
+    }
+    val shape = RoundedCornerShape(MilkRadius.lg)
+    Popup(
+        alignment = Alignment.TopStart,
+        offset = popupOffset,
         onDismissRequest = onDismiss,
-        offset = offset,
-        modifier = Modifier.testTag("message-action-menu"),
+        properties = PopupProperties(focusable = true),
     ) {
-        actions.forEach { action ->
-            DropdownMenuItem(
-                text = {
+        Column(
+            Modifier
+                .width(IntrinsicSize.Max)
+                .widthIn(min = 148.dp)
+                .milkPopoverEnter(TransformOrigin(0f, 0f))
+                .milkGlassRim(shape, dark, 12.dp)
+                .padding(6.dp)
+                .testTag("message-action-menu"),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            actions.forEach { action ->
+                val fg = when {
+                    !action.enabled -> cs.onSurfaceVariant.copy(alpha = 0.38f)
+                    action.destructive -> cs.error
+                    else -> cs.onSurface
+                }
+                val icon = when (action.id) {
+                    "copy" -> MilkIcons.Copy
+                    "edit" -> MilkIcons.Edit
+                    "retract" -> MilkIcons.Trash
+                    "source" -> MilkIcons.Article
+                    else -> null
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(MilkRadius.sm))
+                        .clickable(enabled = action.enabled, role = Role.Button) {
+                            onDismiss()
+                            onAction(action.id)
+                        }
+                        .heightIn(min = 40.dp)
+                        .padding(horizontal = 10.dp)
+                        .testTag("message-action-${action.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    icon?.let {
+                        Icon(it, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(9.dp))
+                    }
                     Text(
                         text = action.label,
                         style = MilkText.body,
-                        color = when {
-                            !action.enabled -> cs.onSurfaceVariant.copy(alpha = 0.45f)
-                            action.destructive -> cs.error
-                            else -> cs.onSurface
-                        },
+                        color = fg,
+                        maxLines = 1,
                     )
-                },
-                onClick = {
-                    if (action.enabled) {
-                        onDismiss()
-                        onAction(action.id)
-                    }
-                },
-                enabled = action.enabled,
-                modifier = Modifier.testTag("message-action-${action.id}"),
-            )
+                }
+            }
         }
     }
 }
@@ -1973,6 +2047,7 @@ private fun AssistantMessage(
                                 onWriteToNotes = onWriteToNotes,
                                 onPreview = onPreview,
                                 onToast = onToast,
+                                onToggleReasoning = onToggleReasoning,
                             )
                         } else {
                             Column {
@@ -2135,7 +2210,7 @@ private fun AssistantMessage(
             Text(
                 meta,
                 style = MilkText.monoMicro,
-                color = cs.onSurfaceVariant.copy(alpha = 0.72f),
+                color = cs.onSurfaceVariant,
             )
         }
     }
@@ -2151,6 +2226,7 @@ private fun AssistantTimeline(
     onWriteToNotes: (String) -> Unit,
     onPreview: (AgentPreviewTarget) -> Unit,
     onToast: (String) -> Unit,
+    onToggleReasoning: (Boolean) -> Unit = {},
 ) {
     val lastTextIndex = segments.indexOfLast { it.kind == AssistantSegment.Kind.TEXT }
     val firstPlan = segments.firstOrNull { it.trace?.isPlanUpdate == true }?.trace
@@ -2164,6 +2240,7 @@ private fun AssistantTimeline(
                     text = segment.text,
                     streamingThought = streaming && index == segments.lastIndex,
                     stateKey = "$messageId-reason-${segment.round}",
+                    onExpandChanged = onToggleReasoning,
                 )
                 index++
                 continue
@@ -2337,7 +2414,12 @@ private fun ThinkingDots(modifier: Modifier = Modifier) {
         ).value
     }
     Row(
-        modifier.heightIn(min = 20.dp),
+        modifier
+            .heightIn(min = 20.dp)
+            .semantics {
+                contentDescription = "正在思考"
+                liveRegion = LiveRegionMode.Polite
+            },
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -2583,8 +2665,15 @@ private fun Composer(
                 .fillMaxWidth()
                 .milkEdgeHairline(cs.outline.copy(alpha = 0.7f), top = true),
         ) {
+            val reduced = LocalMilkMotion.current
             // 内联 slash 建议:直接贴在输入框上方,不再弹居中面板
-            if (slashSuggestions.isNotEmpty() && dismissedSlash != text) {
+            AnimatedVisibility(
+                visible = slashSuggestions.isNotEmpty() && dismissedSlash != text,
+                enter = fadeIn(tween(if (reduced) MilkMotion.reduced else MilkMotion.enter, easing = MilkMotion.EaseOut)) +
+                    if (reduced) EnterTransition.None else expandVertically(tween(MilkMotion.enter, easing = MilkMotion.EaseOut)),
+                exit = fadeOut(tween(if (reduced) MilkMotion.reduced else MilkMotion.exit, easing = MilkMotion.EaseOut)) +
+                    if (reduced) ExitTransition.None else shrinkVertically(tween(MilkMotion.exit, easing = MilkMotion.EaseOut)),
+            ) {
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -2614,7 +2703,13 @@ private fun Composer(
             }
 
             // @ 提及补全:同样贴在输入框上方,列出可引用的附件
-            if (mentionQuery != null && mentionCandidates.isNotEmpty()) {
+            AnimatedVisibility(
+                visible = mentionQuery != null && mentionCandidates.isNotEmpty(),
+                enter = fadeIn(tween(if (reduced) MilkMotion.reduced else MilkMotion.enter, easing = MilkMotion.EaseOut)) +
+                    if (reduced) EnterTransition.None else expandVertically(tween(MilkMotion.enter, easing = MilkMotion.EaseOut)),
+                exit = fadeOut(tween(if (reduced) MilkMotion.reduced else MilkMotion.exit, easing = MilkMotion.EaseOut)) +
+                    if (reduced) ExitTransition.None else shrinkVertically(tween(MilkMotion.exit, easing = MilkMotion.EaseOut)),
+            ) {
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -2721,23 +2816,40 @@ private fun Composer(
                             visualSize = 32.dp,
                             iconSize = 17.dp,
                         )
-                        MilkIconButton(
-                            imageVector = MilkIcons.AttachClip,
-                            contentDescription = if (attachOpen) "收起附件菜单" else "添加附件",
-                            onClick = {
-                                attachOpen = !attachOpen
-                                if (attachOpen) studioOpen = false
-                            },
-                            selected = attachOpen || state.draftAttachments.isNotEmpty(),
-                            tint = if (state.draftAttachments.isNotEmpty() || attachOpen) {
-                                cs.primary
-                            } else {
-                                cs.onSurfaceVariant
-                            },
-                            touchSize = 40.dp,
-                            visualSize = 32.dp,
-                            iconSize = 17.dp,
-                        )
+                        Box {
+                            MilkIconButton(
+                                imageVector = MilkIcons.AttachClip,
+                                contentDescription = if (attachOpen) "收起附件菜单" else "添加附件",
+                                onClick = {
+                                    attachOpen = !attachOpen
+                                    if (attachOpen) studioOpen = false
+                                },
+                                selected = attachOpen || state.draftAttachments.isNotEmpty(),
+                                tint = if (state.draftAttachments.isNotEmpty() || attachOpen) {
+                                    cs.primary
+                                } else {
+                                    cs.onSurfaceVariant
+                                },
+                                touchSize = 40.dp,
+                                visualSize = 32.dp,
+                                iconSize = 17.dp,
+                            )
+                            AttachmentFloatingMenu(
+                                expanded = attachOpen,
+                                state = state,
+                                pageIds = pageIds,
+                                onDismiss = { attachOpen = false },
+                                onSnipToAttachment = {
+                                    attachOpen = false
+                                    onSnipToAttachment()
+                                },
+                                onPreviewDraft = { draft ->
+                                    attachOpen = false
+                                    preview = draft.toPreviewTarget(pageIds)
+                                },
+                                anchorHeight = 46.dp,
+                            )
+                        }
                     }
                 },
                 trailing = {
@@ -2752,39 +2864,34 @@ private fun Composer(
                             iconSize = 17.dp,
                         )
                     } else {
-                        MilkIconButton(
-                            imageVector = MilkIcons.Send,
-                            contentDescription = "发送",
-                            onClick = {
-                                studioOpen = false
-                                attachOpen = false
-                                agent.send()
-                            },
-                            enabled = canSend,
-                            selected = canSend,
-                            tint = if (canSend) cs.primary else cs.onSurfaceVariant,
-                            touchSize = 40.dp,
-                            visualSize = 32.dp,
-                            iconSize = 17.dp,
-                        )
+                        Box(
+                            Modifier
+                                .size(40.dp)
+                                .softClickable(enabled = canSend) {
+                                    studioOpen = false
+                                    attachOpen = false
+                                    agent.send()
+                                }
+                                .semantics { contentDescription = "发送" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(if (canSend) cs.primary else cs.surfaceVariant.copy(alpha = 0.65f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = MilkIcons.Send,
+                                    contentDescription = null,
+                                    tint = if (canSend) cs.onPrimary else cs.onSurfaceVariant.copy(alpha = 0.42f),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
                     }
                 },
-            )
-
-            AttachmentFloatingMenu(
-                expanded = attachOpen,
-                state = state,
-                pageIds = pageIds,
-                onDismiss = { attachOpen = false },
-                onSnipToAttachment = {
-                    attachOpen = false
-                    onSnipToAttachment()
-                },
-                onPreviewDraft = { draft ->
-                    attachOpen = false
-                    preview = draft.toPreviewTarget(pageIds)
-                },
-                anchorHeight = 56.dp,
             )
         }
         MilkToast(

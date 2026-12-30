@@ -21,6 +21,7 @@ val DotLight = Color(0xFFD5D7DD)         // 纸面点阵
 // ---- 纯黑深色底(OLED) ----
 val PaperBlack = Color(0xFF000000)
 val SurfaceBlack = Color(0xFF121316)
+val SurfaceElevatedBlack = Color(0xFF1C1E24)
 val ChromeBlack = Color(0xFF0B0C0E)
 val LineBlack = Color(0xFF24262B)
 
@@ -40,6 +41,15 @@ val DotDark = Color(0xFF282A30)
 // ---- 语义表面 / 浮层(第二代统一 token) ----
 /** 暗色模式下的抬升表面:分段滑块 / 悬浮胶囊底,比 SurfaceDark 再亮一阶 */
 val SurfaceElevatedDark = Color(0xFF282B32)
+/** 中性第三语义色(替代 M3 默认粉紫 tertiary,避免学习卡片与组件串色) */
+val TertiaryLight = Color(0xFF475569)
+val TertiaryDark = Color(0xFF94A3B8)
+/** 开关关闭轨道底色 */
+val SwitchOffTrackLight = Color(0xFFD9DCE3)
+val SwitchOffTrackDark = Color(0xFF343842)
+/** 图表/示意图温纸底色(学习卡片与预览共用) */
+val DiagramPaperLight = Color(0xFFFAF9F5)
+val DiagramPaperDark = Color(0xFFEAE8E1)
 /** hairline 分隔线(比 outline 更克制,仅用于层次暗示) */
 val DividerLight = Color(0xFFE8EAEE)
 val DividerDark = Color(0xFF2A2D34)
@@ -49,6 +59,8 @@ val OverlaySurfaceDark = Color(0xF22A2D34)
 val OverlayBorderDark = Color(0x2EFFFFFF)
 val OverlayText = Color(0xFFF4F5F7)
 val OverlayMuted = Color(0xFFB4BAC5)
+/** 深色浮层上的危险图标/文字前景(在 OverlaySurfaceLight/Dark 上对比度 >6.5:1) */
+val OverlayErrorDark = Color(0xFFF08A80)
 /** 框选遮罩:压暗画布但保留纸面可辨 */
 val ScrimCanvas = Color(0x8C0E0F14)
 /** 纸面固有边界与墨色(封面/纸样恒亮,不随主题反转) */

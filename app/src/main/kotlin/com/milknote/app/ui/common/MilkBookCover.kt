@@ -29,16 +29,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.milknote.app.ui.theme.LocalMilkDark
 import com.milknote.app.ui.theme.LocalMilkMotion
 import com.milknote.app.ui.theme.MilkMotion
+import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkText
 import com.milknote.app.ui.theme.PaperBorder
 import com.milknote.app.ui.theme.PaperInk
@@ -50,8 +50,8 @@ import com.milknote.notes.model.PAPER_KINDS
 val BookCoverShape = RoundedCornerShape(
     topStart = 4.dp,
     bottomStart = 4.dp,
-    topEnd = 12.dp,
-    bottomEnd = 12.dp,
+    topEnd = MilkRadius.lg,
+    bottomEnd = MilkRadius.lg,
 )
 
 /**
@@ -109,32 +109,44 @@ fun MilkBookCover(
                 color = PaperInk,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 14.dp, top = 20.dp),
-            )
-            Text(
-                text = PAPER_KINDS.firstOrNull { it.first == paper }?.second.orEmpty(),
-                style = MilkText.micro,
-                color = PaperMeta,
-                maxLines = 1,
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 24.dp, bottom = 10.dp),
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 14.dp, top = if (pinned) 28.dp else 20.dp),
             )
+            if (!isPdf) {
+                Text(
+                    text = PAPER_KINDS.firstOrNull { it.first == paper }?.second.orEmpty(),
+                    style = MilkText.micro,
+                    color = PaperMeta,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 24.dp, end = 48.dp, bottom = 10.dp),
+                )
+            }
         }
 
-        // 书脊 + 2dp 压痕暗线
+        // 书脊 + 2dp 压痕暗线 + 1dp 折痕受光边
         Box(
             Modifier
                 .align(Alignment.CenterStart)
                 .fillMaxHeight()
-                .width(11.dp)
-                .background(cover)
+                .width(12.dp)
                 .drawBehind {
-                    val crease = 2.dp.toPx()
+                    val spineW = 11.dp.toPx()
+                    val creaseW = 2.dp.toPx()
+                    val sheenW = 1.dp.toPx()
+                    drawRect(cover, topLeft = Offset.Zero, size = Size(spineW, size.height))
                     drawRect(
                         color = Color.Black.copy(alpha = 0.14f),
-                        topLeft = Offset(size.width - crease, 0f),
-                        size = Size(crease, size.height),
+                        topLeft = Offset(spineW - creaseW, 0f),
+                        size = Size(creaseW, size.height),
+                    )
+                    drawRect(
+                        color = Color.White.copy(alpha = 0.24f),
+                        topLeft = Offset(spineW, 0f),
+                        size = Size(sheenW, size.height),
                     )
                 },
         )
@@ -160,12 +172,14 @@ fun MilkBookCover(
             }
         }
 
-        // PDF:右上折角 + 右下淡印标识
+        // PDF:随纸色派生的右上折角 + 左下角清晰徽标(不与右下「…」冲突)
         if (isPdf) {
+            val foldSurface = lerp(paperColor, PaperInk, 0.08f)
+            val cornerShade = lerp(paperColor, PaperInk, 0.16f)
             Canvas(
                 Modifier
                     .align(Alignment.TopEnd)
-                    .size(26.dp),
+                    .size(24.dp),
             ) {
                 val fold = Path().apply {
                     moveTo(0f, 0f)
@@ -173,25 +187,43 @@ fun MilkBookCover(
                     lineTo(0f, size.height)
                     close()
                 }
-                drawPath(fold, Color(0xFFE5E7EB))
+                drawPath(fold, foldSurface)
                 val corner = Path().apply {
                     moveTo(0f, 0f)
                     lineTo(size.width, 0f)
                     lineTo(size.width, size.height)
                     close()
                 }
-                drawPath(corner, Color(0xFFD1D5DB))
+                drawPath(corner, cornerShade)
             }
-            Text(
-                "PDF",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                color = RedPen.copy(alpha = 0.75f),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 42.dp, bottom = 10.dp),
-            )
+            if (thumbnail != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 18.dp, bottom = 8.dp)
+                        .clip(RoundedCornerShape(MilkRadius.xs))
+                        .background(paperColor.copy(alpha = 0.90f))
+                        .border(0.5.dp, PaperBorder, RoundedCornerShape(MilkRadius.xs))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        "PDF",
+                        style = MilkText.monoMicro.copy(fontWeight = FontWeight.Bold),
+                        color = RedPen,
+                        maxLines = 1,
+                    )
+                }
+            } else {
+                Text(
+                    "PDF",
+                    style = MilkText.monoMicro.copy(fontWeight = FontWeight.Bold),
+                    color = RedPen.copy(alpha = 0.82f),
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 24.dp, bottom = 10.dp),
+                )
+            }
         }
 
         if (overlay != null) {

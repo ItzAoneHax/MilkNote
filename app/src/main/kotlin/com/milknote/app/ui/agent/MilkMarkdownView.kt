@@ -67,6 +67,7 @@ import com.milknote.app.ui.common.MilkInlineAction
 import com.milknote.app.ui.common.MilkInlineTone
 import com.milknote.app.ui.common.MilkStatusBadge
 import com.milknote.app.ui.common.MilkStatusTone
+import com.milknote.app.ui.common.MilkSurfaceGroup
 import com.milknote.app.ui.theme.LocalMilkDark
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
@@ -237,46 +238,45 @@ private fun MilkMarkdownBlock(
 @Composable
 private fun PendingVisualCard(block: MarkdownLite.Block.PendingVisual) {
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(MilkRadius.lg)
-    val label = when (block.kind) {
-        MarkdownLite.VisualKind.QUIZ -> "正在生成测验…"
-        MarkdownLite.VisualKind.STEPS -> "正在生成分步图…"
-        MarkdownLite.VisualKind.CHART -> "正在生成图表…"
-        MarkdownLite.VisualKind.DIAGRAM -> "正在生成示意图…"
-        MarkdownLite.VisualKind.LESSON -> "正在生成课程页…"
-        MarkdownLite.VisualKind.STATS -> "正在生成学情报告…"
-        MarkdownLite.VisualKind.INTERACTIVE -> "正在生成交互实验…"
-        MarkdownLite.VisualKind.PLOT -> "正在生成函数图像…"
-        MarkdownLite.VisualKind.CARDS -> "正在生成卡片…"
-        MarkdownLite.VisualKind.DERIVATION -> "正在生成推导链…"
+    val (icon, label) = when (block.kind) {
+        MarkdownLite.VisualKind.QUIZ -> MilkIcons.CheckBoxChecked to "正在生成测验…"
+        MarkdownLite.VisualKind.STEPS -> MilkIcons.Play to "正在生成分步图…"
+        MarkdownLite.VisualKind.CHART -> MilkIcons.Blocks to "正在生成图表…"
+        MarkdownLite.VisualKind.DIAGRAM -> MilkIcons.Shapes to "正在生成示意图…"
+        MarkdownLite.VisualKind.LESSON -> MilkIcons.Book to "正在生成课程页…"
+        MarkdownLite.VisualKind.STATS -> MilkIcons.PulseDiag to "正在生成学情报告…"
+        MarkdownLite.VisualKind.INTERACTIVE -> MilkIcons.Sliders to "正在生成交互实验…"
+        MarkdownLite.VisualKind.PLOT -> MilkIcons.FunctionGraph to "正在生成函数图像…"
+        MarkdownLite.VisualKind.CARDS -> MilkIcons.Cards to "正在生成卡片…"
+        MarkdownLite.VisualKind.DERIVATION -> MilkIcons.ListBullet to "正在生成推导链…"
     }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .border(1.dp, cs.outline.copy(alpha = 0.55f), shape)
-            .background(cs.surfaceVariant.copy(alpha = 0.35f))
-            .padding(MilkSpace.md),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = MilkIcons.Shapes,
-            contentDescription = null,
-            tint = cs.primary,
-            modifier = Modifier.size(18.dp),
-        )
-        Spacer(Modifier.width(MilkSpace.sm))
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MilkText.label, color = cs.onSurface)
-            Text(
-                text = block.title?.takeIf { it.isNotBlank() } ?: "内容生成完成后显示交互卡片",
-                style = MilkText.monoMicro,
-                color = cs.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+    MilkSurfaceGroup {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(MilkSpace.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = cs.primary,
+                modifier = Modifier.size(18.dp),
             )
+            Spacer(Modifier.width(MilkSpace.sm))
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MilkText.label, color = cs.onSurface)
+                Text(
+                    text = block.title?.takeIf { it.isNotBlank() } ?: "内容生成完成后显示交互卡片",
+                    style = MilkText.monoMicro,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(MilkSpace.xs))
+            MilkStatusBadge(text = "生成中", tone = MilkStatusTone.ACCENT, mono = true)
         }
-        MilkStatusBadge(text = "生成中", tone = MilkStatusTone.ACCENT, mono = true)
     }
 }
 
@@ -540,7 +540,11 @@ private fun TableBlock(block: MarkdownLite.Block.Table, actions: MarkdownActions
                 .clip(shape)
                 .border(1.dp, cs.outline.copy(alpha = 0.65f), shape),
         ) {
-            Row(Modifier.background(cs.surfaceVariant.copy(alpha = if (dark) 0.55f else 0.7f))) {
+            Row(
+                Modifier
+                    .height(IntrinsicSize.Min)
+                    .background(cs.surfaceVariant.copy(alpha = if (dark) 0.55f else 0.7f)),
+            ) {
                 block.headers.forEachIndexed { idx, cell ->
                     TableCell(
                         spans = cell,
@@ -566,7 +570,7 @@ private fun TableBlock(block: MarkdownLite.Block.Table, actions: MarkdownActions
                 } else {
                     Color.Transparent
                 }
-                Row(Modifier.background(shade)) {
+                Row(Modifier.height(IntrinsicSize.Min).background(shade)) {
                     block.headers.indices.forEach { idx ->
                         TableCell(
                             spans = row.getOrNull(idx).orEmpty(),
@@ -604,6 +608,7 @@ private fun TableCell(
     Box(
         Modifier
             .width(widthDp.dp)
+            .fillMaxHeight()
             .then(
                 if (onSort == null) Modifier else Modifier
                     .clickable(onClickLabel = "排序", onClick = onSort)
@@ -756,50 +761,18 @@ private fun GeneratedDocumentCard(
     doc: MarkdownLite.Block.GeneratedDocument,
     actions: MarkdownActions,
 ) {
-    val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(MilkRadius.lg)
     val lines = remember(doc.content) { if (doc.content.isEmpty()) 0 else doc.content.count { it == '\n' } + 1 }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .border(1.dp, cs.outline.copy(alpha = 0.75f), shape)
-            .background(cs.surface)
-            .padding(MilkSpace.md),
+    StudyCardShell(
+        icon = MilkIcons.Article,
+        title = doc.title,
+        badgeText = when (doc.type) {
+            MarkdownLite.GeneratedDocType.MARKDOWN -> "MD"
+            MarkdownLite.GeneratedDocType.TEXT -> "TXT"
+            MarkdownLite.GeneratedDocType.LATEX -> "LaTeX"
+        },
+        badgeTone = MilkStatusTone.ACCENT,
+        subtitle = "$lines 行 · ${doc.content.length} 字符",
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = MilkIcons.Article,
-                contentDescription = null,
-                tint = cs.primary,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(MilkSpace.sm))
-            Text(
-                text = doc.title,
-                style = MilkText.rowTitle,
-                color = cs.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(MilkSpace.xs))
-            MilkStatusBadge(
-                text = when (doc.type) {
-                    MarkdownLite.GeneratedDocType.MARKDOWN -> "MD"
-                    MarkdownLite.GeneratedDocType.TEXT -> "TXT"
-                    MarkdownLite.GeneratedDocType.LATEX -> "LaTeX"
-                },
-                tone = MilkStatusTone.ACCENT,
-                mono = true,
-            )
-        }
-        Spacer(Modifier.height(MilkSpace.xxs))
-        Text(
-            text = "$lines 行 · ${doc.content.length} 字符",
-            style = MilkText.monoMeta,
-            color = cs.onSurfaceVariant,
-        )
         if (actions.onPreviewDocument != null || actions.onSaveDocumentToNotes != null ||
             actions.onSaveDocumentCard != null || actions.onExportDocument != null
         ) {

@@ -48,4 +48,29 @@ class ColorContrastTest {
         assertTrue(ratio(ConsoleAccent, ConsoleBg) >= 4.5)
         assertTrue(ratio(ConsoleExport, ConsoleBg) >= 4.5)
     }
+
+    @Test
+    fun `深色浮层危险色与常规文字在亮暗浮层底上达到 4_5`() {
+        val overlayOnLight = OverlaySurfaceLight.compositeOver(PaperLight)
+        val overlayOnDark = OverlaySurfaceDark.compositeOver(SurfaceDark)
+        listOf(overlayOnLight, overlayOnDark).forEach { bg ->
+            assertTrue("OverlayText 对比不足", ratio(OverlayText, bg) >= 4.5)
+            assertTrue("OverlayErrorDark 对比不足", ratio(OverlayErrorDark, bg) >= 4.5)
+        }
+    }
+
+    @Test
+    fun `OLED 抬升表面与中性第三语义色达到 4_5`() {
+        assertTrue(ratio(InkDark, SurfaceElevatedBlack) >= 4.5)
+        assertTrue(ratio(MutedDark, SurfaceElevatedBlack) >= 4.5)
+        assertTrue(ratio(MutedDark, SurfaceElevatedDark) >= 4.5)
+        assertTrue(ratio(TertiaryLight, SurfaceLight) >= 4.5)
+        assertTrue(ratio(TertiaryDark, SurfaceElevatedDark) >= 4.5)
+        assertTrue(ratio(TertiaryDark, SurfaceElevatedBlack) >= 4.5)
+        assertTrue(ratio(GreenOk, SurfaceLight) >= 4.5)
+        assertTrue(ratio(GreenOkDark, SurfaceElevatedDark) >= 4.5)
+        assertTrue(ratio(GreenOkDark, SurfaceElevatedBlack) >= 4.5)
+        assertTrue(ratio(PaperInk, DiagramPaperLight) >= 4.5)
+        assertTrue(ratio(PaperInk, DiagramPaperDark) >= 4.5)
+    }
 }

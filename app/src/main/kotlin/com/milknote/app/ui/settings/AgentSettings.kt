@@ -1,6 +1,8 @@
 package com.milknote.app.ui.settings
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +25,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -38,10 +42,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.milknote.agent.ModelInfo
@@ -84,6 +90,10 @@ import com.milknote.app.ui.common.MilkSwitch
 import com.milknote.app.ui.common.MilkTextField
 import com.milknote.app.ui.common.protocolDisplayLabel
 import com.milknote.app.ui.common.protocolShortLabel
+import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkMotion
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
+import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
@@ -244,35 +254,26 @@ fun AgentBehaviorSettingsSection() {
     SettingsGroup {
         SettingsSectionHeader("会话总结", SUMMARY_DESCRIPTION)
         SettingsCard {
-            SettingsRow(
+            SettingsToggleRow(
                 title = "自动生成会话总结",
-                onClick = { agent.setSummaryConfig(cfg.copy(enabled = !cfg.enabled)) },
-                trailing = {
-                    MilkSwitch(
-                        checked = cfg.enabled,
-                        onChange = { agent.setSummaryConfig(cfg.copy(enabled = it)) },
-                    )
-                },
+                checked = cfg.enabled,
+                onChange = { agent.setSummaryConfig(cfg.copy(enabled = it)) },
             )
             Hairline()
-            SettingsRow(
+            AppearanceChoiceRow(
                 title = "总结用模型",
-                trailing = {
-                    MilkSegmented(
-                        options = SUMMARY_MODEL_MODES,
-                        selected = cfg.mode,
-                        label = ::summaryModeLabel,
-                        onSelect = { mode -> agent.setSummaryConfig(summaryConfigForMode(state, mode)) },
-                        compact = true,
-                        modifier = Modifier.width(176.dp),
-                    )
-                },
+                options = SUMMARY_MODEL_MODES,
+                selected = cfg.mode,
+                label = ::summaryModeLabel,
+                onSelect = { mode -> agent.setSummaryConfig(summaryConfigForMode(state, mode)) },
+                enabled = cfg.enabled,
             )
             if (cfg.mode == SummaryModelMode.CUSTOM) {
                 Hairline()
                 SettingsRow(
                     title = "默认总结模型",
                     subtitle = selectedProfile?.title ?: "未指定",
+                    enabled = cfg.enabled,
                     onClick = { showSummaryModelPicker = true },
                     trailing = { RowValue(selectedModel?.id ?: "—", mono = true) },
                 )
@@ -285,16 +286,11 @@ fun AgentBehaviorSettingsSection() {
     SettingsGroup {
         SettingsSectionHeader("附件与引用")
         SettingsCard {
-            SettingsRow(
+            SettingsToggleRow(
                 title = "上传附件时默认 @ 引用",
                 subtitle = ATTACHMENT_DESCRIPTION,
-                onClick = { agent.setAutoMentionAttachments(!state.autoMentionAttachments) },
-                trailing = {
-                    MilkSwitch(
-                        checked = state.autoMentionAttachments,
-                        onChange = { agent.setAutoMentionAttachments(it) },
-                    )
-                },
+                checked = state.autoMentionAttachments,
+                onChange = { agent.setAutoMentionAttachments(it) },
             )
         }
     }
@@ -500,48 +496,58 @@ private fun SummaryModelPickerPanel(
         Spacer(Modifier.height(MilkSpace.md))
 
         val needle = query.trim()
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(max = 440.dp)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            profiles.forEach { profile ->
-                val models = profile.models.filter {
-                    needle.isEmpty() || it.id.contains(needle, true) || it.displayName.contains(needle, true)
-                }
-                if (models.isEmpty()) return@forEach
-                MilkModelProviderHeader(
-                    title = profile.title,
-                    protocol = profile.protocol,
-                    trailingText = "${models.size} 模型",
-                )
-                Spacer(Modifier.height(MilkSpace.xxs))
-                MilkSurfaceGroup {
-                    models.forEachIndexed { index, model ->
-                        val selected = profile.id == selectedProfileId && model.id == selectedModelId
-                        if (index > 0) {
-                            val prevSelected = profile.id == selectedProfileId &&
-                                models[index - 1].id == selectedModelId
-                            MilkGroupItemDivider(
-                                visible = !selected && !prevSelected,
-                                startIndent = 44.dp,
+        val matchedGroups = profiles.mapNotNull { profile ->
+            val models = profile.models.filter {
+                needle.isEmpty() || it.id.contains(needle, true) || it.displayName.contains(needle, true)
+            }
+            if (models.isEmpty()) null else profile to models
+        }
+        if (matchedGroups.isEmpty()) {
+            MilkEmptyState(
+                title = "未找到匹配的模型",
+                description = "换一个模型 id 或显示名关键词试试",
+                icon = MilkIcons.SearchOff,
+            )
+        } else {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 440.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                matchedGroups.forEach { (profile, models) ->
+                    MilkModelProviderHeader(
+                        title = profile.title,
+                        protocol = profile.protocol,
+                        trailingText = "${models.size} 模型",
+                    )
+                    Spacer(Modifier.height(MilkSpace.xxs))
+                    MilkSurfaceGroup {
+                        models.forEachIndexed { index, model ->
+                            val selected = profile.id == selectedProfileId && model.id == selectedModelId
+                            if (index > 0) {
+                                val prevSelected = profile.id == selectedProfileId &&
+                                    models[index - 1].id == selectedModelId
+                                MilkGroupItemDivider(
+                                    visible = !selected && !prevSelected,
+                                    startIndent = 44.dp,
+                                )
+                            }
+                            MilkModelSelectRow(
+                                displayName = model.displayName.ifBlank { model.id },
+                                modelId = model.id,
+                                selected = selected,
+                                protocol = model.protocol ?: profile.protocol,
+                                protocolOverridden = model.protocol != null,
+                                vision = model.vision,
+                                contextWindowK = model.contextWindowK,
+                                showVisionBadge = true,
+                                onClick = { onPick(profile, model) },
                             )
                         }
-                        MilkModelSelectRow(
-                            displayName = model.displayName.ifBlank { model.id },
-                            modelId = model.id,
-                            selected = selected,
-                            protocol = model.protocol ?: profile.protocol,
-                            protocolOverridden = model.protocol != null,
-                            vision = model.vision,
-                            contextWindowK = model.contextWindowK,
-                            showVisionBadge = true,
-                            onClick = { onPick(profile, model) },
-                        )
                     }
+                    Spacer(Modifier.height(MilkSpace.sm))
                 }
-                Spacer(Modifier.height(MilkSpace.sm))
             }
         }
     }
@@ -574,18 +580,27 @@ private fun ProviderCard(
     onApplyFetched: (List<ModelInfo>) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val reduced = LocalMilkMotion.current
+    val chevronAngle by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = if (reduced) snap() else MilkMotion.uiSpring(),
+        label = "providerChevron",
+    )
     SettingsCard(
-        modifier = Modifier.animateContentSize(tween(200)),
-        borderColor = if (active) cs.primary.copy(alpha = 0.3f) else cs.outline,
-        containerColor = if (active) cs.primary.copy(alpha = 0.05f) else cs.surface,
+        modifier = Modifier.animateContentSize(
+            if (reduced) snap() else tween(MilkMotion.enter, easing = MilkMotion.EaseOut),
+        ),
+        borderColor = if (active) cs.primary.copy(alpha = if (dark) 0.45f else 0.35f) else cs.outline,
+        containerColor = if (active) lerp(cs.surface, cs.primary, if (dark) 0.08f else 0.04f) else cs.surface,
     ) {
-        // ---- 标题行:状态点 | 名称 | 协议徽标 | 缺 Key | 模型数 | ▸/▾ ----
+        // ---- 双行标题头:名称独享第一行不被窄屏压扁,协议/模型数/缺 Key 落在次行 ----
         Row(
             Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onToggleExpand)
-                .heightIn(min = 56.dp)
-                .padding(start = 16.dp, end = 6.dp),
+                .heightIn(min = 60.dp)
+                .padding(start = MilkSpace.lg, end = MilkSpace.xs, top = MilkSpace.sm, bottom = MilkSpace.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -593,38 +608,50 @@ private fun ProviderCard(
                     .size(9.dp)
                     .clip(CircleShape)
                     .background(if (active) cs.primary else Color.Transparent)
-                    .border(1.dp, if (active) cs.primary else cs.outline, CircleShape),
+                    .border(1.5.dp, if (active) cs.primary else cs.outline, CircleShape),
             )
-            Spacer(Modifier.width(10.dp))
-            // 名称独占剩余宽度:长名字省略号收缩,徽标与计数永不被挤走
-            Text(
-                profile.title,
-                style = MilkText.rowTitle,
-                color = cs.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(MilkSpace.sm))
-            MilkProtocolBadge(profile.protocol, short = true)
-            if (!hasKey) {
-                Spacer(Modifier.width(MilkSpace.xs))
-                MilkStatusBadge(text = "缺 Key", tone = MilkStatusTone.DANGER)
+            Spacer(Modifier.width(MilkSpace.md))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MilkSpace.xxs)) {
+                Text(
+                    profile.title,
+                    style = MilkText.rowTitle,
+                    color = cs.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MilkProtocolBadge(profile.protocol, short = true)
+                    Text(
+                        text = "${profile.models.size} 模型",
+                        style = MilkText.monoMicro,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                    if (!hasKey) {
+                        MilkStatusBadge(text = "缺 Key", tone = MilkStatusTone.DANGER)
+                    }
+                }
             }
-            Spacer(Modifier.width(MilkSpace.sm))
-            Text(
-                text = "${profile.models.size} 模型",
-                style = MilkText.monoMicro,
-                color = cs.onSurfaceVariant,
-                maxLines = 1,
-                textAlign = TextAlign.End,
-                modifier = Modifier.widthIn(min = 52.dp),
-            )
-            MilkIconButton(
-                imageVector = if (expanded) MilkIcons.ChevronDown else MilkIcons.ChevronRight,
-                contentDescription = if (expanded) "收起 Provider" else "展开 Provider",
-                onClick = onToggleExpand,
-            )
+            Spacer(Modifier.width(MilkSpace.xs))
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(MilkRadius.sm))
+                    .clickable(role = Role.Button, onClick = onToggleExpand),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = MilkIcons.ChevronRight,
+                    contentDescription = if (expanded) "收起 Provider" else "展开 Provider",
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .graphicsLayer { rotationZ = chevronAngle },
+                )
+            }
         }
 
         if (expanded) {
@@ -664,10 +691,10 @@ private fun ProviderCard(
             )
             testLine?.let { line ->
                 Hairline()
-                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = MilkSpace.sm)) {
-                    if (line.startsWith("鉴权可达")) {
-                        StatusLine(line, tone = StatusTone.OK)
-                    } else {
+                if (line.startsWith("鉴权可达")) {
+                    StatusLine(line, tone = StatusTone.OK)
+                } else {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = MilkSpace.lg, vertical = MilkSpace.sm)) {
                         // 失败原文不截断:展开详情可读完整响应体,一键复制去提工单
                         MilkExpandableErrorBox(title = "连接失败", detail = line)
                     }
@@ -847,9 +874,9 @@ private fun ModelCatalogSection(
     var newModelId by remember { mutableStateOf("") }
 
     Column {
-        // ---- 目录头:模型 · N + 拉取列表 + 添加 ----
+        // ---- 目录头:模型 · N + 拉取列表 + 添加(与下方输入框右缘 16dp 严格齐平) ----
         Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+            Modifier.fillMaxWidth().padding(horizontal = MilkSpace.lg, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -886,8 +913,9 @@ private fun ModelCatalogSection(
                     if (newModelId.isNotBlank()) {
                         onAddModel(newModelId.trim())
                         newModelId = ""
+                        fetchState = null
                     } else {
-                        fetchState = fetchState ?: FetchState.Adding
+                        fetchState = if (fetchState is FetchState.Adding) null else FetchState.Adding
                     }
                 },
                 icon = MilkIcons.Add,
@@ -971,7 +999,7 @@ private sealed interface FetchState {
     data class Failed(val message: String) : FetchState
 }
 
-/** 拉取候选勾选器:搜索 + 复选(默认勾选已配置 id;OpenRouter 元数据标视觉) */
+/** 拉取候选勾选器:以独立 MilkCenterPanel 呈现,避免卡片套卡片和嵌套纵向滚动冲突 */
 @Composable
 private fun FetchPicker(
     current: List<ModelInfo>,
@@ -981,137 +1009,137 @@ private fun FetchPicker(
 ) {
     var query by remember { mutableStateOf("") }
     val configured = remember(candidates) { current.map { it.id }.toSet() }
-    // 勾选集:已配置的默认勾上(harness pickedByDefault)
     var picked by remember(candidates) {
         mutableStateOf(candidates.filter { it.id in configured }.map { it.id }.toSet())
     }
     val cs = MaterialTheme.colorScheme
-    Box(Modifier.fillMaxWidth().padding(horizontal = MilkSpace.sm, vertical = MilkSpace.xs)) {
-        MilkSurfaceGroup(Modifier.padding(MilkSpace.xs)) {
-            Column(Modifier.fillMaxWidth().padding(MilkSpace.md)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "端点返回 ${candidates.size} 个模型",
-                        style = MilkText.caption,
-                        color = cs.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        "已选 ${picked.size}",
-                        style = MilkText.monoMicro,
-                        color = cs.primary,
-                    )
-                }
-                Spacer(Modifier.height(MilkSpace.sm))
-                MilkTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = "搜索模型 id…",
-                    leading = {
-                        Icon(
-                            MilkIcons.Search,
-                            contentDescription = null,
-                            tint = cs.onSurfaceVariant,
-                            modifier = Modifier.size(17.dp),
-                        )
-                    },
-                    onClear = { query = "" },
+    MilkCenterPanel(
+        title = "选择拉取的模型",
+        subtitle = "端点返回 ${candidates.size} 个模型 · 已选 ${picked.size}",
+        onDismiss = onCancel,
+        maxWidth = 540.dp,
+        maxHeight = 620.dp,
+        footer = {
+            Spacer(Modifier.weight(1f))
+            MilkButton(
+                label = "取消",
+                onClick = onCancel,
+                variant = MilkButtonVariant.SECONDARY,
+                size = MilkButtonSize.SMALL,
+            )
+            Spacer(Modifier.width(MilkSpace.sm))
+            MilkButton(
+                label = "应用所选",
+                onClick = {
+                    val kept = current.filter { it.id in picked }
+                    val fresh = candidates.filter { it.id in picked && current.none { cur -> cur.id == it.id } }
+                    onApply(kept + fresh)
+                },
+                size = MilkButtonSize.SMALL,
+            )
+        },
+    ) {
+        Spacer(Modifier.height(MilkSpace.sm))
+        MilkTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = "搜索模型 id…",
+            leading = {
+                Icon(
+                    MilkIcons.Search,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier.size(17.dp),
                 )
-                Spacer(Modifier.height(MilkSpace.sm))
-
-                val filtered = remember(candidates, query) {
-                    candidates.filter { query.isBlank() || it.id.contains(query, true) }
-                }
-                LazyColumn(Modifier.fillMaxWidth().height(240.dp)) {
-                    items(filtered, key = { it.id }) { c ->
-                        val checked = c.id in picked
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { picked = if (checked) picked - c.id else picked + c.id }
-                                .heightIn(min = 44.dp)
-                                .padding(horizontal = MilkSpace.xxs),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(16.dp)
-                                    .clip(RoundedCornerShape(MilkRadius.xs - 1.dp))
-                                    .background(if (checked) cs.primary else Color.Transparent)
-                                    .border(
-                                        1.dp,
-                                        if (checked) cs.primary else cs.outline,
-                                        RoundedCornerShape(MilkRadius.xs - 1.dp),
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (checked) {
-                                    Icon(
-                                        MilkIcons.Check,
-                                        contentDescription = null,
-                                        tint = cs.onPrimary,
-                                        modifier = Modifier.size(12.dp),
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    c.displayName.ifBlank { c.id },
-                                    style = MilkText.rowTitle,
-                                    color = cs.onBackground,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (c.displayName.isNotBlank() && c.displayName != c.id) {
-                                    Text(
-                                        c.id,
-                                        style = MilkText.monoMicro,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.width(MilkSpace.sm))
-                            c.protocol?.let { protocol ->
-                                MilkProtocolBadge(protocol, overridden = true, short = true)
-                                Spacer(Modifier.width(MilkSpace.xxs))
-                            }
-                            MilkStatusBadge(
-                                text = if (c.vision) "视觉" else "纯文本",
-                                tone = if (c.vision) MilkStatusTone.ACCENT else MilkStatusTone.NEUTRAL,
+            },
+            onClear = { query = "" },
+        )
+        Spacer(Modifier.height(MilkSpace.sm))
+        val filtered = remember(candidates, query) {
+            candidates.filter { query.isBlank() || it.id.contains(query, true) || it.displayName.contains(query, true) }
+        }
+        if (filtered.isEmpty()) {
+            MilkEmptyState(
+                title = "未找到匹配的模型",
+                description = "换一个模型 id 关键词试试",
+                icon = MilkIcons.SearchOff,
+            )
+        } else {
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                items(filtered, key = { it.id }) { c ->
+                    val checked = c.id in picked
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(MilkRadius.sm))
+                            .toggleable(
+                                value = checked,
+                                role = Role.Checkbox,
+                                onValueChange = { picked = if (it) picked + c.id else picked - c.id },
                             )
-                            if (c.contextWindowK > 0) {
-                                Spacer(Modifier.width(MilkSpace.xs))
-                                Text(
-                                    "${c.contextWindowK}k",
-                                    style = MilkText.monoMicro,
-                                    color = cs.onSurfaceVariant,
-                                    maxLines = 1,
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = MilkSpace.sm, vertical = MilkSpace.xxs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(16.dp)
+                                .clip(RoundedCornerShape(MilkRadius.xs - 1.dp))
+                                .background(if (checked) cs.primary else Color.Transparent)
+                                .border(
+                                    1.dp,
+                                    if (checked) cs.primary else cs.outline,
+                                    RoundedCornerShape(MilkRadius.xs - 1.dp),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (checked) {
+                                Icon(
+                                    MilkIcons.Check,
+                                    contentDescription = null,
+                                    tint = cs.onPrimary,
+                                    modifier = Modifier.size(12.dp),
                                 )
                             }
                         }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                c.displayName.ifBlank { c.id },
+                                style = MilkText.rowTitle,
+                                color = cs.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (c.displayName.isNotBlank() && c.displayName != c.id) {
+                                Text(
+                                    c.id,
+                                    style = MilkText.monoMicro,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(MilkSpace.sm))
+                        c.protocol?.let { protocol ->
+                            MilkProtocolBadge(protocol, overridden = true, short = true)
+                            Spacer(Modifier.width(MilkSpace.xxs))
+                        }
+                        MilkStatusBadge(
+                            text = if (c.vision) "视觉" else "纯文本",
+                            tone = if (c.vision) MilkStatusTone.ACCENT else MilkStatusTone.NEUTRAL,
+                        )
+                        if (c.contextWindowK > 0) {
+                            Spacer(Modifier.width(MilkSpace.xs))
+                            Text(
+                                "${c.contextWindowK}k",
+                                style = MilkText.monoMicro,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
                     }
-                }
-                Spacer(Modifier.height(MilkSpace.sm))
-                Row(horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs)) {
-                    MilkButton(
-                        label = "应用所选",
-                        onClick = {
-                            // 已配置行保留原声明(用户调过的档位不被拉取覆盖);勾选的新行按候选进表
-                            val kept = current.filter { it.id in picked }
-                            val fresh = candidates.filter { it.id in picked && current.none { cur -> cur.id == it.id } }
-                            onApply(kept + fresh)
-                        },
-                        size = MilkButtonSize.SMALL,
-                    )
-                    MilkButton(
-                        label = "取消",
-                        onClick = onCancel,
-                        variant = MilkButtonVariant.SECONDARY,
-                        size = MilkButtonSize.SMALL,
-                    )
                 }
             }
         }
@@ -1135,37 +1163,66 @@ private fun ModelRow(
     onUpdateProtocol: (Protocol?) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val reduced = LocalMilkMotion.current
     var name by remember(model.displayName) { mutableStateOf(model.displayName) }
     var ctx by remember(model.contextWindowK) { mutableStateOf(if (model.contextWindowK > 0) model.contextWindowK.toString() else "") }
     var out by remember(model.maxTokensK) { mutableStateOf(if (model.maxTokensK > 0) model.maxTokensK.toString() else "") }
     val levels = remember(model.thinkingLevels) { ThinkingDispatchUI.parse(model.thinkingLevels) }
     val effectiveProtocol = model.protocol ?: profileProtocol
+    val chevronAngle by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = if (reduced) snap() else MilkMotion.uiSpring(),
+        label = "modelChevron",
+    )
+    val origCtx = if (model.contextWindowK > 0) model.contextWindowK.toString() else ""
+    val origOut = if (model.maxTokensK > 0) model.maxTokensK.toString() else ""
+    val fieldsDirty = name != model.displayName || ctx != origCtx || out != origOut
 
-    Column(Modifier.fillMaxWidth().animateContentSize(tween(200))) {
-        // ---- 折叠行:默认点 | 显示名 + id/思考 | 协议 + 纯文本 + 容量 | ▸ | 删 ----
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .animateContentSize(
+                if (reduced) snap() else tween(MilkMotion.enter, easing = MilkMotion.EaseOut),
+            ),
+    ) {
+        // ---- 双行折叠行:48dp 默认单选点 | 名称 + 次行徽标/元信息 | 48dp 展开箭头 ----
         Row(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(MilkRadius.sm))
                 .clickable(onClick = onToggle)
-                .heightIn(min = 56.dp)
-                .padding(horizontal = MilkSpace.xs),
+                .heightIn(min = 58.dp)
+                .padding(horizontal = MilkSpace.xxs, vertical = MilkSpace.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                Modifier.size(44.dp).clickable(enabled = model.vision, onClick = onSelectDefault),
+                Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .selectable(
+                        selected = isDefault,
+                        enabled = model.vision,
+                        role = Role.RadioButton,
+                        onClick = onSelectDefault,
+                    )
+                    .alpha(if (model.vision) 1f else 0.35f),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
                     Modifier
                         .size(16.dp)
                         .clip(CircleShape)
-                        .background(if (isDefault) cs.primary else Color.Transparent, CircleShape)
-                        .border(1.dp, if (isDefault) cs.primary else cs.outline, CircleShape),
-                )
+                        .border(1.5.dp, if (isDefault) cs.primary else cs.outline, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isDefault) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(cs.primary))
+                    }
+                }
             }
-            Spacer(Modifier.width(MilkSpace.sm))
-            Column(Modifier.weight(1f)) {
+            Spacer(Modifier.width(MilkSpace.xs))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MilkSpace.xxs)) {
                 Text(
                     model.displayName.ifBlank { model.id },
                     style = MilkText.rowTitle,
@@ -1173,66 +1230,74 @@ private fun ModelRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val meta = buildList {
-                    if (model.displayName.isNotBlank() && model.displayName != model.id) add(model.id)
-                    if (levels.isNotEmpty()) {
-                        add("思考 " + levels.joinToString("/") { ThinkingDispatchUI.label(it) })
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs),
+                    verticalArrangement = Arrangement.spacedBy(MilkSpace.xxs),
+                ) {
+                    MilkProtocolBadge(effectiveProtocol, overridden = model.protocol != null, short = true)
+                    if (!model.vision) {
+                        MilkStatusBadge(text = "纯文本", tone = MilkStatusTone.DANGER)
                     }
-                    if (model.visionSource == VisionSource.DECLARED.name) add("已声明图片")
-                }
-                if (meta.isNotEmpty()) {
-                    Text(
-                        meta.joinToString(" · "),
-                        style = MilkText.monoMicro,
-                        color = cs.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (model.contextWindowK > 0) {
+                        Text(
+                            text = "${model.contextWindowK}k",
+                            style = MilkText.monoMicro,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                        )
+                    }
+                    val meta = buildList {
+                        if (model.displayName.isNotBlank() && model.displayName != model.id) add(model.id)
+                        if (levels.isNotEmpty()) {
+                            add("思考 " + levels.joinToString("/") { ThinkingDispatchUI.label(it) })
+                        }
+                        if (model.visionSource == VisionSource.DECLARED.name) add("已声明图片")
+                    }
+                    if (meta.isNotEmpty()) {
+                        Text(
+                            meta.joinToString(" · "),
+                            style = MilkText.monoMicro,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                        )
+                    }
                 }
             }
-            Spacer(Modifier.width(MilkSpace.xs))
-            MilkProtocolBadge(effectiveProtocol, overridden = model.protocol != null, short = true)
-            if (!model.vision) {
-                Spacer(Modifier.width(MilkSpace.xxs))
-                MilkStatusBadge(text = "纯文本", tone = MilkStatusTone.DANGER)
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(MilkRadius.sm))
+                    .clickable(role = Role.Button, onClick = onToggle),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = MilkIcons.ChevronRight,
+                    contentDescription = if (expanded) "收起模型设置" else "展开模型设置",
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .graphicsLayer { rotationZ = chevronAngle },
+                )
             }
-            Spacer(Modifier.width(MilkSpace.xs))
-            Text(
-                text = if (model.contextWindowK > 0) "${model.contextWindowK}k" else "—",
-                style = MilkText.monoMicro,
-                color = cs.onSurfaceVariant,
-                maxLines = 1,
-                textAlign = TextAlign.End,
-                modifier = Modifier.widthIn(min = 40.dp),
-            )
-            MilkIconButton(
-                imageVector = if (expanded) MilkIcons.ChevronDown else MilkIcons.ChevronRight,
-                contentDescription = if (expanded) "收起模型设置" else "展开模型设置",
-                onClick = onToggle,
-                touchSize = 40.dp,
-                visualSize = 32.dp,
-                iconSize = 17.dp,
-            )
-            MilkIconButton(
-                imageVector = MilkIcons.Close,
-                contentDescription = "删除模型",
-                onClick = onRemove,
-                touchSize = 40.dp,
-                visualSize = 32.dp,
-                iconSize = 17.dp,
-            )
         }
 
-        // ---- 展开区:显示名 / 聊天流形式 / 输入类型 / 思考档位声明 / 容量 ----
+        // ---- 展开区:浅色/深色内嵌质感面 + 显示名 / 协议 / 输入类型 / 思考档位 / 容量 + 底栏 ----
         if (expanded) {
+            val insetShape = RoundedCornerShape(MilkRadius.md)
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp)
-                    .padding(bottom = MilkSpace.sm),
+                    .padding(horizontal = MilkSpace.sm)
+                    .padding(bottom = MilkSpace.sm)
+                    .clip(insetShape)
+                    .background(if (dark) LocalMilkSurfaceElevated.current.copy(alpha = 0.65f) else cs.surfaceVariant.copy(alpha = 0.45f))
+                    .border(0.75.dp, cs.outline.copy(alpha = 0.7f), insetShape)
+                    .padding(MilkSpace.md),
                 verticalArrangement = Arrangement.spacedBy(MilkSpace.sm),
             ) {
-                Spacer(Modifier.height(MilkSpace.xxs))
                 MilkTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -1301,9 +1366,20 @@ private fun ModelRow(
                     CapacityField("上下文 k tok", ctx) { ctx = it }
                     CapacityField("最大输出 k tok", out) { out = it }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MilkInlineAction(
+                        label = "删除模型",
+                        icon = MilkIcons.Trash,
+                        tone = MilkInlineTone.DANGER,
+                        onClick = onRemove,
+                    )
                     MilkButton(
                         label = "保存",
+                        enabled = fieldsDirty,
                         onClick = {
                             onUpdate(name.ifBlank { null }, null, null, ctx.toIntOrNull(), out.toIntOrNull())
                         },
@@ -1364,6 +1440,8 @@ private fun AddProviderDialog(
         },
     ) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            MilkSectionLabel("服务预设")
+            Spacer(Modifier.height(MilkSpace.xs))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(MilkSpace.xs),
                 verticalArrangement = Arrangement.spacedBy(MilkSpace.xxs),
@@ -1387,7 +1465,9 @@ private fun AddProviderDialog(
                     )
                 }
             }
-            Spacer(Modifier.height(MilkSpace.lg))
+            Spacer(Modifier.height(MilkSpace.md))
+            MilkSectionLabel("默认聊天流形式")
+            Spacer(Modifier.height(MilkSpace.xs))
             // 协议三选一:下方常驻端点预览,切换协议不会让表单高低跳
             MilkProtocolPicker(
                 selected = protocol,
@@ -1402,7 +1482,7 @@ private fun AddProviderDialog(
                 placeholder = "如 智谱 GLM",
                 onClear = { title = "" },
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(MilkSpace.sm))
             MilkTextField(
                 value = baseUrl,
                 onValueChange = { baseUrl = it },
@@ -1411,7 +1491,7 @@ private fun AddProviderDialog(
                 mono = true,
                 onClear = { baseUrl = "" },
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(MilkSpace.sm))
             MilkTextField(
                 value = key,
                 onValueChange = { key = it },
@@ -1419,6 +1499,7 @@ private fun AddProviderDialog(
                 placeholder = "sk-…",
                 mono = true,
                 mask = true,
+                onClear = { key = "" },
             )
             Spacer(Modifier.height(MilkSpace.sm))
             Text(

@@ -1,9 +1,16 @@
 package com.milknote.app.ui.agent
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +27,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -34,23 +40,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.milknote.app.diagram.DiagramPreview
 import com.milknote.app.diagram.DiagramPreviewResult
+import com.milknote.app.ui.common.MilkHairlineDivider
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkInlineAction
 import com.milknote.app.ui.common.MilkInlineTone
-import com.milknote.app.ui.common.MilkStatusBadge
 import com.milknote.app.ui.common.MilkStatusTone
 import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkMotion
 import com.milknote.app.ui.theme.LocalMilkWarning
+import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
@@ -72,7 +78,7 @@ internal fun DiagramCard(
 ) {
     val cs = MaterialTheme.colorScheme
     val dark = LocalMilkDark.current
-    val shape = RoundedCornerShape(MilkRadius.lg)
+    val reduced = LocalMilkMotion.current
     val clipboard = LocalClipboardManager.current
     var copied by remember(block.svg) { mutableStateOf(false) }
     var showSource by remember(block.svg) { mutableStateOf(false) }
@@ -104,46 +110,16 @@ internal fun DiagramCard(
         }
     }
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .border(1.dp, cs.outline.copy(alpha = 0.75f), shape)
-            .background(cs.surface)
-            .padding(MilkSpace.md),
+    StudyCardShell(
+        icon = MilkIcons.Shapes,
+        title = block.title?.takeIf { it.isNotBlank() } ?: "示意图",
+        badgeText = if (block.style.equals("ink", ignoreCase = true)) "墨线" else "线稿",
+        badgeTone = MilkStatusTone.ACCENT,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = MilkIcons.Shapes,
-                contentDescription = null,
-                tint = cs.primary,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(MilkSpace.sm))
-            Text(
-                text = block.title?.takeIf { it.isNotBlank() } ?: "示意图",
-                style = MilkText.rowTitle,
-                color = cs.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(MilkSpace.xs))
-            MilkStatusBadge(
-                text = if (block.style.equals("ink", ignoreCase = true)) "墨线" else "线稿",
-                tone = MilkStatusTone.ACCENT,
-                mono = true,
-            )
-        }
-
         when (val current = state) {
             DiagramCardState.Loading -> {
                 Spacer(Modifier.height(MilkSpace.sm))
-                Text(
-                    "正在绘图…",
-                    style = MilkText.caption,
-                    color = cs.onSurfaceVariant,
-                )
+                StudyCardLoadingSkeleton("正在绘图…")
             }
 
             is DiagramCardState.Failed -> {
@@ -178,15 +154,7 @@ internal fun DiagramCard(
                 val rendered = current.result.rendered
                 Spacer(Modifier.height(MilkSpace.sm))
                 if (current.bitmap != null) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(MilkRadius.md))
-                            .background(DiagramPaper)
-                            .border(1.dp, cs.outline.copy(alpha = 0.35f), RoundedCornerShape(MilkRadius.md))
-                            .padding(MilkSpace.sm),
-                        contentAlignment = Alignment.Center,
-                    ) {
+                    DiagramPaperFrame {
                         Image(
                             bitmap = current.bitmap,
                             contentDescription = block.title ?: "示意图预览",
@@ -261,24 +229,32 @@ internal fun DiagramCard(
             )
         }
 
-        if (showSource) {
-            Spacer(Modifier.height(MilkSpace.sm))
-            HorizontalDivider(color = cs.outline.copy(alpha = 0.5f))
-            Spacer(Modifier.height(MilkSpace.xs))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 200.dp)
-                    .clip(RoundedCornerShape(MilkRadius.sm))
-                    .background(cs.surfaceVariant.copy(alpha = if (dark) 0.3f else 0.45f))
-                    .verticalScroll(rememberScrollState())
-                    .padding(MilkSpace.sm),
-            ) {
-                Text(
-                    text = block.svg,
-                    style = MilkText.monoBody,
-                    color = cs.onSurface,
-                )
+        AnimatedVisibility(
+            visible = showSource,
+            enter = fadeIn(tween(if (reduced) MilkMotion.reduced else MilkMotion.color, easing = MilkMotion.EaseOut)) +
+                if (reduced) EnterTransition.None else expandVertically(tween(MilkMotion.enter, easing = MilkMotion.EaseOut)),
+            exit = fadeOut(tween(if (reduced) MilkMotion.reduced else MilkMotion.exit, easing = MilkMotion.EaseOut)) +
+                if (reduced) ExitTransition.None else shrinkVertically(tween(MilkMotion.exit, easing = MilkMotion.EaseOut)),
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                Spacer(Modifier.height(MilkSpace.sm))
+                MilkHairlineDivider()
+                Spacer(Modifier.height(MilkSpace.xs))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 200.dp)
+                        .clip(RoundedCornerShape(MilkRadius.sm))
+                        .background(cs.surfaceVariant.copy(alpha = if (dark) 0.3f else 0.45f))
+                        .verticalScroll(rememberScrollState())
+                        .padding(MilkSpace.sm),
+                ) {
+                    Text(
+                        text = block.svg,
+                        style = MilkText.monoBody,
+                        color = cs.onSurface,
+                    )
+                }
             }
         }
     }
@@ -289,6 +265,3 @@ private sealed interface DiagramCardState {
     data class Failed(val result: DiagramPreviewResult) : DiagramCardState
     data class Ready(val result: DiagramPreviewResult, val bitmap: ImageBitmap?) : DiagramCardState
 }
-
-/** 示意图始终按纸色衬托透明底;深色主题也保持浅纸,避免深底看不清墨线。 */
-private val DiagramPaper = Color(0xFFFAF9F5)

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -37,16 +38,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.milknote.app.ui.common.MilkActionPanel
@@ -56,7 +62,8 @@ import com.milknote.app.ui.common.MilkPanelAction
 import com.milknote.app.ui.common.MilkSegmented
 import com.milknote.app.ui.common.dashedBorder
 import com.milknote.app.ui.common.milkGlassRim
-import com.milknote.app.ui.common.softShadow
+import com.milknote.app.ui.common.softClickable
+import com.milknote.app.ui.theme.LocalMilkWriterPaper
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
@@ -84,6 +91,9 @@ internal fun WriterPageRail(
     modifier: Modifier = Modifier,
 ) {
     val nb = state.notebook
+    val cs = MaterialTheme.colorScheme
+    val paperFallback = LocalMilkWriterPaper.current
+    val haptic = LocalHapticFeedback.current
     val listState = rememberLazyListState()
     var menuPageId by remember { mutableStateOf<String?>(null) }
     var clearTarget by remember { mutableStateOf<String?>(null) }
@@ -172,6 +182,7 @@ internal fun WriterPageRail(
                                 .pointerInput(page.pageId) {
                                     detectDragGesturesAfterLongPress(
                                         onDragStart = { pos ->
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                             dragAccumulator.value = Offset.Zero
                                             dragPageId = page.pageId
                                             dragOrigin = thumbOrigin
@@ -181,7 +192,11 @@ internal fun WriterPageRail(
                                             change.consume()
                                             dragAccumulator.value += amount
                                             dragPosition = dragOrigin + dragAccumulator.value
-                                            hoveredIndex = hoverIndexAt(dragPosition)
+                                            val nextHover = hoverIndexAt(dragPosition)
+                                            if (nextHover != hoveredIndex && nextHover >= 0) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            hoveredIndex = nextHover
                                         },
                                         onDragEnd = {
                                             val target = hoverIndexAt(dragPosition)
@@ -204,7 +219,7 @@ internal fun WriterPageRail(
                                 Modifier
                                     .fillMaxWidth()
                                     .aspectRatio(pageAspect)
-                                    .background(MaterialTheme.colorScheme.surface)
+                                    .background(paperFallback)
                                     .then(Modifier.graphicsLayer { alpha = if (dragging) 0.35f else 1f }),
                             ) {
                                 val bmp = thumbs[page.pageId]
@@ -216,10 +231,19 @@ internal fun WriterPageRail(
                                         contentScale = ContentScale.Crop,
                                     )
                                 }
+                                if (active) {
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.CenterStart)
+                                            .fillMaxHeight()
+                                            .width(3.dp)
+                                            .background(cs.primary),
+                                    )
+                                }
                                 Box(
                                     Modifier
                                         .align(Alignment.BottomEnd)
-                                        .size(48.dp)
+                                        .size(36.dp)
                                         .clickable { menuPageId = page.pageId }
                                         .testTag("writer-page-more-${page.pageId}"),
                                     contentAlignment = Alignment.Center,
@@ -228,26 +252,46 @@ internal fun WriterPageRail(
                                         Modifier
                                             .size(26.dp)
                                             .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.90f))
-                                            .border(0.5.dp, MaterialTheme.colorScheme.outline, CircleShape),
+                                            .background(cs.surface.copy(alpha = 0.92f))
+                                            .border(0.5.dp, cs.outline, CircleShape),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(
                                             MilkIcons.MoreDots,
                                             "第 ${index + 1} 页操作",
-                                            modifier = Modifier.size(18.dp),
-                                            tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = if (active) cs.primary else cs.onSurfaceVariant,
                                         )
                                     }
                                 }
                             }
-                            Text(
-                                if (index == 0) "1-封面" else "${index + 1}",
-                                style = MilkText.monoMeta,
-                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                            )
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(if (active) cs.primary.copy(alpha = 0.08f) else Color.Transparent)
+                                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "${index + 1}",
+                                    style = MilkText.monoMeta,
+                                    color = if (active) cs.primary else cs.onSurface,
+                                    textAlign = TextAlign.Center,
+                                )
+                                if (index == 0) {
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        "封面",
+                                        style = MilkText.micro,
+                                        color = if (active) cs.primary else cs.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .clip(PillShape)
+                                            .background((if (active) cs.primary else cs.onSurfaceVariant).copy(alpha = 0.12f))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                     if (rows[rowIndex].size == 1) Spacer(Modifier.weight(1f))
@@ -259,19 +303,19 @@ internal fun WriterPageRail(
                     Modifier
                         .fillMaxWidth()
                         .height(56.dp)
-                        .dashedBorder(MaterialTheme.colorScheme.outline, 1.5.dp, cornerRadius = MilkRadius.md)
+                        .dashedBorder(cs.outline, 1.5.dp, cornerRadius = MilkRadius.md)
                         .clip(RoundedCornerShape(MilkRadius.md))
-                        .clickable { onNewPage(state.currentPageId) }
+                        .softClickable { onNewPage(state.currentPageId) }
                         .testTag("writer-rail-new-page")
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(MilkIcons.Add, null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(MilkIcons.Add, null, modifier = Modifier.size(18.dp), tint = cs.onSurfaceVariant)
                     Spacer(Modifier.width(8.dp))
                     Text(
                         "新建页面",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MilkText.bodyMedium,
+                        color = cs.onSurfaceVariant,
                     )
                 }
             }
@@ -283,6 +327,7 @@ internal fun WriterPageRail(
             val spec = nb?.pageSpec(pid)
             val aspect = if (spec != null) spec.widthMm / spec.heightMm else 0.707f
             val ghostWidth = 130.dp
+            val ghostShape = RoundedCornerShape(MilkRadius.sm)
             Box(
                 Modifier
                     .offset {
@@ -292,10 +337,9 @@ internal fun WriterPageRail(
                         )
                     }
                     .width(ghostWidth)
-                    .softShadow(10.dp, RoundedCornerShape(MilkRadius.sm))
-                    .clip(RoundedCornerShape(MilkRadius.sm))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(MilkRadius.sm)),
+                    .graphicsLayer { scaleX = 1.04f; scaleY = 1.04f }
+                    .milkGlassRim(ghostShape, elevation = 12.dp)
+                    .border(1.5.dp, cs.primary, ghostShape),
             ) {
                 thumbs[pid]?.let {
                     Image(
@@ -331,6 +375,7 @@ internal fun WriterPageRail(
                 "将清除本页内容；清除会写入撤销记录，打开该页后可撤销恢复。图片资产文件保留。"
             },
             confirmLabel = "清除页面",
+            icon = MilkIcons.ClearSweep,
             onConfirm = { clearTarget = null; onClearPage(pageId) },
             onDismiss = { clearTarget = null },
         )
@@ -341,6 +386,7 @@ internal fun WriterPageRail(
             message = "将删除该页的页面文件和内容，图片资产文件保留。此操作无法撤销。" +
                 if (state.pages.size <= 1) "删除后会新建一张空白页。" else "",
             confirmLabel = "删除页面",
+            icon = MilkIcons.Trash,
             onConfirm = { deleteTarget = null; onDeletePage(pageId) },
             onDismiss = { deleteTarget = null },
         )
@@ -466,18 +512,31 @@ internal fun WriterOutlineRail(
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(MilkRadius.sm))
-                            .background(if (active) cs.primary.copy(alpha = 0.10f) else androidx.compose.ui.graphics.Color.Transparent)
-                            .clickable { onSwitch(pageId) }
-                            .defaultMinSize(minHeight = 40.dp)
+                            .background(if (active) cs.primary.copy(alpha = 0.10f) else Color.Transparent)
+                            .selectable(selected = active, role = Role.Tab, onClick = { onSwitch(pageId) })
+                            .defaultMinSize(minHeight = 48.dp)
                             .padding(horizontal = MilkSpace.md, vertical = MilkSpace.xs),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (active) {
+                            Box(
+                                Modifier
+                                    .width(3.dp)
+                                    .height(18.dp)
+                                    .clip(PillShape)
+                                    .background(cs.primary),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
                         Text(
                             title,
                             style = if (active) MilkText.bodyMedium else MilkText.body,
                             color = if (active) cs.primary else cs.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
+                        Spacer(Modifier.width(MilkSpace.sm))
                         Text(
                             "${index + 1}",
                             style = MilkText.monoMeta,

@@ -40,7 +40,15 @@ internal object MarkdownHtmlRenderer {
     private val MATH_FENCE = DOLLAR + DOLLAR
 
     /** 完整 Markdown + LaTeX 预览页(可滚动 WebView 用) */
-    fun renderFullHtml(markdown: String, dark: Boolean, fontScale: Float = 1f): String {
+    fun renderFullHtml(
+        markdown: String,
+        dark: Boolean,
+        fontScale: Float = 1f,
+        accentHex: String? = null,
+        pageHex: String? = null,
+        surfaceHex: String? = null,
+        lineHex: String? = null,
+    ): String {
         val scale = if (fontScale.isFinite() && fontScale > 0f) fontScale else 1f
         val body = StringBuilder()
         renderBlocks(MarkdownLite.parse(markdown), body, dark, 0)
@@ -49,7 +57,7 @@ internal object MarkdownHtmlRenderer {
         sb.append("<meta charset=\"utf-8\">")
         sb.append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no\">")
         sb.append("<link rel=\"stylesheet\" href=\"").append(KATEX_CSS).append("\">")
-        sb.append("<style>").append(baseCss(dark, scale)).append("</style>")
+        sb.append("<style>").append(baseCss(dark, scale, accentHex, pageHex, surfaceHex, lineHex)).append("</style>")
         sb.append("</head><body class=\"").append(if (dark) "dark" else "light").append("\">")
         sb.append("<div id=\"content\" class=\"milk\">").append(body).append("</div>")
         sb.append("<script src=\"").append(KATEX_JS).append("\"></script>")
@@ -406,13 +414,20 @@ internal object MarkdownHtmlRenderer {
 
     // ---------------- 样式与脚本 ----------------
 
-    private fun baseCss(dark: Boolean, fontScale: Float): String {
-        val page = if (dark) DARK_PAGE else LIGHT_PAGE
+    private fun baseCss(
+        dark: Boolean,
+        fontScale: Float,
+        accentHex: String? = null,
+        pageHex: String? = null,
+        surfaceHex: String? = null,
+        lineHex: String? = null,
+    ): String {
+        val page = pageHex ?: if (dark) DARK_PAGE else LIGHT_PAGE
         val ink = if (dark) DARK_INK else LIGHT_INK
         val muted = if (dark) DARK_MUTED else LIGHT_MUTED
-        val line = if (dark) DARK_LINE else LIGHT_LINE
-        val surface = if (dark) DARK_SURFACE else LIGHT_SURFACE
-        val accent = if (dark) DARK_ACCENT else LIGHT_ACCENT
+        val line = lineHex ?: if (dark) DARK_LINE else LIGHT_LINE
+        val surface = surfaceHex ?: if (dark) DARK_SURFACE else LIGHT_SURFACE
+        val accent = accentHex ?: if (dark) DARK_ACCENT else LIGHT_ACCENT
         val strong = String.format(Locale.US, "%.2f", fontScale)
         fun px(base: Float) = String.format(Locale.US, "%.2fpx", base * fontScale)
         return StringBuilder(2048).apply {

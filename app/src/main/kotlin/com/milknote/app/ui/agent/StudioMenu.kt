@@ -1,5 +1,7 @@
 package com.milknote.app.ui.agent
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -8,12 +10,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,10 +22,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.milknote.app.ui.common.MilkCenterPanel
+import com.milknote.app.ui.common.MilkIconBadge
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.softClickable
+import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
@@ -58,11 +62,18 @@ internal val studioActions by lazy {
 
 @Composable
 internal fun StudioMenu(onDismiss: () -> Unit, onChoose: (StudioAction) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val tileBg = if (dark) LocalMilkSurfaceElevated.current.copy(alpha = 0.72f) else cs.surfaceVariant.copy(alpha = 0.35f)
+    val tileShape = RoundedCornerShape(MilkRadius.md)
     MilkCenterPanel(title = "创作", onDismiss = onDismiss, maxWidth = 540.dp) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val itemWidth = 142.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val itemWidth = 148.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
             val columns = (maxWidth / itemWidth).toInt().coerceIn(1, 3)
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(MilkSpace.xs),
+            ) {
                 studioActions.chunked(columns).forEach { row ->
                     Row(
                         Modifier.fillMaxWidth(),
@@ -70,14 +81,30 @@ internal fun StudioMenu(onDismiss: () -> Unit, onChoose: (StudioAction) -> Unit)
                     ) {
                         row.forEach { item ->
                             Row(
-                                Modifier.weight(1f).clip(RoundedCornerShape(MilkRadius.md))
-                                    .softClickable { onChoose(item) }.heightIn(min = 48.dp)
+                                Modifier
+                                    .weight(1f)
+                                    .clip(tileShape)
+                                    .background(tileBg)
+                                    .border(1.dp, cs.outline.copy(alpha = 0.55f), tileShape)
+                                    .softClickable { onChoose(item) }
+                                    .heightIn(min = 52.dp)
                                     .padding(horizontal = MilkSpace.sm, vertical = MilkSpace.xs),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(item.icon, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.primary)
+                                MilkIconBadge(
+                                    icon = item.icon,
+                                    boxSize = 32.dp,
+                                    iconSize = 17.dp,
+                                    tint = cs.primary,
+                                )
                                 Spacer(Modifier.width(MilkSpace.sm))
-                                Text(item.title, style = MilkText.rowTitle, color = MaterialTheme.colorScheme.onSurface)
+                                Text(
+                                    item.title,
+                                    style = MilkText.rowTitle,
+                                    color = cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                         repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }

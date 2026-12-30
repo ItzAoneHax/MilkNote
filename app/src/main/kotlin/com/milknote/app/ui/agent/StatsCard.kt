@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -41,15 +39,16 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.milknote.app.agent.LearningState
 import com.milknote.app.agent.LearningStore
 import com.milknote.app.agent.MilkReportBuilder
 import com.milknote.app.di.ServiceLocator
 import com.milknote.app.diagram.DiagramPreview
+import com.milknote.app.ui.common.MilkHairlineDivider
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkStatusBadge
 import com.milknote.app.ui.common.MilkStatusTone
+import com.milknote.app.ui.theme.LocalMilkSuccess
 import com.milknote.app.ui.theme.LocalMilkWarning
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
@@ -69,7 +68,6 @@ internal fun StatsCard(
     store: LearningStore = ServiceLocator.learningStore,
 ) {
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(MilkRadius.lg)
     val doc = remember(block.source, block.title, block.course, block.quiz, block.show) {
         StatsDsl.parse(block.source, block.title, block.course, block.quiz, block.show)
     }
@@ -83,47 +81,16 @@ internal fun StatsCard(
     val report = remember(doc, state) { MilkReportBuilder.build(doc, state) }
     val show = doc.show
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .border(1.dp, cs.outline.copy(alpha = 0.75f), shape)
-            .background(cs.surface)
-            .padding(MilkSpace.md),
+    StudyCardShell(
+        icon = MilkIcons.PulseDiag,
+        title = report.title,
+        badgeText = if (report.hasData) "${report.attempts} 次" else "无记录",
+        badgeTone = if (report.hasData) MilkStatusTone.ACCENT else MilkStatusTone.NEUTRAL,
+        subtitle = "课程 ${report.courseId}" + if (report.quizId.isNotBlank()) " · ${report.quizId}" else "",
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = MilkIcons.Blocks,
-                contentDescription = null,
-                tint = cs.primary,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(MilkSpace.sm))
-            Text(
-                text = report.title,
-                style = MilkText.rowTitle,
-                color = cs.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(MilkSpace.xs))
-            MilkStatusBadge(
-                text = if (report.hasData) "${report.attempts} 次" else "无记录",
-                tone = if (report.hasData) MilkStatusTone.ACCENT else MilkStatusTone.NEUTRAL,
-                mono = true,
-            )
-        }
-        Spacer(Modifier.height(MilkSpace.xxs))
-        Text(
-            text = "课程 ${report.courseId}" + if (report.quizId.isNotBlank()) " · ${report.quizId}" else "",
-            style = MilkText.monoMeta,
-            color = cs.onSurfaceVariant,
-        )
-
         if (!loaded) {
             Spacer(Modifier.height(MilkSpace.sm))
-            Text("正在读取作答记录…", style = MilkText.caption, color = cs.onSurfaceVariant)
+            StudyCardLoadingSkeleton("正在读取作答记录…")
         } else if (!report.hasData) {
             Spacer(Modifier.height(MilkSpace.sm))
             EmptyStats()
@@ -218,7 +185,7 @@ private fun ScoreRow(report: StatsReport) {
     Row(verticalAlignment = Alignment.Bottom) {
         Text(
             text = report.score.toString(),
-            style = MilkText.pageTitle.copy(fontSize = 32.sp, lineHeight = 38.sp),
+            style = MilkText.heroMetric,
             color = cs.primary,
         )
         Text(
@@ -245,7 +212,7 @@ private fun ScoreRow(report: StatsReport) {
 private fun SectionTitle(text: String) {
     val cs = MaterialTheme.colorScheme
     Spacer(Modifier.height(MilkSpace.sm))
-    HorizontalDivider(color = cs.outline.copy(alpha = 0.35f))
+    MilkHairlineDivider()
     Spacer(Modifier.height(MilkSpace.xs))
     Text(text, style = MilkText.label, color = cs.onSurface)
     Spacer(Modifier.height(MilkSpace.xs))
@@ -254,8 +221,9 @@ private fun SectionTitle(text: String) {
 @Composable
 private fun GridCell(cell: StatsGridCell) {
     val cs = MaterialTheme.colorScheme
+    val success = LocalMilkSuccess.current
     val color = when (cell.state) {
-        StatsGridState.CORRECT -> cs.primary
+        StatsGridState.CORRECT -> success
         StatsGridState.WRONG -> cs.error
         StatsGridState.UNANSWERED -> cs.onSurfaceVariant
     }
@@ -284,13 +252,14 @@ private fun GridCell(cell: StatsGridCell) {
 @Composable
 private fun AccuracyBar(fraction: Float) {
     val cs = MaterialTheme.colorScheme
+    val success = LocalMilkSuccess.current
     val safe = fraction.coerceIn(0f, 1f)
     Box(
         Modifier
             .fillMaxWidth()
             .height(5.dp)
             .clip(RoundedCornerShape(MilkRadius.pill))
-            .background(cs.outline.copy(alpha = 0.25f)),
+            .background(cs.outline.copy(alpha = 0.28f)),
     ) {
         Box(
             Modifier
@@ -299,8 +268,8 @@ private fun AccuracyBar(fraction: Float) {
                 .clip(RoundedCornerShape(MilkRadius.pill))
                 .background(
                     when {
-                        safe >= 0.8f -> cs.primary
-                        safe >= 0.6f -> cs.tertiary
+                        safe >= 0.8f -> success
+                        safe >= 0.6f -> cs.primary
                         else -> LocalMilkWarning.current
                     },
                 ),
@@ -331,11 +300,13 @@ private fun StatLine(name: String, correct: Int, total: Int) {
 @Composable
 private fun EmptyStats() {
     val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(MilkRadius.md)
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(MilkRadius.md))
-            .background(cs.surfaceVariant.copy(alpha = 0.35f))
+            .clip(shape)
+            .background(cs.surfaceVariant.copy(alpha = 0.32f))
+            .border(1.dp, cs.outline.copy(alpha = 0.45f), shape)
             .padding(MilkSpace.md),
     ) {
         Text("暂无作答记录", style = MilkText.bodyMedium, color = cs.onSurface)
@@ -369,17 +340,17 @@ private fun TrendChart(report: StatsReport) {
         }
     }
     if (bitmap != null) {
-        Image(
-            bitmap = bitmap!!,
-            contentDescription = "历次成绩趋势",
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 160.dp)
-                .clip(RoundedCornerShape(MilkRadius.md))
-                .background(Color(0xFFFAF9F5)),
-            contentScale = ContentScale.Fit,
-        )
+        DiagramPaperFrame {
+            Image(
+                bitmap = bitmap!!,
+                contentDescription = "历次成绩趋势",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 160.dp),
+                contentScale = ContentScale.Fit,
+            )
+        }
     } else {
-        Text("趋势图生成中…", style = MilkText.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        StudyCardLoadingSkeleton("趋势图生成中…")
     }
 }

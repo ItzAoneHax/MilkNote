@@ -158,6 +158,25 @@ object MilkText {
         fontFeatureSettings = TabularNumbers,
     )
 
+    /** 统计主指标(正确率/得分大数字):tnum 表格数字 + 收紧字距 */
+    val heroMetric = TextStyle(
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 32.sp,
+        lineHeight = 38.sp,
+        letterSpacing = (-0.6).sp,
+        fontFeatureSettings = TabularNumbers,
+    )
+
+    /** 等宽大计时/读数(录音时长/音频播放):tnum 表格数字 + 足量行高防大字号裁切 */
+    val monoDisplay = TextStyle(
+        fontFamily = Mono,
+        fontWeight = FontWeight.Medium,
+        fontSize = 28.sp,
+        lineHeight = 36.sp,
+        letterSpacing = (-0.4).sp,
+        fontFeatureSettings = TabularNumbers,
+    )
+
     /** 眉标:与 [MilkEyebrow] 完全一致 */
     val eyebrow: TextStyle get() = MilkEyebrow
 }

@@ -37,8 +37,12 @@ import com.milknote.app.di.ServiceLocator
 import com.milknote.app.ui.common.MilkCenterPanel
 import com.milknote.app.ui.common.MilkEmptyState
 import com.milknote.app.ui.common.MilkFilterChip
+import com.milknote.app.ui.common.MilkHairlineDivider
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkSectionLabel
+import com.milknote.app.ui.common.softClickable
+import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkSurfaceElevated
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
@@ -120,10 +124,11 @@ internal fun MaterialLibraryPanel(
                     description = "导入图片或插入胶带 / 贴纸后，会保留在这里",
                 )
             }
-            materials.forEach { item ->
+            materials.forEachIndexed { index, item ->
+                if (index > 0) MilkHairlineDivider()
                 Row(
                     Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
-                        .clickable {
+                        .softClickable {
                             val kind = when {
                                 item.file.name.startsWith("tape-") -> PageImageKind.TAPE
                                 item.file.name.startsWith("sticker-") -> PageImageKind.STICKER
@@ -142,16 +147,18 @@ internal fun MaterialLibraryPanel(
     }
 }
 
-/** 素材动作按钮:淡灰圆角块 + 可选图标,48dp 命中 */
+/** 素材动作按钮:暗色抬升面 + hairline + 48dp 命中 */
 @Composable
 private fun MaterialAction(label: String, icon: ImageVector?, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val dark = LocalMilkDark.current
+    val bg = if (dark) LocalMilkSurfaceElevated.current else cs.surfaceVariant.copy(alpha = 0.6f)
     Row(
         Modifier
             .clip(RoundedCornerShape(MilkRadius.lg))
-            .background(cs.surfaceVariant.copy(alpha = 0.6f))
+            .background(bg)
             .border(1.dp, cs.outline.copy(alpha = 0.8f), RoundedCornerShape(MilkRadius.lg))
-            .clickable(onClick = onClick)
+            .softClickable(onClick = onClick)
             .defaultMinSize(minHeight = 48.dp)
             .padding(horizontal = MilkSpace.lg),
         verticalAlignment = Alignment.CenterVertically,

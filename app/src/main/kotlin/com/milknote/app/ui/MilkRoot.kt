@@ -9,7 +9,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -391,12 +394,14 @@ fun MilkRoot() {
             // ⌘K 命令面板(顶层):高频键盘动作,零动画瞬开瞬关(Raycast / Emil 原则)——
             // 100+/天 的快捷键不该等 200ms 的浮层入场;scrim 也不给按压灰层与波纹。
             if (showPalette) {
-                Box(
+                BoxWithConstraints(
                     Modifier
                         .fillMaxSize()
-                        .background(com.milknote.app.ui.theme.MilkScrim),
+                        .background(com.milknote.app.ui.theme.MilkScrim)
+                        .imePadding(),
                     contentAlignment = Alignment.TopCenter,
                 ) {
+                    val topOffset = if (maxHeight < 480.dp) 20.dp else 80.dp
                     Box(
                         Modifier.matchParentSize().clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -404,7 +409,7 @@ fun MilkRoot() {
                         ) { showPalette = false },
                     )
                     MilkInputArea { paletteInputArea ->
-                        Box(Modifier.padding(top = 96.dp)) {
+                        Box(Modifier.statusBarsPadding().padding(top = topOffset, bottom = 16.dp)) {
                             CommandPalette(
                                 items = paletteItems,
                                 onDismiss = { showPalette = false },

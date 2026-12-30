@@ -1,9 +1,16 @@
 package com.milknote.app.ui.agent
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +27,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -31,18 +37,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.collectAsState
+import com.milknote.app.ui.common.MilkHairlineDivider
 import com.milknote.app.ui.common.MilkSegmented
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.milknote.app.agent.LearningStore
 import com.milknote.app.diagram.DiagramPreview
@@ -50,10 +55,11 @@ import com.milknote.app.diagram.RenderedDiagram
 import com.milknote.app.ui.common.MilkIcons
 import com.milknote.app.ui.common.MilkInlineAction
 import com.milknote.app.ui.common.MilkInlineTone
-import com.milknote.app.ui.common.MilkStatusBadge
 import com.milknote.app.ui.common.MilkStatusTone
 import com.milknote.app.ui.theme.LocalMilkDark
+import com.milknote.app.ui.theme.LocalMilkMotion
 import com.milknote.app.ui.theme.LocalMilkWarning
+import com.milknote.app.ui.theme.MilkMotion
 import com.milknote.app.ui.theme.MilkRadius
 import com.milknote.app.ui.theme.MilkSpace
 import com.milknote.app.ui.theme.MilkText
@@ -76,7 +82,7 @@ internal fun ChartCard(
 ) {
     val cs = MaterialTheme.colorScheme
     val dark = LocalMilkDark.current
-    val shape = RoundedCornerShape(MilkRadius.lg)
+    val reduced = LocalMilkMotion.current
     val clipboard = LocalClipboardManager.current
     var copied by remember(block.source) { mutableStateOf(false) }
     var showSource by remember(block.source) { mutableStateOf(false) }
@@ -164,34 +170,12 @@ internal fun ChartCard(
     val readyState = state as? ChartCardState.Ready
     val insertEnabled = readyState != null && !doc.hasError
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .border(1.dp, cs.outline.copy(alpha = 0.75f), shape)
-            .background(cs.surface)
-            .padding(MilkSpace.md),
+    StudyCardShell(
+        icon = MilkIcons.Blocks,
+        title = doc.title,
+        badgeText = doc.type.label,
+        badgeTone = MilkStatusTone.ACCENT,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = MilkIcons.Blocks,
-                contentDescription = null,
-                tint = cs.primary,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(MilkSpace.sm))
-            Text(
-                text = doc.title,
-                style = MilkText.rowTitle,
-                color = cs.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(MilkSpace.xs))
-            MilkStatusBadge(text = doc.type.label, tone = MilkStatusTone.ACCENT, mono = true)
-        }
-
         if (doc.points.isNotEmpty() && !doc.hasError) {
             Spacer(Modifier.height(MilkSpace.sm))
             MilkSegmented(
@@ -208,7 +192,7 @@ internal fun ChartCard(
         } else when (val current = state) {
             ChartCardState.Loading -> {
                 Spacer(Modifier.height(MilkSpace.sm))
-                Text("正在生成图表…", style = MilkText.caption, color = cs.onSurfaceVariant)
+                StudyCardLoadingSkeleton("正在生成图表…")
             }
 
             is ChartCardState.Failed -> {
@@ -231,15 +215,7 @@ internal fun ChartCard(
             is ChartCardState.Ready -> {
                 Spacer(Modifier.height(MilkSpace.sm))
                 if (current.bitmap != null) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(MilkRadius.md))
-                            .background(ChartPaper)
-                            .border(1.dp, cs.outline.copy(alpha = 0.35f), RoundedCornerShape(MilkRadius.md))
-                            .padding(MilkSpace.sm),
-                        contentAlignment = Alignment.Center,
-                    ) {
+                    DiagramPaperFrame {
                         Image(
                             bitmap = current.bitmap,
                             contentDescription = doc.title,
@@ -306,29 +282,39 @@ internal fun ChartCard(
             )
         }
 
-        if (showSource) {
-            Spacer(Modifier.height(MilkSpace.sm))
-            HorizontalDivider(color = cs.outline.copy(alpha = 0.5f))
-            MilkInlineAction(
-                label = if (copied) "已复制" else "复制 DSL",
-                onClick = {
-                    clipboard.setText(AnnotatedString(chartDsl(block)))
-                    copied = true
-                },
-                icon = if (copied) MilkIcons.Check else MilkIcons.Copy,
-                tone = if (copied) MilkInlineTone.SUCCESS else MilkInlineTone.NEUTRAL,
-            )
-            Spacer(Modifier.height(MilkSpace.xs))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 200.dp)
-                    .clip(RoundedCornerShape(MilkRadius.sm))
-                    .background(cs.surfaceVariant.copy(alpha = if (dark) 0.3f else 0.45f))
-                    .verticalScroll(rememberScrollState())
-                    .padding(MilkSpace.sm),
-            ) {
-                Text(text = chartDsl(block), style = MilkText.monoBody, color = cs.onSurface)
+        AnimatedVisibility(
+            visible = showSource,
+            enter = fadeIn(tween(if (reduced) MilkMotion.reduced else MilkMotion.color, easing = MilkMotion.EaseOut)) +
+                if (reduced) EnterTransition.None else expandVertically(tween(MilkMotion.enter, easing = MilkMotion.EaseOut)),
+            exit = fadeOut(tween(if (reduced) MilkMotion.reduced else MilkMotion.exit, easing = MilkMotion.EaseOut)) +
+                if (reduced) ExitTransition.None else shrinkVertically(tween(MilkMotion.exit, easing = MilkMotion.EaseOut)),
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                Spacer(Modifier.height(MilkSpace.sm))
+                MilkHairlineDivider()
+                Spacer(Modifier.height(MilkSpace.xs))
+                MilkInlineAction(
+                    label = if (copied) "已复制" else "复制 DSL",
+                    onClick = {
+                        clipboard.setText(AnnotatedString(chartDsl(block)))
+                        copied = true
+                    },
+                    icon = if (copied) MilkIcons.Check else MilkIcons.Copy,
+                    tone = if (copied) MilkInlineTone.SUCCESS else MilkInlineTone.NEUTRAL,
+                    minWidth = 88.dp,
+                )
+                Spacer(Modifier.height(MilkSpace.xs))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 200.dp)
+                        .clip(RoundedCornerShape(MilkRadius.sm))
+                        .background(cs.surfaceVariant.copy(alpha = if (dark) 0.3f else 0.45f))
+                        .verticalScroll(rememberScrollState())
+                        .padding(MilkSpace.sm),
+                ) {
+                    Text(text = chartDsl(block), style = MilkText.monoBody, color = cs.onSurface)
+                }
             }
         }
     }
@@ -402,6 +388,3 @@ private sealed interface ChartCardState {
         val warnings: List<String>,
     ) : ChartCardState
 }
-
-/** 与示意图卡一致的纸色底。 */
-private val ChartPaper = Color(0xFFFAF9F5)
